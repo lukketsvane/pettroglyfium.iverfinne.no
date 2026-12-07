@@ -10,7 +10,7 @@ export type IosGestureAction =
   | { type: 'reseed-glyphs' }
   | { type: 'toggle-record' }
   | { type: 'pinch-zoom'; scaleFactor: number }
-  | { type: 'pan2-horizontal'; deltaNormX: number; deltaSec: number }
+  | { type: 'pan2-horizontal'; deltaNormX: number }
   | { type: 'pan2-vertical'; deltaNormY: number }
   | { type: 'pan3-horizontal'; deltaNormX: number }
   | { type: 'pan3-vertical'; deltaNormY: number };
@@ -259,6 +259,7 @@ export class IosStageGestureController {
       const totalDy = mid.y - this.startY;
       const stepDx = mid.x - this.prevMidX;
       const stepDy = mid.y - this.prevMidY;
+      const wasUnlocked = this.multiMode === 'none';
 
       const ratio = this.prevPinchDist > 8 ? dist / this.prevPinchDist : 1;
       const deltaRatio = Math.abs(ratio - 1);
@@ -297,10 +298,9 @@ export class IosStageGestureController {
       } else if (this.multiMode === 'pan-h') {
         this.moved = true;
         this.clearLongPress();
-        const deltaNormX = stepDx / width;
-        const deltaSec = deltaNormX * 72;
-        if (Math.abs(deltaNormX) > 0.001) {
-          this.callbacks.onAction({ type: 'pan2-horizontal', deltaNormX, deltaSec });
+        const deltaNormX = (wasUnlocked ? totalDx : stepDx) / width;
+        if (deltaNormX !== 0) {
+          this.callbacks.onAction({ type: 'pan2-horizontal', deltaNormX });
         }
       } else if (this.multiMode === 'pan-v') {
         this.moved = true;

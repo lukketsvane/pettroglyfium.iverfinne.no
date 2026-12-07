@@ -437,10 +437,11 @@ export default function App() {
           }
           break;
         case 'pan2-horizontal':
-          // 2-finger horizontal pan -> smooth continuous timeline scrub
           if (engineRef.current) {
-            const target = engineRef.current.getCurrentTime() + action.deltaSec;
-            engineRef.current.seek(target);
+            const duration = engineRef.current.getDurationSec();
+            if (Number.isFinite(duration) && duration > 0) {
+              engineRef.current.seek(engineRef.current.getCurrentTime() + action.deltaNormX * duration);
+            }
           }
           break;
         case 'pan2-vertical':

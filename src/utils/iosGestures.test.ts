@@ -65,7 +65,7 @@ test('2-finger vertical and horizontal pans emit distinct continuous pan actions
   ]);
   ctrl.handleTouchEnd(0, 220);
 
-  assert.ok(actions.some((a) => a.type === 'pan2-horizontal' && a.deltaSec > 0));
+  assert.ok(actions.some((a) => a.type === 'pan2-horizontal' && a.deltaNormX > 0));
 
   // 2-finger vertical pan up -> pan2-vertical (positive deltaNormY)
   actions.length = 0;
@@ -129,5 +129,43 @@ test('3-finger vertical and horizontal pans emit reactivity and volume pan actio
   ctrl.handleTouchEnd(0, 540);
 
   assert.ok(actions.some((a) => a.type === 'pan3-vertical' && a.deltaNormY > 0));
+  ctrl.dispose();
+});
+
+test('two-finger scrubbing retains initial movement, reverses, and does not trigger another gesture', () => {
+  const actions: IosGestureAction[] = [];
+  const ctrl = new IosStageGestureController({
+    onAction: a => actions.push(a),
+    getRect: () => IPHONE_RECT,
+  });
+  const points = (dx: number, dy = 0) => [
+    { id: 1, x: 100 + dx, y: 400 + dy },
+    { id: 2, x: 180 + dx, y: 400 + dy },
+  ];
+  ctrl.handleTouchStart(points(0), 100);
+  ctrl.handleTouchMove(points(5));
+  ctrl.handleTouchMove(points(25));
+  ctrl.handleTouchMove(points(70, 5));
+  ctrl.handleTouchMove(points(40, 10));
+  ctrl.handleTouchEnd(0, 240);
+  assert.equal(actions.length, 3);
+  assert.ok(actions.every(a => a.type === 'pan2-horizontal'));
+  const pans = actions.filter(a => a.type === 'pan2-horizontal');
+  assert.ok(Math.abs(pans.reduce((sum, a) => sum + a.deltaNormX, 0) - 40 / 390) < 1e-9);
+  assert.ok(pans[2].deltaNormX < 0);
+  ctrl.dispose();
+});
+
+test('pinch remains independent of audio scrubbing', () => {
+  const actions: IosGestureAction[] = [];
+  const ctrl = new IosStageGestureController({
+    onAction: a => actions.push(a),
+    getRect: () => IPHONE_RECT,
+  });
+  ctrl.handleTouchStart([{id:1,x:140,y:400},{id:2,x:220,y:400}],100);
+  ctrl.handleTouchMove([{id:1,x:120,y:400},{id:2,x:240,y:400}]);
+  ctrl.handleTouchEnd(0,220);
+  assert.ok(actions.length > 0);
+  assert.ok(actions.every(a => a.type === 'pinch-zoom'));
   ctrl.dispose();
 });
