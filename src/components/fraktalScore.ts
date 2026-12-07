@@ -1,6 +1,7 @@
 import { FRAKTAL_ANALYSIS } from '../audio/fraktalAnalysis';
 import { drawGlyph } from './vjScenes';
-import { relatedArchiveGlyph } from './archiveMorphology';
+import { relatedArchiveGlyph, soundMorphologyRoot } from './archiveMorphology';
+import { soundVoiceForKey } from './soundEmbodiment';
 import type { ArchiveEmitter } from './archiveViewMorph';
 import type { PetroglyphArchive } from '../audio/petroglyphLib';
 
@@ -205,32 +206,16 @@ export function fraktalTransitionDuration(index:number):number {
   return Math.min(interval*.72,Math.max(cue.blend,Math.min(5.6,3.2+Math.abs(Math.log2((cue.density+1)/(prev.density+1)))*.55)));
 }
 
-function animate(n:Form,c:Cue,a:ReturnType<typeof readFraktalAudio>,startPhase:number,w:number,h:number,react:number):Form{
-  const d=Math.min(w,h),cx=w/2,cy=h/2,local=Math.max(0,a.phase-startPhase),amount=c.motion*react*.72;
-  const radial=['orbit','rosette','spiral','mirror'].includes(c.shape),grid=['field','bands','interference','weave'].includes(c.shape);
-  const turn=radial?local*.14*amount*(c.shape==='mirror'?-1:1):0,x=n.x-cx,y=n.y-cy;
-  let px=cx+x*Math.cos(turn)-y*Math.sin(turn),py=cy+x*Math.sin(turn)+y*Math.cos(turn),rot=n.rot+turn;
-  if(grid){
-    const spatial=x/d*7+y/d*3;
-    px+=n.size*.11*amount*Math.sin(local*1.8+spatial);
-    py+=n.size*.10*amount*Math.sin(local*1.2-spatial);
-    rot+=amount*.24*Math.sin(local*2+spatial);
-  }else if(c.shape==='lineage'||c.shape==='tree'){
-    px+=n.size*.14*amount*Math.sin(local*1.9+y/d*9);rot+=.13*amount*Math.sin(local*2+y/d*8);
-  }else if(c.shape==='seed')rot+=.11*amount*Math.sin(local*2.6);
-  return {...n,x:px,y:py,rot};
-}
 export function makeFraktalFrame(t:number,w:number,h:number,zoom=1,react=1):Form[]{
   t=limit(t,0,FRAKTAL_ANALYSIS.duration);buildLayouts(w,h);
-  const c=getFraktalCue(t),i=FRAKTAL_CUES.indexOf(c),old=FRAKTAL_CUES[Math.max(0,i-1)];
-  const a=readFraktalAudio(t),start=readFraktalAudio(c.at).phase,oldStart=readFraktalAudio(old.at).phase;
+  const c=getFraktalCue(t),i=FRAKTAL_CUES.indexOf(c);
   const duration=fraktalTransitionDuration(i);
   const p=duration===0?1:limit((t-c.at)/duration,0,1);
   const applyZoom=(n:Form):Form=>({...n,x:w/2+(n.x-w/2)*zoom,y:h/2+(n.y-h/2)*zoom,size:n.size*zoom});
-  if(p>=1)return cached[i].slice().sort((a,b)=>a.id-b.id).map(n=>applyZoom(animate(n,c,a,start,w,h,react)));
+  if(p>=1)return cached[i].slice().sort((a,b)=>a.id-b.id).map(applyZoom);
   const out:Form[]=[];
   for(const pair of transitions[i]){
-    const from=animate(pair.from,old,a,oldStart,w,h,react),to=animate(pair.to,c,a,start,w,h,react);
+    const from=pair.from,to=pair.to;
     const order=((pair.to.id*17)%19)/18;
     const delay=pair.kind==='birth'?.24*order:pair.kind==='merge'?.20*order:.08*order;
     const mix=smoother((p-delay)/(1-delay));
@@ -254,12 +239,12 @@ export function fraktalGlyphIndex(archive:PetroglyphArchive,id:number):number {
   const existing=motifs.get(id);
   if(existing!==undefined)return existing;
   let index:number;
-  if(id===0){
-    const tall=archive.tallFigures;
-    index=tall.length?tall[Math.floor(tall.length*.752)]:Math.floor(archive.count*.752);
-  }else{
+  const band=soundVoiceForKey(id);
+  if(id===0)index=soundMorphologyRoot(archive,0);
+  else{
     const parent=parents.get(id)??0;
-    index=relatedArchiveGlyph(archive,fraktalGlyphIndex(archive,parent),id);
+    const root=soundVoiceForKey(parent)===band?fraktalGlyphIndex(archive,parent):soundMorphologyRoot(archive,band);
+    index=relatedArchiveGlyph(archive,root,id);
   }
   motifs.set(id,index);
   return index;

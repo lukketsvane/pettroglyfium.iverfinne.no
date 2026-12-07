@@ -18,6 +18,8 @@ import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
 import { ArchiveViewMorph, type ArchivePlacement } from './archiveViewMorph';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
+import { DEFAULT_SOUND_SEPARATION, LiveSoundVoices, measuredSoundVoices, embodyPlacements, soundLaneCenter, soundVoiceForKey } from './soundEmbodiment';
+import { soundMorphologyRoot } from './archiveMorphology';
 import {
   buildSpiralGalaxySlots,
   drawFractalSpiralGalaxy,
@@ -44,6 +46,7 @@ interface PetroglyphCanvasProps {
   isPlaying: boolean;
   isRecording: boolean;
   gestureScale?: number;
+  soundSeparation?: number;
   reactivityScale?: number;
   gestureSeedBump?: number;
   readTelemetry: (timeSec: number) => LiveTelemetry;
@@ -554,6 +557,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   isPlaying,
   isRecording,
   gestureScale = 1,
+  soundSeparation = DEFAULT_SOUND_SEPARATION,
   reactivityScale = 1.15,
   gestureSeedBump = 0,
   readTelemetry,
@@ -588,6 +592,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     isPlaying,
     isRecording,
     gestureScale,
+    soundSeparation,
     reactivityScale,
     readTelemetry,
     getPlaybackTime,
@@ -605,6 +610,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     isPlaying,
     isRecording,
     gestureScale,
+    soundSeparation,
     reactivityScale,
     readTelemetry,
     getPlaybackTime,
@@ -646,6 +652,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     lastBeatCount: 0,
     chapterFade: 0,
     smoothGestureScale: gestureScale ?? 1.0,
+    smoothSoundSeparation: soundSeparation,
     smoothReactivity: reactivityScale ?? 1.15,
     smoothStereoPan: 0,
     smoothStereoSpread: 0.22,
@@ -744,6 +751,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     let prevMs = startMs;
     const isAutomated = typeof navigator !== 'undefined' && navigator.webdriver;
     const viewMorph=new ArchiveViewMorph();
+    const liveVoices=new LiveSoundVoices();
     let captured:ArchivePlacement[]=[];
     let captureScale=1;
     const emit=(placement:ArchivePlacement)=>captured.push(placement);
@@ -1038,6 +1046,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         isPlaying: playing,
         isRecording: recording,
         gestureScale: pinchScale,
+        soundSeparation: separationProp,
         reactivityScale: reactProp,
         readTelemetry: sampleTel,
         getPlaybackTime: getTrackTime,
@@ -1063,6 +1072,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       // Silky ProMotion-style spring damping for 2-finger zoom, 3-finger reactivity, and binaural stereo parallax
       const smoothAlpha = 1 - Math.exp(-dt * 16);
       st.smoothGestureScale += ((pinchScale ?? 1) - st.smoothGestureScale) * smoothAlpha;
+      st.smoothSoundSeparation += ((separationProp??DEFAULT_SOUND_SEPARATION)-st.smoothSoundSeparation)*smoothAlpha;
       st.smoothReactivity += (clamp(reactProp ?? 1.15, 0.4, 2.4) - st.smoothReactivity) * smoothAlpha;
       st.smoothStereoPan += (r.stereoPan - st.smoothStereoPan) * (1 - Math.exp(-dt * 11));
       st.smoothStereoSpread += (r.stereoSpread - st.smoothStereoSpread) * (1 - Math.exp(-dt * 8));
@@ -3107,7 +3117,21 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       ctx.fillStyle='#000000';
       ctx.fillRect(0,0,w,h);
-      const forms=viewMorph.frame(fraktalAuto?'fraktal':activeComp,captured,timeSec,w,h);
+      const separation=st.smoothSoundSeparation;
+      const voices=fraktalAuto?measuredSoundVoices(trackTime):liveVoices.read(r,dt,playing,activeTrack.id);
+      const embodied=embodyPlacements(captured,voices,w,h,separation,react);
+      if(archive&&captured.length&&separation>.12){
+        const strength=clamp((separation-.12)/.88,0,1);
+        const groupSize=[0,0,0,0,0];
+        for(const n of embodied){const b=soundVoiceForKey(n.key);groupSize[b]=Math.max(groupSize[b],n.size);}
+        for(let b=0;b<voices.length;b++){
+          const lane=soundLaneCenter(b,w,h),gap=clamp(1-groupSize[b]/(lane.span*.34),0,1);
+          const size=lane.span*.36*strength*strength*gap*Math.sqrt(voices[b].energy);
+          if(size<.35)continue;
+          embodied.push({key:b-10,glyph:archive.getGlyph(soundMorphologyRoot(archive,b)),x:lane.x,y:lane.y,size,rot:0,flip:false,shade:255});
+        }
+      }
+      const forms=viewMorph.frame(fraktalAuto?'fraktal':activeComp,embodied,timeSec,w,h);
       for(const n of forms){
         if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
         drawGlyph(ctx,n.glyph,n.x,n.y,n.size,n.rot,n.flip,n.shade);

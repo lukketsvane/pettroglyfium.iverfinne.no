@@ -12,6 +12,7 @@ import {
 } from './audio/tracks';
 import { MasteringAudioEngine } from './audio/masteringEngine';
 import { PetroglyphCanvas } from './components/PetroglyphCanvas';
+import { DEFAULT_SOUND_SEPARATION } from './components/soundEmbodiment';
 import { VJ_SCENES } from './components/vjScenes';
 import { clamp } from './audio/dspMath';
 import {
@@ -25,6 +26,7 @@ const STAGE_PREFS_KEY = 'auralis_stage_prefs_v1';
 
 interface SavedStagePrefs {
   gestureScale?: number;
+  soundSeparation?: number;
   reactivityScale?: number;
   masterVolume?: number;
 }
@@ -39,6 +41,10 @@ function loadSavedStagePrefs(): SavedStagePrefs {
       gestureScale:
         typeof parsed.gestureScale === 'number'
           ? clamp(parsed.gestureScale, 0.55, 1.95)
+          : undefined,
+      soundSeparation:
+        typeof parsed.soundSeparation === 'number'
+          ? clamp(parsed.soundSeparation, 0, 1)
           : undefined,
       reactivityScale:
         typeof parsed.reactivityScale === 'number'
@@ -113,6 +119,7 @@ export default function App() {
   const [gestureScale, setGestureScale] = useState<number>(
     initialPrefsRef.current.gestureScale ?? 1.0
   );
+  const [soundSeparation,setSoundSeparation]=useState(initialPrefsRef.current.soundSeparation??DEFAULT_SOUND_SEPARATION);
   const [reactivityScale, setReactivityScale] = useState<number>(
     initialPrefsRef.current.reactivityScale ?? 1.15
   );
@@ -184,6 +191,7 @@ export default function App() {
         STAGE_PREFS_KEY,
         JSON.stringify({
           gestureScale: Number(gestureScale.toFixed(3)),
+          soundSeparation: Number(soundSeparation.toFixed(3)),
           reactivityScale: Number(reactivityScale.toFixed(3)),
           masterVolume: Number(masterVolume.toFixed(3)),
         })
@@ -191,7 +199,7 @@ export default function App() {
     } catch {
       // Ignore storage quota / private mode restrictions
     }
-  }, [gestureScale, reactivityScale, masterVolume]);
+  }, [gestureScale, soundSeparation, reactivityScale, masterVolume]);
 
   // Prevent native iOS Safari gesturestart/gesturechange pinch hijack over the full-bleed stage
   useEffect(() => {
@@ -443,8 +451,7 @@ export default function App() {
           engineRef.current?.endScratch();
           break;
         case 'pan2-vertical':
-          // 2-finger vertical pan -> smooth continuous stage zoom/scale
-          setGestureScale((s) => clamp(s + action.deltaNormY * 1.45, 0.55, 1.95));
+          setSoundSeparation(s=>clamp(s+action.deltaNormY*1.65,0,1));
           break;
         case 'pinch-zoom':
           setGestureScale((s) => clamp(s * action.scaleFactor, 0.55, 1.95));
@@ -479,6 +486,7 @@ export default function App() {
         case 'reseed-glyphs':
           setGestureSeedBump((n) => n + 1);
           setGestureScale(1.0);
+          setSoundSeparation(DEFAULT_SOUND_SEPARATION);
           setReactivityScale(1.15);
           break;
         case 'toggle-record':
@@ -640,6 +648,7 @@ export default function App() {
         setLookOverride(null);
         setComposition('auto');
         setGestureScale(1.0);
+        setSoundSeparation(DEFAULT_SOUND_SEPARATION);
         setReactivityScale(1.15);
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
@@ -728,6 +737,7 @@ export default function App() {
       data-active-composition={renderedComp}
       data-composition-mode={composition}
       data-gesture-zoom={gestureScale.toFixed(2)}
+      data-sound-separation={soundSeparation.toFixed(2)}
       data-reactivity-scale={reactivityScale.toFixed(2)}
       data-master-volume={masterVolume.toFixed(2)}
       data-last-gesture={lastGesture}
@@ -760,6 +770,7 @@ export default function App() {
         isPlaying={isPlaying}
         isRecording={isRecording}
         gestureScale={gestureScale}
+        soundSeparation={soundSeparation}
         reactivityScale={reactivityScale}
         gestureSeedBump={gestureSeedBump}
         readTelemetry={readTelemetry}

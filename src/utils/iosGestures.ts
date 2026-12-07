@@ -122,7 +122,7 @@ export interface MultiTouchGestureCallbacks {
  *  - 1-finger swipe left/right -> next/prev track
  *  - 1-finger swipe up/down -> next/prev visual composition
  *  - 2-finger horizontal pan -> continuous real-time audio timeline scrub
- *  - 2-finger vertical pan -> continuous smooth stage zoom / scale
+ *  - 2-finger vertical pan -> continuous separation of sonic structures
  *  - 2-finger pinch -> continuous smooth stage zoom
  *  - 2-finger tap -> re-seed glyphs & reset scale/reactivity
  *  - 2-finger long press -> toggle silent canvas+audio capture
@@ -309,7 +309,7 @@ export class IosStageGestureController {
       } else if (this.multiMode === 'pan-v') {
         this.moved = true;
         this.clearLongPress();
-        // Dragging up gives positive deltaNormY for intuitive "increase / zoom in"
+        // Dragging up separates the sonic structures
         const deltaNormY = -stepDy / height;
         if (Math.abs(deltaNormY) > 0.001) {
           this.callbacks.onAction({ type: 'pan2-vertical', deltaNormY });

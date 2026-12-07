@@ -89,3 +89,31 @@ export function relatedArchiveGlyph(archive:PetroglyphArchive,parent:number,ordi
   const shortlist=options.slice(0,Math.min(4,options.length)).filter(x=>x.distance<=options[0].distance+.12);
   return shortlist[Math.abs(ordinal)%shortlist.length].index;
 }
+
+const soundRoots=new WeakMap<PetroglyphArchive,number[]>();
+export function soundMorphologyRoot(archive:PetroglyphArchive,band:number):number {
+  let roots=soundRoots.get(archive);
+  if(!roots){roots=[];soundRoots.set(archive,roots);}
+  for(let voice=roots.length;voice<=band;voice++){
+    const target=[
+      [.02,.48,1.62],
+      [.70,.34,1.85],
+      [.02,.24,2.18],
+      [-.70,.23,2.05],
+      [.05,.11,2.42],
+    ][voice];
+    const pool=archive.allRich?.length?archive.allRich:Uint32Array.from({length:archive.count},(_,i)=>i);
+    const samples=Math.min(144,pool.length);
+    let best=pool[voice%Math.max(1,pool.length)]??0,cost=Infinity;
+    for(let j=0;j<samples;j++){
+      const index=pool[Math.floor(j*pool.length/samples)],d=descriptor(archive,index);
+      let area=0;for(let k=0;k<144;k++)area+=d[k]/144;
+      if(area<.025)continue;
+      const score=Math.abs(d[144]-target[0])*.42+Math.abs(area-target[1])*2+
+        Math.abs(d[146]-target[2])*.24+(roots.includes(index)?3:0);
+      if(score<cost){best=index;cost=score;}
+    }
+    roots.push(best);
+  }
+  return roots[band];
+}
