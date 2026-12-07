@@ -1,5 +1,7 @@
 import { FRAKTAL_ANALYSIS } from '../audio/fraktalAnalysis';
 import { drawGlyph } from './vjScenes';
+import { relatedArchiveGlyph } from './archiveMorphology';
+import type { ArchiveEmitter } from './archiveViewMorph';
 
 export const FRAKTAL_CUES = [
   {"at":0,"label":"The first form","shape":"seed","density":1,"scale":0.92,"blend":0,"motion":0.08,"composition":"nn_monolith"},
@@ -145,32 +147,61 @@ function nearest(n,candidates){
   }
   return best;
 }
-let cachedW=0,cachedH=0,cached=[],transitions=[];
+let cachedW=0,cachedH=0,cached=[],transitions=[],parents=new Map<number,number>();
+const motifCache=new WeakMap<object,{parents:Map<number,number>;motifs:Map<number,number>}>();
 function buildLayouts(w,h){
   if(cachedW===w&&cachedH===h&&cached.length)return;
-  cachedW=w;cachedH=h;cached=[];transitions=[];
+  cachedW=w;cachedH=h;cached=[];transitions=[];parents=new Map();
   let nextId=1;
   for(const c of FRAKTAL_CUES){
     const prev=cached[cached.length-1]??[],available=prev.slice(),layout=makeLayout(c,w,h),pairs=[];
     layout.sort((a,b)=>Math.hypot(a.x-w/2,a.y-h/2)-Math.hypot(b.x-w/2,b.y-h/2));
-    for(const n of layout){
-      const match=nearest(n,available);
-      if(match){n.id=match.id;available.splice(available.indexOf(match),1);pairs.push({from:match,to:n});}
-      else{
-        n.id=prev.length===0&&n===layout[0]?0:nextId++;
-        const origin=nearest(n,prev);
-        pairs.push({from:{...n,x:origin?.x??w/2,y:origin?.y??h/2,size:0},to:n});
-      }
+    const candidates=[];
+    for(let i=0;i<prev.length;i++)for(let j=0;j<layout.length;j++){
+      const a=prev[i],b=layout[j],dx=a.x-b.x,dy=a.y-b.y;
+      candidates.push({i,j,cost:dx*dx+dy*dy+.28*(a.size-b.size)**2});
     }
-    for(const old of available){
-      const target=nearest(old,layout);
-      pairs.push({from:old,to:{...old,x:target?.x??w/2,y:target?.y??h/2,size:0}});
+    candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i||a.j-b.j);
+    const matchedOld=new Set<number>(),matchedNew=new Set<number>();
+    for(const {i,j} of candidates){
+      if(matchedOld.has(i)||matchedNew.has(j))continue;
+      const a=prev[i],b=layout[j];
+      matchedOld.add(i);matchedNew.add(j);
+      b.id=a.id;b.flip=a.flip;b.shade=a.shade;
+      pairs.push({from:a,to:b,kind:'retain'});
+      if(matchedOld.size===Math.min(prev.length,layout.length))break;
+    }
+    for(let j=0;j<layout.length;j++){
+      if(matchedNew.has(j))continue;
+      const n=layout[j],origin=nearest(n,prev);
+      n.id=prev.length===0&&j===0?0:nextId++;
+      n.flip=origin?.flip??false;
+      n.shade=origin?.shade??255;
+      if(n.id!==0)parents.set(n.id,origin?.id??0);
+      pairs.push({from:{...n,x:origin?.x??w/2,y:origin?.y??h/2,size:0,rot:origin?.rot??n.rot},to:n,kind:'birth'});
+    }
+    for(let i=0;i<prev.length;i++){
+      if(matchedOld.has(i))continue;
+      const old=prev[i],target=nearest(old,layout);
+      pairs.push({from:old,to:{...old,x:target?.x??w/2,y:target?.y??h/2,size:0,rot:target?.rot??old.rot},kind:'merge'});
     }
     cached.push(layout);transitions.push(pairs);
   }
 }
+
+const smoother=(p:number)=>{p=limit(p,0,1);return p*p*p*(p*(p*6-15)+10);};
+
+export function fraktalTransitionDuration(index:number):number {
+  if(index===0)return 0;
+  const cue=FRAKTAL_CUES[index],prev=FRAKTAL_CUES[index-1],next=FRAKTAL_CUES[index+1];
+  if(cue.shape==='void')return cue.at===243?1.35:Math.min(4.2,438-cue.at);
+  if(prev.shape==='void')return 2.4;
+  const interval=next?next.at-cue.at:438-cue.at;
+  return Math.min(interval*.72,Math.max(cue.blend,Math.min(5.6,3.2+Math.abs(Math.log2((cue.density+1)/(prev.density+1)))*.55)));
+}
+
 function animate(n,c,a,startPhase,w,h,react){
-  const d=Math.min(w,h),cx=w/2,cy=h/2,local=Math.max(0,a.phase-startPhase),amount=c.motion*react;
+  const d=Math.min(w,h),cx=w/2,cy=h/2,local=Math.max(0,a.phase-startPhase),amount=c.motion*react*.72;
   const radial=['orbit','rosette','spiral','mirror'].includes(c.shape),grid=['field','bands','interference','weave'].includes(c.shape);
   const turn=radial?local*.14*amount*(c.shape==='mirror'?-1:1):0,x=n.x-cx,y=n.y-cy;
   let px=cx+x*Math.cos(turn)-y*Math.sin(turn),py=cy+x*Math.sin(turn)+y*Math.cos(turn),rot=n.rot+turn;
@@ -178,7 +209,7 @@ function animate(n,c,a,startPhase,w,h,react){
     const spatial=x/d*7+y/d*3;
     px+=n.size*.11*amount*Math.sin(local*1.8+spatial);
     py+=n.size*.10*amount*Math.sin(local*1.2-spatial);
-    rot+=amount*(.24*Math.sin(local*2+spatial)+.10*a.hits[n.id%3]*Math.sin(spatial));
+    rot+=amount*.24*Math.sin(local*2+spatial);
   }else if(c.shape==='lineage'||c.shape==='tree'){
     px+=n.size*.14*amount*Math.sin(local*1.9+y/d*9);rot+=.13*amount*Math.sin(local*2+y/d*8);
   }else if(c.shape==='seed')rot+=.11*amount*Math.sin(local*2.6);
@@ -188,28 +219,53 @@ export function makeFraktalFrame(t,w,h,zoom=1,react=1){
   t=limit(t,0,FRAKTAL_ANALYSIS.duration);buildLayouts(w,h);
   const c=getFraktalCue(t),i=FRAKTAL_CUES.indexOf(c),old=FRAKTAL_CUES[Math.max(0,i-1)];
   const a=readFraktalAudio(t),start=readFraktalAudio(c.at).phase,oldStart=readFraktalAudio(old.at).phase;
-  const p=i===0||c.blend===0?1:limit((t-c.at)/c.blend,0,1),mix=p*p*(3-2*p);
+  const duration=fraktalTransitionDuration(i);
+  const p=duration===0?1:limit((t-c.at)/duration,0,1);
   const applyZoom=n=>({...n,x:w/2+(n.x-w/2)*zoom,y:h/2+(n.y-h/2)*zoom,size:n.size*zoom});
-  if(mix>=1)return cached[i].map(n=>applyZoom(animate(n,c,a,start,w,h,react)));
+  if(p>=1)return cached[i].slice().sort((a,b)=>a.id-b.id).map(n=>applyZoom(animate(n,c,a,start,w,h,react)));
   const out=[];
   for(const pair of transitions[i]){
-    const from=animate(pair.from,old,a,oldStart,w,h,react),to=animate(pair.to,c,a,start,w,h,react),size=from.size+(to.size-from.size)*mix;
-    if(size<.5)continue;
+    const from=animate(pair.from,old,a,oldStart,w,h,react),to=animate(pair.to,c,a,start,w,h,react);
+    const order=((pair.to.id*17)%19)/18;
+    const delay=pair.kind==='birth'?.24*order:pair.kind==='merge'?.20*order:.08*order;
+    const mix=smoother((p-delay)/(1-delay));
+    const size=from.size+(to.size-from.size)*mix;
+    if(size<=0)continue;
     const delta=((to.rot-from.rot+Math.PI*3)%TAU+TAU)%TAU-Math.PI;
-    out.push(applyZoom({id:to.id,x:from.x+(to.x-from.x)*mix,y:from.y+(to.y-from.y)*mix,size,rot:from.rot+delta*mix,shade:Math.round(from.shade+(to.shade-from.shade)*mix),flip:mix<.5?from.flip:to.flip}));
+    out.push(applyZoom({id:to.id,x:from.x+(to.x-from.x)*mix,y:from.y+(to.y-from.y)*mix,size,
+      rot:from.rot+delta*mix,shade:from.shade,flip:from.flip}));
   }
+  out.sort((a,b)=>a.id-b.id);
   return out;
 }
-export function drawFraktalScore(ctx,w,h,archive,time,zoom,react){
-  const a=readFraktalAudio(time),nodes=makeFraktalFrame(time,w,h,zoom,react),families=['humans','boats','animals','symbols','hybrids'];
-  const positive=(n,m)=>((n%m)+m)%m,rich=archive.allRich,tall=archive.tallFigures;
+
+export function fraktalGlyphIndex(archive,id:number):number {
+  let cachedMotifs=motifCache.get(archive);
+  if(!cachedMotifs||cachedMotifs.parents!==parents){
+    cachedMotifs={parents,motifs:new Map()};
+    motifCache.set(archive,cachedMotifs);
+  }
+  const motifs=cachedMotifs.motifs;
+  const existing=motifs.get(id);
+  if(existing!==undefined)return existing;
+  let index:number;
+  if(id===0){
+    const tall=archive.tallFigures;
+    index=tall.length?tall[Math.floor(tall.length*.752)]:Math.floor(archive.count*.752);
+  }else{
+    const parent=parents.get(id)??0;
+    index=relatedArchiveGlyph(archive,fraktalGlyphIndex(archive,parent),id);
+  }
+  motifs.set(id,index);
+  return index;
+}
+
+export function drawFraktalScore(ctx,w,h,archive,time,zoom,react,emit?:ArchiveEmitter){
+  const nodes=makeFraktalFrame(time,w,h,zoom,react);
   for(const n of nodes){
-    if(n.size<2||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
-    const band=n.id%3,stride=Math.floor((a.counts[band]+n.id%12)/12);
-    let index=0;
-    if(n.id===0&&tall.length)index=tall[positive(Math.floor(tall.length*.752),tall.length)];
-    else if(n.id%5<3)index=positive(archive.getFamilyStart(families[n.id%5])+(n.id*7)%160+stride,archive.count);
-    else index=rich.length?rich[positive(n.id*37+stride,rich.length)]:positive(n.id*37+stride,archive.count);
-    drawGlyph(ctx,archive.getGlyph(index),n.x,n.y,n.size,n.rot,n.flip,n.shade);
+    if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
+    const glyph=archive.getGlyph(fraktalGlyphIndex(archive,n.id));
+    if(emit)emit({key:n.id,glyph,x:n.x,y:n.y,size:n.size,rot:n.rot,flip:n.flip,shade:n.shade});
+    else drawGlyph(ctx,glyph,n.x,n.y,n.size,n.rot,n.flip,n.shade);
   }
 }

@@ -1,4 +1,5 @@
 import type { BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
+import type { ArchiveEmitter } from './archiveViewMorph';
 
 export const VJ_SCENES = [
   {
@@ -186,7 +187,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
 
 const glyphBounds = new WeakMap<BuiltGlyph, [number, number, number]>();
 
-export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, y: number, size: number, rotation: number, flip: boolean, shade: number) {
+export function getGlyphBounds(glyph: BuiltGlyph) {
   let bounds = glyphBounds.get(glyph);
   if (!bounds) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -200,6 +201,12 @@ export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: n
     bounds = [(x0+x1)/2, (y0+y1)/2, Math.max(1,x1-x0,y1-y0)];
     glyphBounds.set(glyph, bounds);
   }
+  return bounds;
+}
+
+export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, y: number, size: number, rotation: number, flip: boolean, shade: number) {
+  const bounds=getGlyphBounds(glyph);
+  if(!bounds)return;
   ctx.save();
   ctx.translate(x,y);
   ctx.rotate(rotation);
@@ -211,7 +218,7 @@ export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: n
   ctx.restore();
 }
 
-export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: number, h: number, archive: PetroglyphArchive, clock: number, walk: number, familyIndex: number, zoom: number) {
+export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: number, h: number, archive: PetroglyphArchive, clock: number, walk: number, familyIndex: number, zoom: number, emit?: ArchiveEmitter) {
   const {nodes} = makeVjLayout(mode,w,h,clock,zoom);
   const poolIndex = (pool: Uint32Array, offset: number) => pool.length ? pool[((offset%pool.length)+pool.length)%pool.length] : 0;
   const family = ['humans','animals','boats','symbols','hybrids'] as const;
@@ -226,7 +233,7 @@ export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: n
   };
   const richStart=nearest(rich,anchor),tallStart=nearest(tall,anchor);
   ctx.save();
-  for(const n of nodes){
+  for(const [key,n] of nodes.entries()){
     if(n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h||n.size<2)continue;
     const pool=n.pool==='tall'?tall:rich;
     const start=n.pool==='tall'?tallStart:richStart;
@@ -234,7 +241,8 @@ export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: n
       ? ((archive.getFamilyStart(n.pool)+cursor+n.offset)%archive.count+archive.count)%archive.count
       : poolIndex(pool,start+cursor+n.offset);
     const glyph=archive.getGlyph(index);
-    drawGlyph(ctx,glyph,n.x,n.y,n.size,n.rotation,n.flip,n.shade);
+    if(emit)emit({key,glyph,x:n.x,y:n.y,size:n.size,rot:n.rotation,flip:n.flip,shade:n.shade});
+    else drawGlyph(ctx,glyph,n.x,n.y,n.size,n.rotation,n.flip,n.shade);
   }
   ctx.restore();
 }

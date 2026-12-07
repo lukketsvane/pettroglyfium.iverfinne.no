@@ -15,7 +15,8 @@ import {
   type PetroglyphArchive,
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
-import { drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
+import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
+import { ArchiveViewMorph, type ArchivePlacement } from './archiveViewMorph';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import {
   buildSpiralGalaxySlots,
@@ -742,6 +743,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     const startMs = performance.now();
     let prevMs = startMs;
     const isAutomated = typeof navigator !== 'undefined' && navigator.webdriver;
+    const viewMorph=new ArchiveViewMorph();
+    let captured:ArchivePlacement[]=[];
+    let captureScale=1;
+    const emit=(placement:ArchivePlacement)=>captured.push(placement);
 
     const drawDoubleEtchedGlyph = (
       glyph: BuiltGlyph,
@@ -772,115 +777,18 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
     ) => {
       if (alpha <= 0.01 || size <= 3) return;
-      const scale = size / 100;
-      const invScale = 1 / Math.max(0.15, scale);
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(rot);
-      ctx.scale(
-        scale * (opts.flipX ? -1 : 1),
-        scale * (opts.flipY ? -1 : 1) * (opts.scaleY ?? 1)
-      );
-      ctx.translate(-50, -50);
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-
-      if (opts.hollowOutline || opts.solidFill) {
-        const rgb = (opts.customInkRgb ?? look.ink).split(',').map(Number);
-        const shade = Math.round((rgb[0] + rgb[1] + rgb[2]) / 3);
-        ctx.fillStyle = `rgba(${shade},${shade},${shade}, ${alpha})`;
-        ctx.fill(glyph.path, 'evenodd');
-        ctx.restore();
-        return;
+      const bounds=getGlyphBounds(glyph);
+      if(bounds){
+        const matrix=ctx.getTransform();
+        const flip=!!opts.flipX!==!!opts.flipY;
+        const rotation=rot+(opts.flipY?Math.PI:0);
+        const k=size/100;
+        const bx=(bounds[0]-50)*k*(opts.flipX?-1:1),by=(bounds[1]-50)*k*(opts.flipY?-1:1);
+        const px=cx+bx*Math.cos(rot)-by*Math.sin(rot),py=cy+bx*Math.sin(rot)+by*Math.cos(rot);
+        const rgb=(opts.customInkRgb??look.ink).split(',').map(Number);
+        const shade=Math.max(0,Math.min(255,Math.round((rgb[0]+rgb[1]+rgb[2])/3*alpha)));
+        emit({key:captured.length,glyph,x:(matrix.a*px+matrix.c*py+matrix.e)/captureScale,y:(matrix.b*px+matrix.d*py+matrix.f)/captureScale,size:bounds[2]*k,rot:rotation+Math.atan2(matrix.b,matrix.a),flip,shade});
       }
-
-      if (look.isLightPaper && !opts.customInkRgb) {
-        const inkRgb = opts.isGhost ? look.ghost : look.ink;
-        if (!opts.isGhost) {
-          ctx.save();
-          ctx.translate(-2.4, 1.3);
-          ctx.strokeStyle = `rgba(20, 22, 26, ${0.09 * alpha})`;
-          ctx.lineWidth = (3.4 * (opts.strokeBoost ?? 1)) * invScale;
-          ctx.stroke(glyph.path);
-          ctx.restore();
-        }
-        ctx.strokeStyle = `rgba(${inkRgb}, ${0.92 * alpha})`;
-        ctx.lineWidth = ((opts.isGhost ? 1.05 : 1.55) * (opts.strokeBoost ?? 1)) * invScale;
-        ctx.stroke(glyph.path);
-
-        ctx.save();
-        ctx.translate(opts.doubleOffset * 0.95, opts.doubleOffset * 0.65);
-        ctx.strokeStyle = `rgba(${inkRgb}, ${(opts.isGhost ? 0.45 : 0.76) * alpha})`;
-        ctx.lineWidth = ((opts.isGhost ? 0.72 : 1.05) * (opts.strokeBoost ?? 1)) * invScale;
-        ctx.stroke(glyph.path);
-        ctx.restore();
-
-        ctx.restore();
-        return;
-      }
-
-      if (opts.isDarkGhost) {
-        ctx.strokeStyle = `rgba(${look.fleck}, ${0.58 * alpha})`;
-        ctx.lineWidth = 1.35 * invScale;
-        ctx.stroke(glyph.path);
-        ctx.save();
-        ctx.translate(opts.doubleOffset, opts.doubleOffset * 0.5);
-        ctx.strokeStyle = `rgba(${look.fleck}, ${0.32 * alpha})`;
-        ctx.lineWidth = 0.85 * invScale;
-        ctx.stroke(glyph.path);
-        ctx.restore();
-        ctx.restore();
-        return;
-      }
-
-      const primaryRgb = opts.customInkRgb ?? (opts.isSage ? look.ghost : look.ink);
-      const secondaryRgb =
-        opts.customInkRgb ?? (opts.isSage ? look.ghost : look.id === 'void' ? look.ghost : look.shard);
-
-      // 1. Crisp primary etched contour (no cloudy light-grey bloom halo)
-      const boost = opts.strokeBoost ?? 1;
-      if (opts.customGlowRgb && opts.glowBlur > 0.5 && !opts.isGhost) {
-        // Tight chromatic rim only when an explicit colored glow (e.g. ember copper / obsidian violet) is requested
-        ctx.strokeStyle = `rgba(${opts.customGlowRgb}, ${(0.22 * alpha).toFixed(3)})`;
-        ctx.lineWidth = (4.6 * boost) * invScale;
-        ctx.stroke(glyph.path);
-      }
-
-      ctx.strokeStyle = `rgba(${primaryRgb}, ${(opts.isGhost ? 0.68 : 0.98) * alpha})`;
-      ctx.lineWidth = ((opts.isGhost ? 1.18 : 1.95) * boost) * invScale;
-      ctx.stroke(glyph.path);
-
-      // 2. Signature crisp double-contour offset outline
-      ctx.save();
-      ctx.translate(opts.doubleOffset, opts.doubleOffset * 0.72);
-      ctx.strokeStyle = `rgba(${secondaryRgb}, ${(opts.isGhost ? 0.36 : 0.72) * alpha})`;
-      ctx.lineWidth = ((opts.isGhost ? 0.78 : 1.08) * boost) * invScale;
-      ctx.stroke(glyph.path);
-      ctx.restore();
-
-      // 4. Flickering high-frequency mineral segment sparks
-      if (!opts.isGhost && glyph.segments.length > 0 && opts.airSparkle > 0.08) {
-        const segCount = glyph.segments.length;
-        const step = Math.max(1, Math.floor(segCount / 7));
-        const phaseIdx = Math.floor(opts.timeSec * 9);
-        ctx.strokeStyle = `rgba(${look.shard}, ${(opts.bypassed ? 0.32 : 0.78) * alpha})`;
-        ctx.lineWidth = 1.15 * invScale;
-        ctx.setLineDash([2.4 * invScale, 3.2 * invScale]);
-        for (let i = phaseIdx % step; i < segCount; i += step) {
-          const seg = glyph.segments[i];
-          if (seg.length < 4) continue;
-          ctx.beginPath();
-          ctx.moveTo(seg[0], seg[1]);
-          for (let k = 2; k < seg.length; k += 2) {
-            ctx.lineTo(seg[k], seg[k + 1]);
-          }
-          ctx.stroke();
-        }
-        ctx.setLineDash([]);
-      }
-
-      ctx.restore();
     };
 
     const drawBackground = (
@@ -1352,6 +1260,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       ctx.save();
       ctx.scale(dpr, dpr);
+      captured=[];
+      captureScale=dpr;
 
       // 1. Atmospheric Backdrop
       if (fraktalAuto || isVjScene(activeComp)) {
@@ -1450,9 +1360,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         };
 
         if (fraktalAuto) {
-          drawFraktalScore(ctx,w,h,archive,trackTime,effectiveUserScale,react);
+          drawFraktalScore(ctx,w,h,archive,trackTime,effectiveUserScale,react,emit);
         } else if (isVjScene(activeComp)) {
-          drawVjScene(ctx, activeComp, w, h, archive, st.grooveClock, st.kickWalkF + st.melodyWalkF, st.familyIndex, effectiveUserScale);
+          drawVjScene(ctx, activeComp, w, h, archive, st.grooveClock, st.kickWalkF + st.melodyWalkF, st.familyIndex, effectiveUserScale,emit);
         } else if (
           activeComp === 'nn_monolith' ||
           activeComp === 'ritual_halo' ||
@@ -3195,10 +3105,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ctx.restore(); // End stereo binaural parallax layer
       }
 
-      // 4. Smooth cinematic chapter transition veil (zero chalk arcs, zero edge hairlines)
-      if (st.chapterFade > 0.01 && !fraktalAuto && !isVjScene(activeComp)) {
-        ctx.fillStyle = `rgba(0, 0, 0, ${(st.chapterFade * 0.55).toFixed(3)})`;
-        ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle='#000000';
+      ctx.fillRect(0,0,w,h);
+      const forms=viewMorph.frame(fraktalAuto?'fraktal':activeComp,captured,timeSec,w,h);
+      for(const n of forms){
+        if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
+        drawGlyph(ctx,n.glyph,n.x,n.y,n.size,n.rot,n.flip,n.shade);
       }
 
       // 6. Subtle red recording dot in top-right ONLY while actively recording video

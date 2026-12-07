@@ -1,0 +1,91 @@
+import type { PetroglyphArchive } from '../audio/petroglyphLib';
+
+export function silhouetteDescriptor(contours: number[][]): Float32Array {
+  const side=12, result=new Float32Array(side*side+3);
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,perimeter=0;
+  for(const p of contours)for(let i=0;i<p.length;i+=2){
+    minX=Math.min(minX,p[i]);maxX=Math.max(maxX,p[i]);
+    minY=Math.min(minY,p[i+1]);maxY=Math.max(maxY,p[i+1]);
+    const j=(i+2)%p.length;
+    perimeter+=Math.hypot(p[i]-p[j],p[i+1]-p[j+1]);
+  }
+  if(!Number.isFinite(minX))return result;
+  const width=Math.max(.01,maxX-minX),height=Math.max(.01,maxY-minY),size=Math.max(width,height);
+  const cx=(minX+maxX)/2,cy=(minY+maxY)/2;
+  for(let y=0;y<side;y++){
+    const line=cy+((y+.5)/side-.5)*size;
+    const crossings:number[]=[];
+    for(const p of contours)for(let i=0;i<p.length;i+=2){
+      const j=(i+2)%p.length,a=p[i+1],b=p[j+1];
+      if((a>line)===(b>line))continue;
+      crossings.push(p[i]+(line-a)*(p[j]-p[i])/(b-a));
+    }
+    crossings.sort((a,b)=>a-b);
+    for(let k=0;k+1<crossings.length;k+=2){
+      const start=((crossings[k]-cx)/size+.5)*side,end=((crossings[k+1]-cx)/size+.5)*side;
+      for(let x=Math.max(0,Math.floor(start));x<Math.min(side,Math.ceil(end));x++){
+        result[y*side+x]+=Math.max(0,Math.min(x+1,end)-Math.max(x,start));
+      }
+    }
+  }
+  result[side*side]=Math.log(width/height);
+  result[side*side+1]=Math.log1p(contours.length);
+  result[side*side+2]=Math.log1p(perimeter/size);
+  return result;
+}
+
+export function silhouetteDistance(a: Float32Array,b: Float32Array): number {
+  let diff=0,total=0;
+  for(let i=0;i<144;i++){
+    diff+=Math.abs(a[i]-b[i]);
+    total+=Math.max(a[i],b[i]);
+  }
+  return diff/Math.max(.01,total)+.16*Math.abs(a[144]-b[144])+
+    .055*Math.abs(a[145]-b[145])+.045*Math.abs(a[146]-b[146]);
+}
+
+const cache=new WeakMap<PetroglyphArchive,Map<number,Float32Array>>();
+
+function descriptor(archive:PetroglyphArchive,index:number):Float32Array {
+  let map=cache.get(archive);
+  if(!map){map=new Map();cache.set(archive,map);}
+  const previous=map.get(index);
+  if(previous)return previous;
+  const contours:number[][]=[];
+  if(archive.bytes&&archive.offsets){
+    let p:number[]=[];
+    for(let i=archive.offsets[index];i<archive.offsets[index+1];i+=2){
+      const x=archive.bytes[i],y=archive.bytes[i+1];
+      if(x===255&&y===255){if(p.length>=6)contours.push(p);p=[];}
+      else p.push(x,y);
+    }
+    if(p.length>=6)contours.push(p);
+  }else contours.push(...archive.getGlyph(index).contours);
+  const d=silhouetteDescriptor(contours);
+  map.set(index,d);
+  return d;
+}
+
+export function relatedArchiveGlyph(archive:PetroglyphArchive,parent:number,ordinal:number):number {
+  const count=archive.count;
+  if(count<2)return 0;
+  const wrap=(i:number)=>((i%count)+count)%count;
+  const from=descriptor(archive,parent);
+  const options:{index:number;distance:number}[]=[];
+  const used=new Set<number>([parent]);
+  const consider=(index:number)=>{
+    index=wrap(index);
+    if(used.has(index))return;
+    used.add(index);
+    const d=descriptor(archive,index);
+    let occupied=0;for(let i=0;i<144;i++)occupied+=d[i];
+    if(occupied<.4)return;
+    options.push({index,distance:silhouetteDistance(from,d)});
+  };
+  for(let j=1;j<=24;j++){consider(parent+j);consider(parent-j);}
+  for(let j=1;j<=8;j++){consider(parent+j*13);consider(parent-j*13);}
+  options.sort((a,b)=>a.distance-b.distance||a.index-b.index);
+  if(!options.length)return parent;
+  const shortlist=options.slice(0,Math.min(4,options.length)).filter(x=>x.distance<=options[0].distance+.12);
+  return shortlist[Math.abs(ordinal)%shortlist.length].index;
+}
