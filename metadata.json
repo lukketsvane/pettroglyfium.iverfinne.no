@@ -1,0 +1,6 @@
+{
+  "name": "Auralis Mastering Visualizer",
+  "description": "Precision Web Audio mastering console and reactive visualizer tailored exclusively for four preloaded original studio compositions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

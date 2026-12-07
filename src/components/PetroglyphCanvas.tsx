@@ -1,0 +1,3278 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type {
+  LiveTelemetry,
+  MasteringParams,
+  PetroglyphComposition,
+  PetroglyphLookId,
+  PetroglyphSceneComposition,
+  TrackDefinition,
+  TrackSceneCue,
+} from '../types/mastering';
+import { PETROGLYPH_LOOKS, type PetroglyphLookSpec } from '../audio/tracks';
+import {
+  loadPetroglyphArchive,
+  type BuiltGlyph,
+  type PetroglyphArchive,
+} from '../audio/petroglyphLib';
+import { clamp } from '../audio/dspMath';
+import {
+  buildSpiralGalaxySlots,
+  buildStarfield,
+  drawCupMarksOnGlyph,
+  drawFractalSpiralGalaxy,
+  drawRadialAudioRing,
+  drawTunnelMandala,
+} from './nordicArchetypes';
+import {
+  drawNnContactSheetScene,
+  drawNnEchoTrailScene,
+  drawNnKaleidoscopeScene,
+  drawNnMonolithScene,
+  drawNnQuadFamiliesScene,
+  drawNnTotemPillarScene,
+  type NnWalkMotionState,
+} from './nnWalkScenes';
+
+interface PetroglyphCanvasProps {
+  track: TrackDefinition;
+  lookOverride: PetroglyphLookId | null;
+  composition: PetroglyphComposition;
+  params: MasteringParams;
+  bypassed: boolean;
+  isPlaying: boolean;
+  isRecording: boolean;
+  gestureScale?: number;
+  reactivityScale?: number;
+  gestureSeedBump?: number;
+  readTelemetry: (timeSec: number) => LiveTelemetry;
+  getPlaybackTime: () => number;
+  getDurationSec: () => number;
+  onStageClick: (e: React.MouseEvent<HTMLCanvasElement>) => void;
+  onStageTouchStart?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
+  onStageTouchMove?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
+  onStageTouchEnd?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
+  onStageTouchCancel?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
+  onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
+  onActiveLookChange?: (look: PetroglyphLookId) => void;
+  onActiveCompositionChange?: (comp: PetroglyphSceneComposition) => void;
+}
+
+interface MineralStrand {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  len: number;
+  angle: number;
+  curve: number;
+  kind: 'hair' | 'shard' | 'dots';
+  phase: number;
+  weight: number;
+}
+
+interface GhostSlot {
+  glyphOffset: number;
+  xFrac: number;
+  yFrac: number;
+  scaleFrac: number;
+  rot: number;
+  driftPhase: number;
+  driftSpeed: number;
+  isDarkShadow: boolean;
+  alpha: number;
+}
+
+interface ConstellationSlot {
+  glyphOffset: number;
+  xFrac: number;
+  yFrac: number;
+  scaleFrac: number;
+  rot: number;
+  isPrimary: boolean;
+  isSageEcho: boolean;
+  alpha: number;
+}
+
+interface MuralSlot {
+  glyphOffset: number;
+  xFrac: number;
+  yFrac: number;
+  scaleFrac: number;
+  rot: number;
+  layer: 'bg' | 'mid' | 'hero';
+}
+
+interface RiverSlot {
+  along: number; // -0.75..0.75 along diagonal axis
+  across: number; // -0.38..0.38 perpendicular to diagonal axis
+  scaleFrac: number;
+  rot: number;
+  glyphOffset: number;
+  speedMult: number;
+  bright: boolean;
+}
+
+interface KaleidoSlot {
+  xDist: number; // 0.08..0.46 distance from vertical center axis
+  yFrac: number; // 0.08..0.92
+  scaleFrac: number;
+  rot: number;
+  glyphOffset: number;
+  bright: boolean;
+}
+
+interface GraphNode {
+  x: number;
+  y: number;
+  scale: number;
+  rot: number;
+  zone: 0 | 1 | 2;
+  glyphSeed: number;
+  edges: number[];
+}
+
+interface SentinelCrowdSlot {
+  x: number;
+  y: number;
+  scale: number;
+  rot: number;
+  offset: number;
+}
+
+interface SwarmSlot {
+  x: number;
+  y: number;
+  scale: number;
+  rot: number;
+  offset: number;
+  tier: 'dim' | 'mid' | 'focal';
+}
+
+/**
+ * Normalized 14-chapter Obsidian-Chalk choreography mapped across 0%..100% of each track.
+ * Pure pitch-black ground, crisp chalk-white focal carvings, matte stone-grey companions,
+ * zero hazy grey bloom.
+ */
+const SUITE_TIMELINE: Array<{ atFrac: number; cue: TrackSceneCue }> = [
+  { atFrac: 0.0, cue: { look: 'void', composition: 'nn_monolith' } },
+  { atFrac: 0.07, cue: { look: 'void', composition: 'nn_kaleidoscope' } },
+  { atFrac: 0.14, cue: { look: 'void', composition: 'nn_echo_trail' } },
+  { atFrac: 0.21, cue: { look: 'void', composition: 'nn_contact_sheet' } },
+  { atFrac: 0.28, cue: { look: 'void', composition: 'nn_totem_pillar' } },
+  { atFrac: 0.35, cue: { look: 'void', composition: 'nn_quad_families' } },
+  { atFrac: 0.42, cue: { look: 'void', composition: 'fractal_spiral' } },
+  { atFrac: 0.49, cue: { look: 'void', composition: 'tunnel_mandala' } },
+  { atFrac: 0.56, cue: { look: 'void', composition: 'radial_ring' } },
+  { atFrac: 0.63, cue: { look: 'void', composition: 'sentinel' } },
+  { atFrac: 0.69, cue: { look: 'void', composition: 'diagonal_ascent' } },
+  { atFrac: 0.75, cue: { look: 'void', composition: 'chorus_clash' } },
+  { atFrac: 0.81, cue: { look: 'void', composition: 'cross_rosette' } },
+  { atFrac: 0.87, cue: { look: 'void', composition: 'triskelion' } },
+  { atFrac: 0.92, cue: { look: 'void', composition: 'cosmogram_swarm' } },
+  { atFrac: 0.96, cue: { look: 'void', composition: 'vertical_twin' } },
+  { atFrac: 0.985, cue: { look: 'void', composition: 'outline_river' } },
+];
+
+function getSuiteCueAtProgress(progressFrac: number): TrackSceneCue {
+  const frac = ((progressFrac % 1) + 1) % 1;
+  let active = SUITE_TIMELINE[0].cue;
+  for (let i = 0; i < SUITE_TIMELINE.length; i++) {
+    if (frac >= SUITE_TIMELINE[i].atFrac) active = SUITE_TIMELINE[i].cue;
+    else break;
+  }
+  return active;
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function createGrainCanvas(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+  if (!g) return c;
+  const img = g.createImageData(256, 256);
+  const d = img.data;
+  const rnd = seededRand(841923);
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.floor(rnd() * 255);
+    d[i] = v;
+    d[i + 1] = v;
+    d[i + 2] = v;
+    d[i + 3] = 28;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+function buildMineralStrands(count: number): MineralStrand[] {
+  const rnd = seededRand(49102);
+  const items: MineralStrand[] = [];
+  for (let i = 0; i < count; i++) {
+    const roll = rnd();
+    const kind: MineralStrand['kind'] = roll < 0.48 ? 'hair' : roll < 0.86 ? 'shard' : 'dots';
+    items.push({
+      x: rnd(),
+      y: rnd(),
+      vx: (rnd() - 0.5) * 0.008,
+      vy: (rnd() - 0.5) * 0.006,
+      len: kind === 'hair' ? 24 + rnd() * 88 : kind === 'shard' ? 12 + rnd() * 42 : 16 + rnd() * 30,
+      angle: rnd() * Math.PI * 2,
+      curve: (rnd() - 0.5) * 0.9,
+      kind,
+      phase: rnd() * Math.PI * 2,
+      weight: 0.55 + rnd() * 0.72,
+    });
+  }
+  return items;
+}
+
+function buildGhostChorusSlots(): GhostSlot[] {
+  const rnd = seededRand(71209);
+  const slots: GhostSlot[] = [
+    { glyphOffset: 3, xFrac: -0.25, yFrac: -0.18, scaleFrac: 0.44, rot: -0.06, driftPhase: 0.4, driftSpeed: 0.35, isDarkShadow: false, alpha: 0.48 },
+    { glyphOffset: 7, xFrac: 0.27, yFrac: -0.16, scaleFrac: 0.42, rot: 0.08, driftPhase: 1.7, driftSpeed: 0.28, isDarkShadow: false, alpha: 0.46 },
+    { glyphOffset: 12, xFrac: -0.34, yFrac: 0.14, scaleFrac: 0.38, rot: 0.05, driftPhase: 2.9, driftSpeed: 0.31, isDarkShadow: true, alpha: 0.36 },
+    { glyphOffset: 17, xFrac: 0.32, yFrac: 0.18, scaleFrac: 0.4, rot: -0.09, driftPhase: 4.1, driftSpeed: 0.26, isDarkShadow: true, alpha: 0.34 },
+    { glyphOffset: 24, xFrac: -0.15, yFrac: -0.31, scaleFrac: 0.28, rot: 0.11, driftPhase: 5.0, driftSpeed: 0.42, isDarkShadow: false, alpha: 0.32 },
+    { glyphOffset: 31, xFrac: 0.17, yFrac: 0.3, scaleFrac: 0.3, rot: -0.04, driftPhase: 1.1, driftSpeed: 0.38, isDarkShadow: false, alpha: 0.3 },
+    { glyphOffset: 43, xFrac: -0.4, yFrac: -0.02, scaleFrac: 0.31, rot: -0.12, driftPhase: 3.4, driftSpeed: 0.22, isDarkShadow: false, alpha: 0.28 },
+    { glyphOffset: 56, xFrac: 0.41, yFrac: -0.04, scaleFrac: 0.29, rot: 0.14, driftPhase: 2.1, driftSpeed: 0.25, isDarkShadow: false, alpha: 0.27 },
+  ];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.24;
+    const rad = 0.24 + (i % 3) * 0.1;
+    slots.push({
+      glyphOffset: 68 + i * 17,
+      xFrac: Math.cos(a) * rad * 1.05,
+      yFrac: Math.sin(a) * rad * 1.15,
+      scaleFrac: 0.14 + rnd() * 0.13,
+      rot: (rnd() - 0.5) * 0.28,
+      driftPhase: rnd() * Math.PI * 2,
+      driftSpeed: 0.18 + rnd() * 0.28,
+      isDarkShadow: i % 2 === 0,
+      alpha: i % 2 === 0 ? 0.46 : 0.36,
+    });
+  }
+  return slots;
+}
+
+/**
+ * Connects each node to its k nearest spatial neighbours (plus minimum spanning links)
+ * to create authentic nearest-neighbour petroglyph constellation graphs.
+ */
+function wireNearestNeighbourEdges(nodes: GraphNode[], kPerNode = 2): GraphNode[] {
+  for (let i = 0; i < nodes.length; i++) {
+    const dists: Array<{ j: number; d: number }> = [];
+    for (let j = 0; j < nodes.length; j++) {
+      if (i === j) continue;
+      const dx = nodes[i].x - nodes[j].x;
+      const dy = nodes[i].y - nodes[j].y;
+      const zonePenalty = nodes[i].zone === nodes[j].zone ? 1 : 1.75;
+      dists.push({ j, d: Math.hypot(dx, dy) * zonePenalty });
+    }
+    dists.sort((a, b) => a.d - b.d);
+    const chosen: number[] = [];
+    for (let c = 0; c < Math.min(kPerNode, dists.length); c++) {
+      if (dists[c].d < 0.28) chosen.push(dists[c].j);
+    }
+    if (chosen.length === 0 && dists.length > 0) chosen.push(dists[0].j);
+    nodes[i].edges = chosen;
+  }
+  return nodes;
+}
+
+function buildEmberGraphNodes(): GraphNode[] {
+  const rnd = seededRand(680109);
+  const nodes: GraphNode[] = [];
+  // 3 organic constellation lobes sweeping vertically across the crimson hearth (IMG_6801)
+  const anchors: Array<{ cx: number; cy: number; rx: number; ry: number; count: number; zone: 0 | 1 | 2 }> = [
+    { cx: 0.46, cy: 0.21, rx: 0.22, ry: 0.11, count: 9, zone: 0 },
+    { cx: 0.58, cy: 0.5, rx: 0.28, ry: 0.15, count: 10, zone: 1 },
+    { cx: 0.44, cy: 0.78, rx: 0.27, ry: 0.12, count: 9, zone: 2 },
+  ];
+  let idx = 0;
+  for (const a of anchors) {
+    for (let i = 0; i < a.count; i++) {
+      const ang = (i / a.count) * Math.PI * 2 + rnd() * 0.55;
+      const rad = 0.22 + rnd() * 0.78;
+      nodes.push({
+        x: clamp(a.cx + Math.cos(ang) * a.rx * rad, 0.1, 0.9),
+        y: clamp(a.cy + Math.sin(ang) * a.ry * rad, 0.08, 0.92),
+        scale: 0.068 + rnd() * 0.052,
+        rot: (rnd() - 0.5) * 0.35,
+        zone: a.zone,
+        glyphSeed: idx++ * 19 + Math.floor(rnd() * 13),
+        edges: [],
+      });
+    }
+  }
+  return wireNearestNeighbourEdges(nodes, 2);
+}
+
+function buildCosmosGraphNodes(): GraphNode[] {
+  const rnd = seededRand(680217);
+  const nodes: GraphNode[] = [];
+  // 3 vertically stratified morphological zones: top magenta rings, mid emerald figures, bottom ice-blue vessels (IMG_6802)
+  const zones: Array<{ yMin: number; yMax: number; count: number; zone: 0 | 1 | 2 }> = [
+    { yMin: 0.08, yMax: 0.31, count: 18, zone: 0 },
+    { yMin: 0.36, yMax: 0.63, count: 20, zone: 1 },
+    { yMin: 0.68, yMax: 0.92, count: 20, zone: 2 },
+  ];
+  let idx = 0;
+  for (const z of zones) {
+    for (let i = 0; i < z.count; i++) {
+      const spread = z.zone === 0 ? 0.32 : z.zone === 1 ? 0.38 : 0.42;
+      const x = clamp(0.5 + ((rnd() + rnd()) / 2 - 0.5) * 2 * spread, 0.09, 0.91);
+      const y = z.yMin + (i / Math.max(1, z.count - 1)) * (z.yMax - z.yMin) + (rnd() - 0.5) * 0.04;
+      nodes.push({
+        x,
+        y: clamp(y, 0.07, 0.93),
+        scale: 0.052 + rnd() * 0.036,
+        rot: (rnd() - 0.5) * 0.3,
+        zone: z.zone,
+        glyphSeed: idx++,
+        edges: [],
+      });
+    }
+  }
+  return wireNearestNeighbourEdges(nodes, 3);
+}
+
+function buildMonolithTreeNodes(): GraphNode[] {
+  const rnd = seededRand(680541);
+  const nodes: GraphNode[] = [];
+  // Branching archive tree blooming inside the open right/center negative space of the monolith (IMG_6805)
+  for (let i = 0; i < 24; i++) {
+    const t = i / 23;
+    const spineX = 0.56 + Math.sin(t * Math.PI * 1.4) * 0.14;
+    const x = clamp(spineX + (rnd() - 0.45) * 0.34, 0.36, 0.91);
+    const y = clamp(0.12 + t * 0.78 + (rnd() - 0.5) * 0.05, 0.09, 0.92);
+    nodes.push({
+      x,
+      y,
+      scale: 0.055 + rnd() * 0.045,
+      rot: (rnd() - 0.5) * 0.25,
+      zone: t < 0.33 ? 0 : t < 0.66 ? 1 : 2,
+      glyphSeed: i * 23 + Math.floor(rnd() * 11),
+      edges: [],
+    });
+  }
+  return wireNearestNeighbourEdges(nodes, 2);
+}
+
+const SENTINEL_CROWD_SLOTS: SentinelCrowdSlot[] = [
+  // Distant top-right vanishing procession
+  { x: 0.93, y: 0.075, scale: 0.036, rot: 0.03, offset: 3 },
+  { x: 0.88, y: 0.115, scale: 0.044, rot: -0.04, offset: 11 },
+  { x: 0.83, y: 0.145, scale: 0.052, rot: 0.05, offset: 19 },
+  { x: 0.78, y: 0.18, scale: 0.06, rot: -0.02, offset: 29 },
+  { x: 0.72, y: 0.215, scale: 0.068, rot: 0.04, offset: 41 },
+  // Mid-upper drifting figures & vessels
+  { x: 0.44, y: 0.19, scale: 0.105, rot: 0.02, offset: 53 },
+  { x: 0.89, y: 0.245, scale: 0.125, rot: -0.03, offset: 67 },
+  { x: 0.61, y: 0.28, scale: 0.082, rot: 0.04, offset: 79 },
+  { x: 0.18, y: 0.39, scale: 0.092, rot: 0.02, offset: 97 },
+  { x: 0.51, y: 0.33, scale: 0.108, rot: -0.04, offset: 109 },
+  { x: 0.82, y: 0.36, scale: 0.112, rot: 0.02, offset: 127 },
+  // Center-right companion figures
+  { x: 0.38, y: 0.40, scale: 0.102, rot: -0.05, offset: 139 },
+  { x: 0.69, y: 0.415, scale: 0.118, rot: 0.04, offset: 151 },
+  { x: 0.88, y: 0.46, scale: 0.088, rot: -0.05, offset: 163 },
+  { x: 0.56, y: 0.495, scale: 0.112, rot: 0.03, offset: 179 },
+  { x: 0.49, y: 0.65, scale: 0.105, rot: -0.04, offset: 193 },
+  { x: 0.85, y: 0.71, scale: 0.12, rot: 0.02, offset: 211 },
+  { x: 0.71, y: 0.60, scale: 0.095, rot: -0.03, offset: 229 },
+];
+
+function buildSwarmSlots(): SwarmSlot[] {
+  const rnd = seededRand(743909);
+  const slots: SwarmSlot[] = [];
+
+  // 6 deliberate larger chalk-white focal anchors spaced cleanly through the upper-mid crown
+  const focalAnchors: Array<{ x: number; y: number; scale: number; offset: number }> = [
+    { x: 0.14, y: 0.10, scale: 0.115, offset: 5 },
+    { x: 0.44, y: 0.23, scale: 0.125, offset: 23 },
+    { x: 0.67, y: 0.22, scale: 0.108, offset: 47 },
+    { x: 0.87, y: 0.14, scale: 0.118, offset: 71 },
+    { x: 0.47, y: 0.40, scale: 0.106, offset: 97 },
+    { x: 0.44, y: 0.33, scale: 0.095, offset: 131 },
+  ];
+  for (const fa of focalAnchors) {
+    slots.push({
+      x: fa.x,
+      y: fa.y,
+      scale: fa.scale,
+      rot: (rnd() - 0.5) * 0.14,
+      offset: fa.offset,
+      tier: 'focal',
+    });
+  }
+
+  // 145 tapered archival carvings: dense & wide across the top crown, narrowing cleanly downward with calm pitch-black void at bottom (Plate 7)
+  for (let i = 0; i < 145; i++) {
+    const t = Math.pow(rnd(), 1.78); // strongly top-heavy density!
+    const y = 0.028 + t * 0.68;
+    // Wide at the top (0.48 half-width), tapering smoothly inward as y descends
+    const halfWidth = clamp(0.48 - Math.pow(Math.max(0, t - 0.1), 1.2) * 0.44, 0.09, 0.48);
+    const x = clamp(0.5 + (rnd() * 2 - 1) * halfWidth, 0.035, 0.965);
+
+    let tooClose = false;
+    for (const fa of focalAnchors) {
+      if (Math.hypot(x - fa.x, y - fa.y) < 0.068) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const scale = (0.030 + rnd() * 0.038) * (1 - t * 0.14);
+    slots.push({
+      x,
+      y,
+      scale,
+      rot: (rnd() - 0.5) * 0.22,
+      offset: 149 + i * 13,
+      tier: rnd() > 0.38 ? 'mid' : 'dim',
+    });
+  }
+
+  return slots;
+}
+
+function buildRiverSlots(count: number): RiverSlot[] {
+  const rnd = seededRand(3986687);
+  const items: RiverSlot[] = [];
+  for (let i = 0; i < count; i++) {
+    const along = (i / count) * 1.48 - 0.74 + (rnd() - 0.5) * 0.08;
+    // Gaussian-ish clustering along the diagonal spine
+    const across = ((rnd() + rnd() + rnd()) / 3 - 0.5) * 0.68;
+    const distFromSpine = Math.abs(across);
+    items.push({
+      along,
+      across,
+      scaleFrac: 0.085 + rnd() * 0.135,
+      rot: (rnd() - 0.5) * 0.75 + (rnd() < 0.22 ? Math.PI : 0),
+      glyphOffset: i * 11 + Math.floor(rnd() * 9),
+      speedMult: 0.7 + rnd() * 0.65,
+      bright: distFromSpine < 0.145 && rnd() > 0.22,
+    });
+  }
+  return items;
+}
+
+function buildKaleidoSlots(count: number): KaleidoSlot[] {
+  const rnd = seededRand(622703);
+  const items: KaleidoSlot[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / count;
+    const yFrac = 0.08 + t * 0.84 + (rnd() - 0.5) * 0.05;
+    // Arc outward around a dramatic dark central void near y = 0.5
+    const centerProximity = 1 - Math.min(1, Math.abs(yFrac - 0.5) * 2.1);
+    const minVoidPush = 0.11 + centerProximity * 0.11;
+    const xDist = minVoidPush + rnd() * (0.37 - centerProximity * 0.06);
+    items.push({
+      xDist,
+      yFrac,
+      scaleFrac: 0.095 + rnd() * 0.14,
+      rot: (rnd() - 0.5) * 0.65,
+      glyphOffset: i * 13 + Math.floor(rnd() * 7),
+      bright: xDist < minVoidPush + 0.16 || rnd() < 0.45,
+    });
+  }
+  return items;
+}
+
+const NESTED_PERIMETER_SLOTS = [
+  { x: 0.31, y: 0.08, s: 0.11, rot: -0.06, o: 9 },
+  { x: 0.16, y: 0.13, s: 0.09, rot: 0.1, o: 17 },
+  { x: 0.68, y: 0.07, s: 0.1, rot: 0.08, o: 29 },
+  { x: 0.13, y: 0.39, s: 0.11, rot: -0.05, o: 41 },
+  { x: 0.86, y: 0.39, s: 0.1, rot: 0.05, o: 53 },
+  { x: 0.91, y: 0.47, s: 0.09, rot: 0, o: 67 },
+  { x: 0.12, y: 0.54, s: 0.15, rot: -0.1, o: 79 },
+  { x: 0.82, y: 0.55, s: 0.11, rot: 0.04, o: 91 },
+  { x: 0.89, y: 0.66, s: 0.12, rot: -0.04, o: 103 },
+  { x: 0.09, y: 0.71, s: 0.08, rot: 0.08, o: 117 },
+  { x: 0.09, y: 0.81, s: 0.1, rot: 0, o: 131 },
+  { x: 0.9, y: 0.79, s: 0.1, rot: 0.07, o: 149 },
+  { x: 0.88, y: 0.92, s: 0.11, rot: -0.08, o: 163 },
+];
+
+const CONSTELLATION_SLOTS: ConstellationSlot[] = [
+  { glyphOffset: 0, xFrac: 0.22, yFrac: 0.24, scaleFrac: 0.28, rot: -0.04, isPrimary: true, isSageEcho: false, alpha: 0.92 },
+  { glyphOffset: 5, xFrac: 0.5, yFrac: 0.22, scaleFrac: 0.26, rot: 0.03, isPrimary: true, isSageEcho: false, alpha: 0.88 },
+  { glyphOffset: 11, xFrac: 0.78, yFrac: 0.26, scaleFrac: 0.24, rot: -0.07, isPrimary: true, isSageEcho: false, alpha: 0.86 },
+  { glyphOffset: 19, xFrac: 0.2, yFrac: 0.52, scaleFrac: 0.27, rot: 0.05, isPrimary: true, isSageEcho: false, alpha: 0.9 },
+  { glyphOffset: 29, xFrac: 0.53, yFrac: 0.48, scaleFrac: 0.24, rot: -0.02, isPrimary: false, isSageEcho: true, alpha: 0.76 },
+  { glyphOffset: 37, xFrac: 0.81, yFrac: 0.54, scaleFrac: 0.22, rot: 0.09, isPrimary: true, isSageEcho: false, alpha: 0.84 },
+  { glyphOffset: 47, xFrac: 0.17, yFrac: 0.78, scaleFrac: 0.25, rot: -0.06, isPrimary: true, isSageEcho: false, alpha: 0.88 },
+  { glyphOffset: 59, xFrac: 0.47, yFrac: 0.77, scaleFrac: 0.28, rot: 0.04, isPrimary: true, isSageEcho: false, alpha: 0.92 },
+  { glyphOffset: 71, xFrac: 0.79, yFrac: 0.76, scaleFrac: 0.29, rot: -0.05, isPrimary: true, isSageEcho: false, alpha: 0.9 },
+  { glyphOffset: 83, xFrac: 0.36, yFrac: 0.38, scaleFrac: 0.17, rot: 0.12, isPrimary: false, isSageEcho: true, alpha: 0.62 },
+  { glyphOffset: 97, xFrac: 0.66, yFrac: 0.64, scaleFrac: 0.18, rot: -0.1, isPrimary: false, isSageEcho: true, alpha: 0.58 },
+];
+
+const PAPER_SATELLITES = [
+  { glyphOffset: 13, xFrac: 0.2, yFrac: 0.26, scaleFrac: 0.16, rot: -0.05, alpha: 0.52 },
+  { glyphOffset: 29, xFrac: 0.14, yFrac: 0.44, scaleFrac: 0.14, rot: 0.07, alpha: 0.45 },
+  { glyphOffset: 47, xFrac: 0.73, yFrac: 0.32, scaleFrac: 0.15, rot: -0.04, alpha: 0.5 },
+  { glyphOffset: 61, xFrac: 0.78, yFrac: 0.54, scaleFrac: 0.17, rot: 0.06, alpha: 0.52 },
+  { glyphOffset: 89, xFrac: 0.68, yFrac: 0.74, scaleFrac: 0.14, rot: -0.08, alpha: 0.46 },
+  { glyphOffset: 109, xFrac: 0.23, yFrac: 0.76, scaleFrac: 0.13, rot: 0.05, alpha: 0.42 },
+];
+
+const MURAL_SLOTS: MuralSlot[] = [
+  { glyphOffset: 18, xFrac: 0.14, yFrac: 0.4, scaleFrac: 0.16, rot: -0.03, layer: 'bg' },
+  { glyphOffset: 31, xFrac: 0.28, yFrac: 0.37, scaleFrac: 0.17, rot: 0.02, layer: 'bg' },
+  { glyphOffset: 49, xFrac: 0.84, yFrac: 0.33, scaleFrac: 0.16, rot: -0.05, layer: 'bg' },
+  { glyphOffset: 67, xFrac: 0.26, yFrac: 0.78, scaleFrac: 0.28, rot: 0.04, layer: 'bg' },
+  { glyphOffset: 83, xFrac: 0.66, yFrac: 0.76, scaleFrac: 0.26, rot: -0.02, layer: 'bg' },
+  { glyphOffset: 101, xFrac: 0.54, yFrac: 0.87, scaleFrac: 0.34, rot: 0.01, layer: 'bg' },
+  { glyphOffset: 115, xFrac: 0.85, yFrac: 0.68, scaleFrac: 0.2, rot: -0.04, layer: 'bg' },
+  { glyphOffset: 9, xFrac: 0.16, yFrac: 0.55, scaleFrac: 0.19, rot: 0.02, layer: 'mid' },
+  { glyphOffset: 23, xFrac: 0.32, yFrac: 0.61, scaleFrac: 0.22, rot: -0.03, layer: 'mid' },
+  { glyphOffset: 41, xFrac: 0.5, yFrac: 0.57, scaleFrac: 0.18, rot: 0.04, layer: 'mid' },
+  { glyphOffset: 57, xFrac: 0.7, yFrac: 0.6, scaleFrac: 0.21, rot: -0.02, layer: 'mid' },
+  { glyphOffset: 73, xFrac: 0.84, yFrac: 0.44, scaleFrac: 0.15, rot: 0.06, layer: 'mid' },
+  { glyphOffset: 89, xFrac: 0.44, yFrac: 0.68, scaleFrac: 0.14, rot: -0.05, layer: 'mid' },
+  { glyphOffset: 0, xFrac: 0.62, yFrac: 0.46, scaleFrac: 0.39, rot: -0.02, layer: 'hero' },
+  { glyphOffset: 4, xFrac: 0.84, yFrac: 0.49, scaleFrac: 0.22, rot: 0.03, layer: 'hero' },
+];
+
+function lerpRgb(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number
+): string {
+  const r = Math.round(a[0] + (b[0] - a[0]) * t);
+  const g = Math.round(a[1] + (b[1] - a[1]) * t);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * t);
+  return `rgb(${r},${g},${bl})`;
+}
+
+export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
+  track,
+  lookOverride,
+  composition,
+  params,
+  bypassed,
+  isPlaying,
+  isRecording,
+  gestureScale = 1,
+  reactivityScale = 1.15,
+  gestureSeedBump = 0,
+  readTelemetry,
+  getPlaybackTime,
+  getDurationSec,
+  onStageClick,
+  onStageTouchStart,
+  onStageTouchMove,
+  onStageTouchEnd,
+  onStageTouchCancel,
+  onCanvasReady,
+  onActiveLookChange,
+  onActiveCompositionChange,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const archiveRef = useRef<PetroglyphArchive | null>(null);
+  const [archiveCount, setArchiveCount] = useState<number>(0);
+  const [renderedLook, setRenderedLook] = useState<PetroglyphLookId>(
+    lookOverride ?? track.defaultLook
+  );
+  const [renderedComp, setRenderedComp] = useState<PetroglyphSceneComposition>(
+    composition === 'auto' ? track.defaultComposition : composition
+  );
+
+  const propsRef = useRef({
+    track,
+    lookOverride,
+    composition,
+    params,
+    bypassed,
+    isPlaying,
+    isRecording,
+    gestureScale,
+    reactivityScale,
+    readTelemetry,
+    getPlaybackTime,
+    getDurationSec,
+    onActiveLookChange,
+    onActiveCompositionChange,
+  });
+  propsRef.current = {
+    track,
+    lookOverride,
+    composition,
+    params,
+    bypassed,
+    isPlaying,
+    isRecording,
+    gestureScale,
+    reactivityScale,
+    readTelemetry,
+    getPlaybackTime,
+    getDurationSec,
+    onActiveLookChange,
+    onActiveCompositionChange,
+  };
+
+  const userScaleRef = useRef<number>(1.0);
+  const cutDensityRef = useRef<number>(1.0);
+
+  const stateRef = useRef({
+    glyphIndex: Math.floor(track.glyphRegionStart * 9998),
+    companionIndex: Math.floor(track.glyphRegionStart * 9998) + 41,
+    lastOnsetTime: -10,
+    lastSnareCutTime: -10,
+    lastIdleStepTime: 0,
+    energyEma: 0.12,
+    prevSub: 0,
+    beatPulse: 0,
+    kickSpin: 0,
+    snareSnap: 0,
+    melodyPhase: 0,
+    hatFlicker: 0,
+    /** Five independent strictly audio-gated NN-Walk morphological cursors */
+    kickWalkF: 0,
+    bassWalkF: 0,
+    melodyWalkF: 0,
+    snareWalkF: 0,
+    hatWalkF: 0,
+    grooveClock: 0,
+    snareFlip: false,
+    snareWalkDir: 1,
+    xrayReveal: 0,
+    familyIndex: 0,
+    prevKickHit: 0,
+    prevSnareHit: 0,
+    snareStep: 0,
+    lastBeatCount: 0,
+    chapterFade: 0,
+    smoothGestureScale: gestureScale ?? 1.0,
+    smoothReactivity: reactivityScale ?? 1.15,
+    smoothStereoPan: 0,
+    smoothStereoSpread: 0.22,
+    smoothBassPitch: 0.35,
+    autoSceneOffset: 0,
+    lastAutoCutTime: 0,
+    strands: buildMineralStrands(92),
+    ghostSlots: buildGhostChorusSlots(),
+    riverSlots: buildRiverSlots(38),
+    kaleidoSlots: buildKaleidoSlots(22),
+    emberGraph: buildEmberGraphNodes(),
+    cosmosGraph: buildCosmosGraphNodes(),
+    monolithTree: buildMonolithTreeNodes(),
+    swarmSlots: buildSwarmSlots(),
+    spiralSlots: buildSpiralGalaxySlots(),
+    stars: buildStarfield(160),
+    lineageStep: 0,
+    lastLook: lookOverride ?? track.defaultLook,
+    lastComp: (composition === 'auto'
+      ? track.defaultComposition
+      : composition) as PetroglyphSceneComposition,
+  });
+
+  // React to invisible iOS 2-finger tap re-seed gesture (shifts NN-Walk family cleanly)
+  useEffect(() => {
+    if (gestureSeedBump <= 0) return;
+    const st = stateRef.current;
+    st.lineageStep = (st.lineageStep + 1) % 10;
+    st.familyIndex = (st.familyIndex + 1) % 5;
+    st.kickWalkF += 24;
+    st.melodyWalkF += 32;
+    const archive = archiveRef.current;
+    if (archive) {
+      st.glyphIndex = archive.stepIndex(st.glyphIndex, 7, propsRef.current.track.complexityTarget);
+    } else {
+      st.glyphIndex = (st.glyphIndex + 37) % 9998;
+    }
+  }, [gestureSeedBump]);
+
+  useEffect(() => {
+    let active = true;
+    loadPetroglyphArchive()
+      .then((archive) => {
+        if (!active) return;
+        archiveRef.current = archive;
+        // Start on a richly detailed carving (deer/boat/figurative morphology) instead of a simple dot/ring
+        const seedIdx = Math.floor(propsRef.current.track.glyphRegionStart * archive.count);
+        stateRef.current.glyphIndex = archive.stepIndex(seedIdx, 2, 0.74);
+        setArchiveCount(archive.count);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    onCanvasReady?.(canvasRef.current);
+    return () => onCanvasReady?.(null);
+  }, [onCanvasReady]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.shiftKey) {
+        cutDensityRef.current = clamp(
+          cutDensityRef.current + (e.deltaY > 0 ? -0.15 : 0.15),
+          0.5,
+          2.5
+        );
+      } else {
+        userScaleRef.current = clamp(
+          userScaleRef.current + (e.deltaY > 0 ? -0.07 : 0.07),
+          0.65,
+          1.55
+        );
+      }
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const grainCanvas = createGrainCanvas();
+    const grainPattern = ctx.createPattern(grainCanvas, 'repeat');
+
+    let rafId = 0;
+    let timerId = 0;
+    const startMs = performance.now();
+    let prevMs = startMs;
+    const isAutomated = typeof navigator !== 'undefined' && navigator.webdriver;
+
+    const drawDoubleEtchedGlyph = (
+      glyph: BuiltGlyph,
+      cx: number,
+      cy: number,
+      size: number,
+      rot: number,
+      alpha: number,
+      look: PetroglyphLookSpec,
+      opts: {
+        glowBlur: number;
+        doubleOffset: number;
+        isGhost?: boolean;
+        isDarkGhost?: boolean;
+        isSage?: boolean;
+        customInkRgb?: string;
+        customGlowRgb?: string;
+        solidFill?: boolean;
+        hollowOutline?: boolean;
+        cutoutHalo?: boolean;
+        flipX?: boolean;
+        flipY?: boolean;
+        scaleY?: number;
+        bypassed: boolean;
+        airSparkle: number;
+        timeSec: number;
+        strokeBoost?: number;
+      }
+    ) => {
+      if (alpha <= 0.01 || size <= 3) return;
+      const scale = size / 100;
+      const invScale = 1 / Math.max(0.15, scale);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.scale(
+        scale * (opts.flipX ? -1 : 1),
+        scale * (opts.flipY ? -1 : 1) * (opts.scaleY ?? 1)
+      );
+      ctx.translate(-50, -50);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      if (opts.hollowOutline) {
+        // Plate 1 look: pitch-black interior occlusion + crisp hollow luminous chalk rim (zero muddy grey bloom)
+        const rimRgb = opts.customInkRgb ?? '255,255,255';
+        const boost = opts.strokeBoost ?? 1;
+        ctx.fillStyle = '#000000';
+        ctx.fill(glyph.path, 'evenodd');
+        ctx.strokeStyle = `rgba(${rimRgb}, ${(0.28 * alpha).toFixed(3)})`;
+        ctx.lineWidth = (4.6 * boost) * invScale;
+        ctx.stroke(glyph.path);
+        ctx.strokeStyle = `rgba(${rimRgb}, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = (2.15 * boost) * invScale;
+        ctx.stroke(glyph.path);
+        ctx.restore();
+        return;
+      }
+
+      if (opts.solidFill) {
+        const fillRgb = opts.customInkRgb ?? look.ink;
+        if (opts.cutoutHalo) {
+          // Crisp linocut obsidian separation rim behind foreground reliefs so overlapping carvings never muddy
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 7.4 * invScale;
+          ctx.stroke(glyph.path);
+        }
+        ctx.fillStyle = `rgba(${fillRgb}, ${alpha})`;
+        ctx.fill(glyph.path, 'evenodd');
+        ctx.strokeStyle = `rgba(${fillRgb}, ${alpha})`;
+        ctx.lineWidth = (2.4 * (opts.strokeBoost ?? 1)) * invScale;
+        ctx.stroke(glyph.path);
+        ctx.restore();
+        return;
+      }
+
+      if (look.isLightPaper && !opts.customInkRgb) {
+        const inkRgb = opts.isGhost ? look.ghost : look.ink;
+        if (!opts.isGhost) {
+          ctx.save();
+          ctx.translate(-2.4, 1.3);
+          ctx.strokeStyle = `rgba(20, 22, 26, ${0.09 * alpha})`;
+          ctx.lineWidth = (3.4 * (opts.strokeBoost ?? 1)) * invScale;
+          ctx.stroke(glyph.path);
+          ctx.restore();
+        }
+        ctx.strokeStyle = `rgba(${inkRgb}, ${0.92 * alpha})`;
+        ctx.lineWidth = ((opts.isGhost ? 1.05 : 1.55) * (opts.strokeBoost ?? 1)) * invScale;
+        ctx.stroke(glyph.path);
+
+        ctx.save();
+        ctx.translate(opts.doubleOffset * 0.95, opts.doubleOffset * 0.65);
+        ctx.strokeStyle = `rgba(${inkRgb}, ${(opts.isGhost ? 0.45 : 0.76) * alpha})`;
+        ctx.lineWidth = ((opts.isGhost ? 0.72 : 1.05) * (opts.strokeBoost ?? 1)) * invScale;
+        ctx.stroke(glyph.path);
+        ctx.restore();
+
+        ctx.restore();
+        return;
+      }
+
+      if (opts.isDarkGhost) {
+        ctx.strokeStyle = `rgba(${look.fleck}, ${0.58 * alpha})`;
+        ctx.lineWidth = 1.35 * invScale;
+        ctx.stroke(glyph.path);
+        ctx.save();
+        ctx.translate(opts.doubleOffset, opts.doubleOffset * 0.5);
+        ctx.strokeStyle = `rgba(${look.fleck}, ${0.32 * alpha})`;
+        ctx.lineWidth = 0.85 * invScale;
+        ctx.stroke(glyph.path);
+        ctx.restore();
+        ctx.restore();
+        return;
+      }
+
+      const primaryRgb = opts.customInkRgb ?? (opts.isSage ? look.ghost : look.ink);
+      const secondaryRgb =
+        opts.customInkRgb ?? (opts.isSage ? look.ghost : look.id === 'void' ? look.ghost : look.shard);
+
+      // 1. Crisp primary etched contour (no cloudy light-grey bloom halo)
+      const boost = opts.strokeBoost ?? 1;
+      if (opts.customGlowRgb && opts.glowBlur > 0.5 && !opts.isGhost) {
+        // Tight chromatic rim only when an explicit colored glow (e.g. ember copper / obsidian violet) is requested
+        ctx.strokeStyle = `rgba(${opts.customGlowRgb}, ${(0.22 * alpha).toFixed(3)})`;
+        ctx.lineWidth = (4.6 * boost) * invScale;
+        ctx.stroke(glyph.path);
+      }
+
+      ctx.strokeStyle = `rgba(${primaryRgb}, ${(opts.isGhost ? 0.68 : 0.98) * alpha})`;
+      ctx.lineWidth = ((opts.isGhost ? 1.18 : 1.95) * boost) * invScale;
+      ctx.stroke(glyph.path);
+
+      // 2. Signature crisp double-contour offset outline
+      ctx.save();
+      ctx.translate(opts.doubleOffset, opts.doubleOffset * 0.72);
+      ctx.strokeStyle = `rgba(${secondaryRgb}, ${(opts.isGhost ? 0.36 : 0.72) * alpha})`;
+      ctx.lineWidth = ((opts.isGhost ? 0.78 : 1.08) * boost) * invScale;
+      ctx.stroke(glyph.path);
+      ctx.restore();
+
+      // 4. Flickering high-frequency mineral segment sparks
+      if (!opts.isGhost && glyph.segments.length > 0 && opts.airSparkle > 0.08) {
+        const segCount = glyph.segments.length;
+        const step = Math.max(1, Math.floor(segCount / 7));
+        const phaseIdx = Math.floor(opts.timeSec * 9);
+        ctx.strokeStyle = `rgba(${look.shard}, ${(opts.bypassed ? 0.32 : 0.78) * alpha})`;
+        ctx.lineWidth = 1.15 * invScale;
+        ctx.setLineDash([2.4 * invScale, 3.2 * invScale]);
+        for (let i = phaseIdx % step; i < segCount; i += step) {
+          const seg = glyph.segments[i];
+          if (seg.length < 4) continue;
+          ctx.beginPath();
+          ctx.moveTo(seg[0], seg[1]);
+          for (let k = 2; k < seg.length; k += 2) {
+            ctx.lineTo(seg[k], seg[k + 1]);
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      ctx.restore();
+    };
+
+    const drawBackground = (
+      w: number,
+      h: number,
+      look: PetroglyphLookSpec,
+      activeComp: PetroglyphSceneComposition,
+      timeSec: number,
+      sub: number,
+      grNorm: number,
+      eqSubNorm: number,
+      isBypassed: boolean
+    ) => {
+      if (activeComp === 'matrix' || activeComp === 'monolith_tree') {
+        // Pure crisp archival museum paper (IMG_6804, IMG_6805)
+        ctx.fillStyle = '#FAFAFA';
+        ctx.fillRect(0, 0, w, h);
+      } else if (
+        look.id === 'void' ||
+        activeComp === 'nn_monolith' ||
+        activeComp === 'nn_kaleidoscope' ||
+        activeComp === 'nn_echo_trail' ||
+        activeComp === 'nn_contact_sheet' ||
+        activeComp === 'nn_totem_pillar' ||
+        activeComp === 'nn_quad_families' ||
+        activeComp === 'fractal_spiral' ||
+        activeComp === 'tunnel_mandala' ||
+        activeComp === 'radial_ring' ||
+        activeComp === 'graph_cosmos' ||
+        activeComp === 'frame_tunnel' ||
+        activeComp === 'sentinel' ||
+        activeComp === 'outline_river' ||
+        activeComp === 'diagonal_ascent' ||
+        activeComp === 'vertical_twin' ||
+        activeComp === 'cross_rosette' ||
+        activeComp === 'triskelion' ||
+        activeComp === 'cosmogram_swarm' ||
+        activeComp === 'chorus_clash'
+      ) {
+        // Pure pitch-black obsidian void (zero cloudy grey wash)
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+      } else if (activeComp === 'graph_ember') {
+        // Deep charcoal-to-crimson hearth horizon (IMG_6801)
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, 'rgb(8, 6, 8)');
+        grad.addColorStop(0.28, 'rgb(64, 16, 16)');
+        grad.addColorStop(0.52, 'rgb(142, 38, 30)');
+        grad.addColorStop(0.76, 'rgb(68, 16, 16)');
+        grad.addColorStop(1, 'rgb(8, 6, 8)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      } else if (activeComp === 'nested') {
+        // Deep obsidian-violet cavern for Nested Recursive Echo (226C5070.png)
+        const grad = ctx.createRadialGradient(
+          w * 0.5,
+          h * 0.48,
+          Math.min(w, h) * 0.04,
+          w * 0.5,
+          h * 0.5,
+          Math.max(w, h) * 0.72
+        );
+        grad.addColorStop(0, `rgb(${Math.round(32 + sub * 18)}, ${Math.round(14 + sub * 10)}, ${Math.round(36 + sub * 20)})`);
+        grad.addColorStop(0.45, 'rgb(14, 7, 17)');
+        grad.addColorStop(1, '#040206');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      } else if (activeComp === 'pentagram') {
+        // Warm burnt-copper ember hearth bloom on deep obsidian (BCC866FC.png)
+        ctx.fillStyle = '#060303';
+        ctx.fillRect(0, 0, w, h);
+        const rMax = Math.min(w, h) * (0.48 + sub * 0.08);
+        const hearth = ctx.createRadialGradient(w * 0.5, h * 0.49, rMax * 0.05, w * 0.5, h * 0.49, rMax);
+        hearth.addColorStop(0, `rgba(138, 46, 20, ${0.42 + sub * 0.14})`);
+        hearth.addColorStop(0.55, `rgba(74, 22, 10, ${0.28 + sub * 0.08})`);
+        hearth.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = hearth;
+        ctx.fillRect(0, 0, w, h);
+      } else if (look.verticalStops) {
+        // Nordic Fjord sky-to-midnight-water horizon (3E9CFA2A.png)
+        const [top, mist, waterMid, abyss] = look.verticalStops;
+        const horizonY = 0.34 + Math.sin(timeSec * 0.25) * 0.012;
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, lerpRgb(top, top, 0));
+        grad.addColorStop(horizonY * 0.72, lerpRgb(mist, mist, 0));
+        grad.addColorStop(horizonY + 0.12, lerpRgb(waterMid, waterMid, 0));
+        grad.addColorStop(0.75, lerpRgb(waterMid, abyss, 0.76));
+        grad.addColorStop(1, lerpRgb(abyss, abyss, 0));
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      } else if (look.bands) {
+        const [outer, mid, core] = look.bands;
+        const driftSpeed = 0.22 + sub * 0.35 + eqSubNorm * 0.14;
+        const horizonShift = Math.sin(timeSec * driftSpeed) * 0.032;
+        const bandSpread = clamp(0.24 - grNorm * 0.035 + (isBypassed ? 0.03 : 0), 0.16, 0.3);
+        const center = 0.52 + horizonShift;
+
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, lerpRgb(outer, outer, 0));
+        grad.addColorStop(clamp(center - bandSpread * 1.48, 0.06, 0.45), lerpRgb(outer, mid, 0.8));
+        grad.addColorStop(clamp(center - bandSpread * 0.62, 0.14, 0.48), lerpRgb(mid, core, 0.66));
+        grad.addColorStop(clamp(center, 0.36, 0.66), lerpRgb(core, core, 0));
+        grad.addColorStop(clamp(center + bandSpread * 0.62, 0.54, 0.88), lerpRgb(mid, core, 0.58));
+        grad.addColorStop(clamp(center + bandSpread * 1.48, 0.58, 0.95), lerpRgb(outer, mid, 0.76));
+        grad.addColorStop(1, lerpRgb(outer, outer, 0));
+
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        if (look.caustics) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          for (let i = 0; i < 6; i++) {
+            const phase = (i / 6) * h * 1.2 + Math.sin(timeSec * 0.35 + i) * 28;
+            const beam = ctx.createLinearGradient(0, phase + 120, w, phase - 120);
+            beam.addColorStop(0, 'rgba(0, 180, 255, 0)');
+            beam.addColorStop(0.5, `rgba(145, 232, 255, ${isBypassed ? 0.06 : 0.15 + sub * 0.08})`);
+            beam.addColorStop(1, 'rgba(0, 180, 255, 0)');
+            ctx.fillStyle = beam;
+            ctx.beginPath();
+            ctx.moveTo(0, phase + 70);
+            ctx.lineTo(w, phase - 150);
+            ctx.lineTo(w, phase - 90);
+            ctx.lineTo(0, phase + 130);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        const mistGrad = ctx.createRadialGradient(
+          w * (0.5 + Math.cos(timeSec * 0.17) * 0.03),
+          h * center,
+          h * 0.03,
+          w * 0.5,
+          h * center,
+          Math.min(w, h) * 0.48
+        );
+        mistGrad.addColorStop(
+          0,
+          look.voidMist ?? `rgba(${look.shard}, ${isBypassed ? 0.08 : 0.2 + sub * 0.09})`
+        );
+        mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.fillStyle = look.bg ?? '#000000';
+        ctx.fillRect(0, 0, w, h);
+
+        if (look.voidMist && activeComp !== 'quad' && activeComp !== 'mirror' && activeComp !== 'river' && activeComp !== 'kaleidoscope') {
+          const rMax = Math.min(w, h) * (0.46 + sub * 0.08);
+          const mist = ctx.createRadialGradient(w * 0.5, h * 0.5, rMax * 0.04, w * 0.5, h * 0.5, rMax);
+          mist.addColorStop(0, look.voidMist);
+          mist.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = mist;
+          ctx.fillRect(0, 0, w, h);
+        }
+      }
+
+      if (grainPattern && look.tex > 0) {
+        ctx.save();
+        ctx.globalAlpha = look.tex * (isBypassed ? 0.55 : 1);
+        ctx.fillStyle = grainPattern;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    };
+
+    const drawMineralStrands = (
+      w: number,
+      h: number,
+      look: PetroglyphLookSpec,
+      dt: number,
+      timeSec: number,
+      airEnergy: number,
+      eqAirNorm: number,
+      sub: number,
+      isBypassed: boolean,
+      swirlCenter?: boolean
+    ) => {
+      const strands = stateRef.current.strands;
+      const activeRatio = clamp(0.55 + airEnergy * 0.45 + eqAirNorm * 0.25, 0.35, 1);
+      const activeCount = Math.floor(strands.length * activeRatio);
+      const speedMult = 1 + sub * 1.8;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < activeCount; i++) {
+        const s = strands[i];
+        s.x = (s.x + s.vx * dt * speedMult + 1) % 1;
+        s.y = (s.y + s.vy * dt * speedMult + 1) % 1;
+
+        const px = s.x * w;
+        const py = s.y * h;
+        const ang = swirlCenter
+          ? Math.atan2(py - h * 0.5, px - w * 0.5) + Math.PI * 0.52
+          : s.angle + Math.sin(timeSec * 0.7 + s.phase) * 0.14;
+        const ex = px + Math.cos(ang) * s.len;
+        const ey = py + Math.sin(ang) * s.len;
+        const mx = (px + ex) * 0.5 - Math.sin(ang) * s.len * s.curve * 0.35;
+        const my = (py + ey) * 0.5 + Math.cos(ang) * s.len * s.curve * 0.35;
+
+        if (s.kind === 'hair') {
+          ctx.strokeStyle = `rgba(${look.fleck}, ${look.isLightPaper ? 0.26 : 0.46})`;
+          ctx.lineWidth = s.weight * 0.95;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.quadraticCurveTo(mx, my, ex, ey);
+          ctx.stroke();
+        } else if (s.kind === 'shard') {
+          const shimmer = 0.28 + 0.48 * (0.5 + 0.5 * Math.sin(timeSec * 2.3 + s.phase));
+          const shardAlpha = shimmer * (isBypassed ? 0.55 : 0.92 + airEnergy * 0.35);
+          ctx.strokeStyle = `rgba(${look.shard}, ${clamp(shardAlpha, 0.12, 0.86)})`;
+          ctx.lineWidth = 0.95;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(mx, my);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgba(${look.fleck}, ${look.isLightPaper ? 0.3 : 0.46})`;
+          for (let d = 0; d < 4; d++) {
+            const t = d / 3;
+            const dx = px + (ex - px) * t;
+            const dy = py + (ey - py) * t;
+            ctx.beginPath();
+            ctx.arc(dx, dy, 0.9 + (d % 2) * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      ctx.restore();
+    };
+
+    const draw = (nowMs: number) => {
+      const dt = Math.min(0.08, Math.max(0.004, (nowMs - prevMs) / 1000));
+      prevMs = nowMs;
+      const timeSec = (nowMs - startMs) / 1000;
+
+      const {
+        track: activeTrack,
+        lookOverride: manualLook,
+        composition: compMode,
+        params: mParams,
+        bypassed: isBypassed,
+        isPlaying: playing,
+        isRecording: recording,
+        gestureScale: pinchScale,
+        reactivityScale: reactProp,
+        readTelemetry: sampleTel,
+        getPlaybackTime: getTrackTime,
+        getDurationSec: getTrackDuration,
+        onActiveLookChange: notifyLook,
+        onActiveCompositionChange: notifyComp,
+      } = propsRef.current;
+
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const pw = Math.floor(w * dpr);
+      const ph = Math.floor(h * dpr);
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+
+      const tel = sampleTel(timeSec);
+      const r = tel.rhythm;
+      const st = stateRef.current;
+
+      // Silky ProMotion-style spring damping for 2-finger zoom, 3-finger reactivity, and binaural stereo parallax
+      const smoothAlpha = 1 - Math.exp(-dt * 16);
+      st.smoothGestureScale += ((pinchScale ?? 1) - st.smoothGestureScale) * smoothAlpha;
+      st.smoothReactivity += (clamp(reactProp ?? 1.15, 0.4, 2.4) - st.smoothReactivity) * smoothAlpha;
+      st.smoothStereoPan += (r.stereoPan - st.smoothStereoPan) * (1 - Math.exp(-dt * 11));
+      st.smoothStereoSpread += (r.stereoSpread - st.smoothStereoSpread) * (1 - Math.exp(-dt * 8));
+      st.smoothBassPitch += (r.bassPitch - st.smoothBassPitch) * (1 - Math.exp(-dt * 10));
+
+      const react = st.smoothReactivity;
+      const sub = tel.bandEnergies.sub;
+      const low = tel.bandEnergies.low;
+      const mid = tel.bandEnergies.mid;
+      const air = tel.bandEnergies.air;
+      const grNorm = clamp(Math.abs(tel.gainReductionDb) / 8, 0, 1);
+
+      const eqSubNorm = isBypassed ? 0 : mParams.eqSubDb / 6;
+      const eqAirNorm = isBypassed ? 0 : mParams.eqAirDb / 6;
+      const tapeNorm = isBypassed ? 0 : mParams.tapeDrive / 100;
+      const widthNorm = isBypassed ? 0.92 : clamp(mParams.stereoWidth / 100, 0.3, 1.85);
+
+      const archive = archiveRef.current;
+
+      const trackTime = getTrackTime();
+      const totalDur = Math.max(30, getTrackDuration() || activeTrack.durationSec);
+      const progressFrac = trackTime / totalDur;
+      const baseCue = getSuiteCueAtProgress(progressFrac);
+      const baseSceneIdx = SUITE_TIMELINE.findIndex(
+        (entry) => entry.cue.composition === baseCue.composition
+      );
+      const shiftedIdx =
+        ((baseSceneIdx >= 0 ? baseSceneIdx : 0) + st.autoSceneOffset) % SUITE_TIMELINE.length;
+      const sceneCue = SUITE_TIMELINE[shiftedIdx]?.cue ?? baseCue;
+
+      const activeLookId: PetroglyphLookId = manualLook
+        ? manualLook
+        : playing || trackTime > 0.2
+        ? sceneCue.look
+        : activeTrack.defaultLook;
+
+      const activeComp: PetroglyphSceneComposition =
+        compMode === 'auto'
+          ? playing || trackTime > 0.2
+            ? sceneCue.composition
+            : activeTrack.defaultComposition
+          : compMode;
+
+      if (st.lastLook !== activeLookId || st.lastComp !== activeComp) {
+        st.chapterFade = 0.68;
+      }
+      if (st.lastLook !== activeLookId) {
+        st.lastLook = activeLookId;
+        setRenderedLook(activeLookId);
+        notifyLook?.(activeLookId);
+      }
+      if (st.lastComp !== activeComp) {
+        st.lastComp = activeComp;
+        setRenderedComp(activeComp);
+        notifyComp?.(activeComp);
+      }
+
+      // STRICTLY AUDIO-GATED 5-STREAM NN-WALK ENGINE:
+      // Zero fake constant timeSec/dt drift! Every instrument stream advances ONLY when that
+      // instrument actually sounds or strikes — and freezes DEAD STILL the instant rhythm or audio stops!
+      if (playing) {
+        const kickGate = Math.max(0, r.kickEnv - 0.16);
+        const bassGate = Math.max(0, r.bassEnv - 0.09);
+        const snareGate = Math.max(0, r.snareEnv - 0.16);
+        const vocalGate = Math.max(0, r.vocalEnv - 0.08);
+        const hatGate = Math.max(0, r.hatEnv - 0.14);
+
+        // Groove & orbital clocks move ONLY when rhythm/instruments are sounding
+        st.grooveClock += dt * (r.rhythmActivity * 0.92 + vocalGate * 0.65 + bassGate * 0.55) * react;
+        st.kickSpin += dt * ((r.kickHit * 2.1 + bassGate * 1.15) * react);
+        st.snareSnap += dt * (r.snareHit * 3.4 * react);
+        st.melodyPhase += dt * ((vocalGate * 1.85 + r.melodyHit * 2.4) * react);
+        st.hatFlicker += dt * ((r.hatHit * 4.8 + hatGate * 2.2) * react);
+
+        // Continuous gated stream glides (strictly 0 when instrument stops!)
+        st.kickWalkF += dt * kickGate * 2.4 * react;
+        st.bassWalkF += dt * bassGate * 6.2 * react;
+        st.snareWalkF += dt * snareGate * 2.6 * react * st.snareWalkDir;
+        st.melodyWalkF += dt * (vocalGate * 10.2 + r.melodyHit * 4.5) * react;
+        st.hatWalkF += dt * hatGate * 4.2 * react;
+
+        const newBeat = r.beatCount > st.lastBeatCount;
+        st.lastBeatCount = r.beatCount;
+
+        // 1. EXACT KICK DRUM ONSET -> decisive stop-motion frame snap (+1 normal, +2 heavy, +4 drop)
+        if (r.kickOnset) {
+          st.lastOnsetTime = timeSec;
+          st.lineageStep = (st.lineageStep + 1) % 16;
+          const kickStride = r.dropImpact > 0.45 ? 4 : r.kickHit > 0.78 ? 2 : 1;
+          st.kickWalkF += kickStride * clamp(cutDensityRef.current, 0.5, 2.0);
+          if (archive) {
+            st.glyphIndex = archive.stepIndex(st.glyphIndex, kickStride, activeTrack.complexityTarget);
+          }
+
+          if (r.dropImpact > 0.48) {
+            st.xrayReveal = 1.0;
+          }
+
+          // Shift morphological family across Humans -> Animals -> Boats -> Symbols -> Hybrids on drops or 16 kicks
+          if (r.dropImpact > 0.52 || (r.kickCount > 0 && r.kickCount % 16 === 0)) {
+            st.familyIndex = (st.familyIndex + 1) % 5;
+          }
+
+          // Phrase-locked auto-choreography: advance chapter cleanly on drops or 32-beat phrases
+          if (
+            compMode === 'auto' &&
+            timeSec - st.lastAutoCutTime > 15 &&
+            (r.dropImpact > 0.54 || (newBeat && r.beatCount > 0 && r.beatCount % 32 === 0))
+          ) {
+            st.lastAutoCutTime = timeSec;
+            st.autoSceneOffset = (st.autoSceneOffset + 1) % SUITE_TIMELINE.length;
+          }
+        }
+
+        // 2. EXACT BASS NOTE ONSET -> crisp bass walk advance
+        if (r.bassOnset) {
+          st.bassWalkF += 0.85;
+        }
+
+        // 3. EXACT SNARE / CLAP ONSET -> Boats stream stride + bilateral mirror polarity flip + sharp X-ray flash
+        if (r.snareOnset) {
+          st.lastSnareCutTime = timeSec;
+          st.snareStep = (st.snareStep + 1) % 16;
+          st.snareWalkF += 2.0 * st.snareWalkDir;
+          st.snareFlip = !st.snareFlip;
+          if (st.snareStep % 8 === 0) {
+            st.snareWalkDir = st.snareWalkDir > 0 ? -1 : 1;
+          }
+          if (r.snareHit > 0.76) {
+            st.xrayReveal = Math.max(st.xrayReveal, 0.82);
+          }
+          if (archive) {
+            st.companionIndex = archive.stepIndex(st.companionIndex, 2, activeTrack.complexityTarget);
+          }
+        }
+
+        // 4. EXACT VOCAL / MELODY NOTE ONSET -> crisp melodic carving step
+        if (r.melodyOnset) {
+          st.melodyWalkF += 1.0;
+        }
+
+        // 5. EXACT HI-HAT / PERCUSSIVE TICK ONSET -> 1-to-1 Swiss clockwork symbol frame step!
+        if (r.hatOnset) {
+          st.hatWalkF += 1.0;
+        }
+      }
+      // When paused (!playing), ZERO increments — every sequence holds completely still!
+
+      st.prevKickHit = r.kickHit;
+      st.prevSnareHit = r.snareHit;
+      st.prevSub = sub;
+      st.beatPulse = 0;
+      st.xrayReveal = Math.max(0, st.xrayReveal - dt * 2.8);
+      st.chapterFade = Math.max(0, st.chapterFade - dt * 2.6);
+
+      const motion = {
+        rhythm: r,
+        reactivity: react,
+        grooveClock: st.grooveClock,
+        kickSpin: st.kickSpin,
+        snareSnap: st.snareSnap,
+        melodyPhase: st.melodyPhase,
+        hatFlicker: st.hatFlicker,
+        kickWalk: st.kickWalkF,
+        bassWalk: st.bassWalkF,
+        melodyWalk: st.melodyWalkF,
+        snareWalk: st.snareWalkF,
+        hatWalk: st.hatWalkF,
+        snareFlip: st.snareFlip,
+        xrayReveal: st.xrayReveal,
+      };
+
+      const nnWalkState: NnWalkMotionState = {
+        rhythm: r,
+        reactivity: react,
+        kickWalk: st.kickWalkF,
+        bassWalk: st.bassWalkF,
+        melodyWalk: st.melodyWalkF,
+        snareWalk: st.snareWalkF,
+        hatWalk: st.hatWalkF,
+        grooveClock: st.grooveClock,
+        kickSpin: st.kickSpin,
+        snareSnap: st.snareSnap,
+        melodyPhase: st.melodyPhase,
+        snareFlip: st.snareFlip,
+        xrayReveal: st.xrayReveal,
+        familyIndex: st.familyIndex,
+        stereoPan: st.smoothStereoPan,
+        stereoSpread: st.smoothStereoSpread,
+        bassPitch: st.smoothBassPitch,
+      };
+
+      const look = PETROGLYPH_LOOKS[activeLookId];
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      // 1. Atmospheric Backdrop
+      drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
+
+      // 2. Swirling Mineral Strands (legacy non-void scenes only)
+      if (
+        activeComp === 'dissolve' ||
+        activeComp === 'chorus' ||
+        activeComp === 'hero' ||
+        activeComp === 'mural'
+      ) {
+        drawMineralStrands(
+          w,
+          h,
+          look,
+          dt,
+          timeSec,
+          air,
+          eqAirNorm,
+          sub,
+          isBypassed,
+          activeComp === 'dissolve'
+        );
+      }
+
+      // 3. All Bespoke Petroglyph Still-Frame / NN-Walk Compositions (ZERO pulse, ZERO added lines!)
+      if (archive) {
+        const minDim = Math.min(w, h);
+        // Strictly 1.0 — ZERO scale pulsing or beat throbbing anywhere!
+        const breath = 1;
+        const effectiveUserScale = clamp(userScaleRef.current * st.smoothGestureScale, 0.55, 1.95);
+        const scaleMult = effectiveUserScale;
+        const glowBlur = isBypassed ? 12 + mid * 12 : 20 + tapeNorm * 22 + mid * 16;
+        const doubleOffset = 1.25 + widthNorm * 0.6;
+        const airSparkle = clamp(air + eqAirNorm * 0.35 + (playing ? 0.16 : 0.08), 0, 1);
+
+        // Subtle binaural stereo parallax drift for physical 3D depth across headphones & iPhone OLED
+        ctx.save();
+        if (playing) {
+          const stereoShiftX = st.smoothStereoPan * minDim * 0.014 * clamp(react, 0.5, 1.6);
+          ctx.translate(stereoShiftX, 0);
+        }
+
+        const drawSolidArchival = (
+          g: BuiltGlyph,
+          x: number,
+          y: number,
+          sz: number,
+          rot: number,
+          alpha: number,
+          rgb: string,
+          strokeBoost = 0.85,
+          flipX = false,
+          cutoutHalo = false
+        ) => {
+          drawDoubleEtchedGlyph(g, x, y, sz, rot, alpha, look, {
+            glowBlur: 0,
+            doubleOffset: 0.65,
+            solidFill: true,
+            cutoutHalo,
+            flipX,
+            customInkRgb: rgb,
+            bypassed: isBypassed,
+            airSparkle: 0,
+            timeSec,
+            strokeBoost,
+          });
+        };
+
+        const drawHollowArchival = (
+          g: BuiltGlyph,
+          x: number,
+          y: number,
+          sz: number,
+          rot: number,
+          alpha: number,
+          rgb: string,
+          flipX = false
+        ) => {
+          drawDoubleEtchedGlyph(g, x, y, sz, rot, alpha, look, {
+            glowBlur: 0,
+            doubleOffset: 0.7,
+            hollowOutline: true,
+            flipX,
+            customInkRgb: rgb,
+            bypassed: isBypassed,
+            airSparkle: 0,
+            timeSec,
+            strokeBoost: 0.82,
+          });
+        };
+
+        if (
+          activeComp === 'nn_monolith' ||
+          activeComp === 'ritual_halo' ||
+          activeComp === 'fractal_cascade' ||
+          activeComp === 'sun_wheel_hollow'
+        ) {
+          drawNnMonolithScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_kaleidoscope') {
+          drawNnKaleidoscopeScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_echo_trail') {
+          drawNnEchoTrailScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_contact_sheet') {
+          drawNnContactSheetScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_totem_pillar') {
+          drawNnTotemPillarScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_quad_families') {
+          drawNnQuadFamiliesScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'fractal_spiral') {
+          drawFractalSpiralGalaxy(
+            w,
+            h,
+            minDim,
+            archive,
+            st.spiralSlots,
+            motion,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'tunnel_mandala') {
+          drawTunnelMandala(
+            ctx,
+            w,
+            h,
+            minDim,
+            archive,
+            motion,
+            effectiveUserScale,
+            drawSolidArchival
+          );
+        } else if (activeComp === 'radial_ring') {
+          drawRadialAudioRing(
+            ctx,
+            w,
+            h,
+            minDim,
+            archive,
+            st.stars,
+            motion,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'dissolve') {
+          // IMG_6765.JPG (Opening Default!) — Ember Hearth Halo + Radiant Glowing Carving + Swirling Shards + Dissolving Upper-Right Sparks
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const haloR = minDim * (0.33 + sub * 0.07 + st.beatPulse * 0.03);
+
+          // Warm amber-gold hearth halo behind the carving (zero pale/grey wash)
+          const halo = ctx.createRadialGradient(cx, cy, haloR * 0.08, cx, cy, haloR * 1.18);
+          halo.addColorStop(0, `rgba(248, 194, 126, ${isBypassed ? 0.16 : 0.34 + sub * 0.12})`);
+          halo.addColorStop(0.55, `rgba(208, 118, 56, ${isBypassed ? 0.08 : 0.2})`);
+          halo.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(cx, cy, haloR * 1.28, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle dark-umber rock-wall echoes tucked quietly inside the hearth glow
+          const bgEchoes = [
+            { x: 0.24, y: 0.54, s: 0.16, o: 19, a: 0.26 },
+            { x: 0.74, y: 0.55, s: 0.14, o: 37, a: 0.22 },
+            { x: 0.45, y: 0.52, s: 0.2, o: 53, a: 0.18 },
+          ];
+          for (const be of bgEchoes) {
+            drawDoubleEtchedGlyph(
+              archive.getGlyph(st.glyphIndex + be.o),
+              be.x * w + Math.sin(timeSec * 0.25 + be.o) * 6,
+              be.y * h + Math.cos(timeSec * 0.2 + be.o) * 4,
+              minDim * be.s * userScaleRef.current,
+              0,
+              be.a,
+              look,
+              { glowBlur: 0, doubleOffset: 0.8, isDarkGhost: true, bypassed: isBypassed, airSparkle: 0, timeSec }
+            );
+          }
+
+          const heroG = archive.getGlyph(st.glyphIndex);
+          const heroSize = minDim * 0.56 * scaleMult;
+          drawDoubleEtchedGlyph(heroG, cx, cy, heroSize, Math.sin(timeSec * 0.24) * 0.025, 0.99, look, {
+            glowBlur: glowBlur * 1.35,
+            doubleOffset,
+            bypassed: isBypassed,
+            airSparkle: clamp(airSparkle + 0.35, 0, 1),
+            timeSec,
+            strokeBoost: 1.24,
+          });
+
+          // Glowing vector ember sparks dissolving upward-right from the carving's contours
+          if (heroG.segments.length > 0) {
+            ctx.save();
+            const scale = heroSize / 100;
+            const sparkCount = Math.min(28, heroG.segments.length);
+            for (let i = 0; i < sparkCount; i++) {
+              const seg = heroG.segments[(i * 3) % heroG.segments.length];
+              if (seg.length < 4) continue;
+              const drift = (timeSec * (playing ? 0.58 : 0.26) + i * 0.13) % 1;
+              const ox = cx + (seg[0] - 50) * scale + drift * minDim * (0.18 + air * 0.14);
+              const oy = cy + (seg[1] - 50) * scale - drift * minDim * (0.14 + sub * 0.1);
+              const a = (1 - drift) * 0.9;
+              ctx.strokeStyle = `rgba(255, 250, 240, ${a.toFixed(3)})`;
+              ctx.lineWidth = 1.65;
+              ctx.beginPath();
+              ctx.moveTo(ox, oy);
+              ctx.lineTo(ox + (seg[2] - seg[0]) * scale * 0.85, oy + (seg[3] - seg[1]) * scale * 0.85);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        } else if (activeComp === 'nested') {
+          // 226C5070.png — Monumental Nested Matryoshka Recursive Echo on deep obsidian-violet
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+
+          // Archival dark-lavender perimeter petroglyphs
+          for (const slot of NESTED_PERIMETER_SLOTS) {
+            const g = archive.getGlyph(st.glyphIndex + slot.o);
+            const sx = slot.x * w + Math.sin(timeSec * 0.25 + slot.o) * 4;
+            const sy = slot.y * h + Math.cos(timeSec * 0.22 + slot.o) * 4;
+            drawDoubleEtchedGlyph(g, sx, sy, minDim * slot.s * userScaleRef.current, slot.rot, 0.34, look, {
+              glowBlur: 0,
+              doubleOffset: 0.7,
+              customInkRgb: '126,112,138',
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+            });
+          }
+
+          // 5 Recursive Nested Glowing Echoes shrinking smoothly inward
+          const heroG = archive.getGlyph(st.glyphIndex);
+          const scales = [0.8, 0.44, 0.24, 0.13, 0.065];
+          const rotBase = Math.sin(timeSec * 0.28) * 0.025;
+          for (let i = 0; i < scales.length; i++) {
+            const pulseLag = Math.sin(timeSec * 2.2 - i * 0.65) * 0.022 * (playing ? 1.6 : 0.7);
+            const s = minDim * (scales[i] + pulseLag) * scaleMult;
+            const yShift = i === 0 ? 0 : minDim * (0.014 * i);
+            drawDoubleEtchedGlyph(heroG, cx, cy + yShift, s, rotBase, 0.99 - i * 0.04, look, {
+              glowBlur: glowBlur * (1.25 - i * 0.14),
+              doubleOffset: i === 0 ? 1.4 : 0.85,
+              customInkRgb: '255,252,255',
+              customGlowRgb: '220,176,245',
+              bypassed: isBypassed,
+              airSparkle: i === 0 ? airSparkle * 0.6 : 0,
+              timeSec,
+              strokeBoost: i === 0 ? 1.55 : i === 1 ? 1.15 : 0.9,
+            });
+          }
+        } else if (activeComp === 'river') {
+          // 398C6687.png — Diagonal Cosmic River / Milky Way Petroglyph Stream on Pitch Black
+          const angle = -0.54; // ~ -31 deg from bottom-left to top-right
+          const cosA = Math.cos(angle);
+          const sinA = Math.sin(angle);
+          const span = Math.hypot(w, h);
+          const drift = timeSec * (playing ? 0.055 + sub * 0.045 : 0.015);
+
+          // Two large ghostly sentinel carvings grazing left & bottom-right borders
+          drawDoubleEtchedGlyph(
+            archive.getGlyph(st.glyphIndex + 3),
+            w * 0.05,
+            h * 0.24,
+            minDim * 0.34 * userScaleRef.current,
+            0.05,
+            0.34,
+            look,
+            { glowBlur: 0, doubleOffset: 1.0, customInkRgb: '82,102,106', bypassed: isBypassed, airSparkle: 0, timeSec }
+          );
+          drawDoubleEtchedGlyph(
+            archive.getGlyph(st.glyphIndex + 17),
+            w * 0.95,
+            h * 0.76,
+            minDim * 0.34 * userScaleRef.current,
+            -0.06,
+            0.34,
+            look,
+            { glowBlur: 0, doubleOffset: 1.0, customInkRgb: '82,102,106', bypassed: isBypassed, airSparkle: 0, timeSec }
+          );
+
+          for (const slot of st.riverSlots) {
+            const wrappedAlong = (((slot.along + drift * slot.speedMult + 0.75) % 1.5) + 1.5) % 1.5 - 0.75;
+            const alongPx = wrappedAlong * span * 0.72;
+            const acrossPx = slot.across * minDim * clamp(0.88 + (widthNorm - 1) * 0.2, 0.7, 1.25);
+
+            const gx = w * 0.5 + alongPx * cosA - acrossPx * sinA;
+            const gy = h * 0.5 + alongPx * sinA + acrossPx * cosA;
+            const g = archive.getGlyph(st.glyphIndex + slot.glyphOffset);
+            const gSize = minDim * slot.scaleFrac * (slot.bright ? scaleMult : userScaleRef.current);
+
+            if (slot.bright) {
+              drawDoubleEtchedGlyph(g, gx, gy, gSize, slot.rot, 0.96, look, {
+                glowBlur: glowBlur * 0.95,
+                doubleOffset: 0.95,
+                customInkRgb: '252,255,255',
+                bypassed: isBypassed,
+                airSparkle: airSparkle * 0.4,
+                timeSec,
+                strokeBoost: 1.15,
+              });
+            } else {
+              drawDoubleEtchedGlyph(g, gx, gy, gSize, slot.rot, 0.52, look, {
+                glowBlur: 0,
+                doubleOffset: 0.8,
+                customInkRgb: '98,128,130',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              });
+            }
+          }
+        } else if (activeComp === 'kaleidoscope') {
+          // 6227FB03.png — Bilateral Mirrored Rorschach Petroglyph Tapestry framing a dark central void
+          const cx = w * 0.5;
+          const voidBreath = 1 + sub * 0.14 + st.beatPulse * 0.06;
+
+          for (const slot of st.kaleidoSlots) {
+            const g = archive.getGlyph(st.glyphIndex + slot.glyphOffset);
+            const dx = slot.xDist * w * 0.95 * voidBreath * clamp(0.86 + (widthNorm - 1) * 0.25, 0.72, 1.22);
+            const gy = slot.yFrac * h + Math.sin(timeSec * 0.35 + slot.glyphOffset) * 7;
+            const gSize = minDim * slot.scaleFrac * (slot.bright ? scaleMult : userScaleRef.current);
+            const inkRgb = slot.bright ? '250,252,252' : '118,142,140';
+            const alpha = slot.bright ? 0.95 : 0.52;
+            const gBlur = slot.bright ? glowBlur * 0.85 : 0;
+
+            // Left half
+            drawDoubleEtchedGlyph(g, cx - dx, gy, gSize, slot.rot, alpha, look, {
+              glowBlur: gBlur,
+              doubleOffset: 0.9,
+              customInkRgb: inkRgb,
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+              strokeBoost: slot.bright ? 1.12 : 0.9,
+            });
+            // Exact mirrored right half
+            drawDoubleEtchedGlyph(g, cx + dx, gy, gSize, -slot.rot, alpha, look, {
+              glowBlur: gBlur,
+              doubleOffset: 0.9,
+              flipX: true,
+              customInkRgb: inkRgb,
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+              strokeBoost: slot.bright ? 1.12 : 0.9,
+            });
+          }
+        } else if (activeComp === 'pentagram') {
+          // BCC866FC.png — 5-Fold Ember Ritual Ring + Outer Terracotta Satellites + Faint Compass Arcs
+          const cx = w * 0.5;
+          const cy = h * 0.49;
+          const innerR = minDim * 0.195 * breath;
+          const outerR = minDim * 0.415 * clamp(0.92 + (widthNorm - 1) * 0.2, 0.8, 1.18);
+          const rot = timeSec * 0.07;
+
+          // Delicate broken circular terracotta arcs around the rosette
+          ctx.save();
+          ctx.strokeStyle = `rgba(214, 126, 86, ${0.28 + sub * 0.14})`;
+          ctx.lineWidth = 1.0;
+          for (let i = 0; i < 5; i++) {
+            const aStart = (i / 5) * Math.PI * 2 - Math.PI * 0.5 + rot + 0.18;
+            ctx.beginPath();
+            ctx.arc(cx, cy, minDim * 0.34, aStart, aStart + 0.68);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          const coreGlyph = archive.getGlyph(st.glyphIndex);
+          const satA = archive.getGlyph(st.glyphIndex + 13);
+          const satB = archive.getGlyph(st.glyphIndex + 29);
+
+          for (let i = 0; i < 5; i++) {
+            const a = (i / 5) * Math.PI * 2 - Math.PI * 0.5 + rot;
+            // Inner 5-fold glowing warm peach-white petals
+            drawDoubleEtchedGlyph(
+              coreGlyph,
+              cx + Math.cos(a) * innerR,
+              cy + Math.sin(a) * innerR,
+              minDim * 0.22 * scaleMult,
+              a + Math.PI * 0.5,
+              0.98,
+              look,
+              {
+                glowBlur: glowBlur * 1.05,
+                doubleOffset,
+                customInkRgb: '255,232,208',
+                customGlowRgb: '240,136,78',
+                bypassed: isBypassed,
+                airSparkle: airSparkle * 0.45,
+                timeSec,
+                strokeBoost: 1.15,
+              }
+            );
+
+            // Outer 5 burnt-terracotta paired satellite clusters
+            const ox = cx + Math.cos(a) * outerR;
+            const oy = cy + Math.sin(a) * outerR;
+            drawDoubleEtchedGlyph(
+              satA,
+              ox - minDim * 0.032,
+              oy,
+              minDim * 0.095 * userScaleRef.current,
+              0,
+              0.74,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.75,
+                customInkRgb: '204,114,76',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              }
+            );
+            drawDoubleEtchedGlyph(
+              satB,
+              ox + minDim * 0.034,
+              oy + minDim * 0.012,
+              minDim * 0.08 * userScaleRef.current,
+              0,
+              0.68,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.7,
+                customInkRgb: '188,96,62',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              }
+            );
+          }
+        } else if (activeComp === 'quad') {
+          // 99A871AC.png — Bold Solid Chalk-White 4-Fold Cardinal Cross + 4 Diagonal Muted Slate Echoes
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const g = archive.getGlyph(st.glyphIndex);
+          const diagR = minDim * 0.29 * breath;
+          const cardR = minDim * 0.255 * breath;
+
+          // 4 Diagonal muted grey solid echoes (NE, SE, SW, NW)
+          for (let i = 0; i < 4; i++) {
+            const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+            drawDoubleEtchedGlyph(
+              g,
+              cx + Math.cos(a) * diagR,
+              cy + Math.sin(a) * diagR,
+              minDim * 0.18 * userScaleRef.current,
+              a + Math.PI * 0.5,
+              0.56,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.8,
+                solidFill: true,
+                customInkRgb: '146,150,154',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              }
+            );
+          }
+
+          // 4 Monumental solid chalk-white cardinal arms (N, E, S, W)
+          for (let i = 0; i < 4; i++) {
+            const a = (i / 4) * Math.PI * 2 - Math.PI * 0.5;
+            drawDoubleEtchedGlyph(
+              g,
+              cx + Math.cos(a) * cardR,
+              cy + Math.sin(a) * cardR,
+              minDim * 0.44 * scaleMult,
+              a + Math.PI * 0.5,
+              0.99,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 1.0,
+                solidFill: true,
+                customInkRgb: '255,255,255',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+                strokeBoost: 1.15,
+              }
+            );
+          }
+        } else if (activeComp === 'vortex') {
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const portalR = minDim * (0.042 + sub * 0.015);
+
+          const portalGrad = ctx.createRadialGradient(cx, cy, portalR * 0.7, cx, cy, portalR * 2.8);
+          portalGrad.addColorStop(0, `rgba(${look.ink}, 0.55)`);
+          portalGrad.addColorStop(0.5, `rgba(${look.shard}, 0.16)`);
+          portalGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = portalGrad;
+          ctx.beginPath();
+          ctx.arc(cx, cy, portalR * 2.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#0A0B0E';
+          ctx.strokeStyle = `rgba(${look.ink}, 0.72)`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(cx, cy, portalR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          const ringsCount = 5;
+          const itemsPerRing = 8;
+          const travel = (timeSec * (playing ? 0.32 : 0.08)) % 1;
+
+          for (let rIdx = 0; rIdx < ringsCount; rIdx++) {
+            const depth = (rIdx + travel) / ringsCount;
+            const rad = minDim * (0.08 + Math.pow(depth, 1.85) * 0.58);
+            const gSize = minDim * (0.05 + Math.pow(depth, 1.9) * 0.34) * userScaleRef.current;
+            const alpha = clamp(depth * 1.15, 0.18, 0.98);
+            const twist = depth * 1.15 + timeSec * 0.12;
+
+            for (let k = 0; k < itemsPerRing; k++) {
+              const a = (k / itemsPerRing) * Math.PI * 2 + twist;
+              const gx = cx + Math.cos(a) * rad * (w > h ? 1.18 : 0.94);
+              const gy = cy + Math.sin(a) * rad * (h > w ? 1.18 : 0.94);
+              const g = archive.getGlyph(st.glyphIndex + k * 7 + rIdx * 3);
+
+              drawDoubleEtchedGlyph(g, gx, gy, gSize, a * 0.15, alpha, look, {
+                glowBlur: depth > 0.55 ? glowBlur * depth : 0,
+                doubleOffset: 0.7 + depth * 1.1,
+                isGhost: depth < 0.35,
+                bypassed: isBypassed,
+                airSparkle: depth > 0.72 ? airSparkle * 0.6 : 0,
+                timeSec,
+              });
+            }
+          }
+        } else if (activeComp === 'tapestry') {
+          const rows = 9;
+          const rowH = h / rows;
+          const cols = Math.max(5, Math.ceil(w / (rowH * 1.05)) + 2);
+          const colW = w / (cols - 2);
+          const scrollBase = timeSec * (playing ? 34 + sub * 45 : 10);
+          const motifs = [
+            archive.getGlyph(st.glyphIndex),
+            archive.getGlyph(st.glyphIndex + 17),
+            archive.getGlyph(st.glyphIndex + 43),
+          ];
+
+          for (let r = 0; r < rows; r++) {
+            const dir = r % 2 === 0 ? 1 : -1;
+            const shift = ((scrollBase * dir) % colW + colW) % colW;
+            const cy = (r + 0.5) * rowH;
+            const centerDist = Math.abs(r - (rows - 1) / 2) / ((rows - 1) / 2);
+            const rowAlpha = clamp(1 - centerDist * 0.34, 0.58, 1);
+
+            for (let c = -1; c < cols; c++) {
+              const cx = c * colW + shift;
+              const glyph = motifs[(c + r + 99) % motifs.length];
+              drawDoubleEtchedGlyph(
+                glyph,
+                cx,
+                cy,
+                rowH * 0.74 * userScaleRef.current,
+                0,
+                rowAlpha,
+                look,
+                {
+                  glowBlur: centerDist < 0.35 ? glowBlur * 0.7 : 0,
+                  doubleOffset: 0.95,
+                  bypassed: isBypassed,
+                  airSparkle: 0,
+                  timeSec,
+                  strokeBoost: 0.95,
+                }
+              );
+            }
+          }
+        } else if (activeComp === 'mandala') {
+          const g = archive.getGlyph(st.glyphIndex);
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const rInner = minDim * 0.25 * breath;
+          const rMid = minDim * 0.42 * clamp(0.9 + (widthNorm - 1) * 0.22, 0.78, 1.22);
+          const rOuter = minDim * 0.54;
+          const spinA = timeSec * 0.12;
+          const spinB = -timeSec * 0.08;
+
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2 + spinA * 0.5;
+            drawDoubleEtchedGlyph(
+              g,
+              cx + Math.cos(a) * rOuter,
+              cy + Math.sin(a) * rOuter,
+              minDim * 0.12 * userScaleRef.current,
+              a + Math.PI * 0.5,
+              0.16,
+              look,
+              { glowBlur: 0, doubleOffset: 0.7, isGhost: true, isSage: true, bypassed: isBypassed, airSparkle: 0, timeSec }
+            );
+          }
+
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2 + spinB;
+            drawDoubleEtchedGlyph(
+              g,
+              cx + Math.cos(a) * rMid,
+              cy + Math.sin(a) * rMid,
+              minDim * 0.11 * userScaleRef.current,
+              a + Math.PI * 0.5,
+              0.54,
+              look,
+              { glowBlur: 0, doubleOffset: 0.8, isGhost: true, isSage: true, bypassed: isBypassed, airSparkle: 0, timeSec }
+            );
+          }
+
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2 - Math.PI * 0.5 + spinA;
+            drawDoubleEtchedGlyph(
+              g,
+              cx + Math.cos(a) * rInner,
+              cy + Math.sin(a) * rInner,
+              minDim * 0.25 * scaleMult,
+              a + Math.PI * 0.5,
+              0.98,
+              look,
+              { glowBlur: glowBlur * 0.8, doubleOffset, bypassed: isBypassed, airSparkle, timeSec, strokeBoost: 1.2 }
+            );
+          }
+        } else if (activeComp === 'mirror') {
+          const g = archive.getGlyph(st.glyphIndex);
+          const tilt = -0.34;
+          const echoes = [
+            { x: 0.22, y: 0.1, s: 0.22, flip: false, a: 0.36 },
+            { x: 0.42, y: 0.16, s: 0.19, flip: true, a: 0.34 },
+            { x: 0.78, y: 0.42, s: 0.21, flip: false, a: 0.36 },
+            { x: 0.22, y: 0.56, s: 0.2, flip: true, a: 0.34 },
+            { x: 0.6, y: 0.86, s: 0.2, flip: false, a: 0.36 },
+            { x: 0.82, y: 0.91, s: 0.22, flip: true, a: 0.34 },
+          ];
+          for (const e of echoes) {
+            drawDoubleEtchedGlyph(
+              g,
+              e.x * w,
+              e.y * h,
+              minDim * e.s * userScaleRef.current,
+              tilt + (e.flip ? Math.PI : 0),
+              e.a,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.8,
+                solidFill: true,
+                customInkRgb: '185,188,185',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              }
+            );
+          }
+
+          const drift = Math.sin(timeSec * 0.45) * minDim * 0.015;
+          const heroSize = minDim * 0.58 * scaleMult;
+          drawDoubleEtchedGlyph(g, w * 0.42 + drift, h * 0.3, heroSize, tilt, 0.98, look, {
+            glowBlur: 0,
+            doubleOffset: 1.0,
+            solidFill: true,
+            customInkRgb: '255,255,255',
+            bypassed: isBypassed,
+            airSparkle: 0,
+            timeSec,
+          });
+          drawDoubleEtchedGlyph(
+            g,
+            w * 0.58 - drift,
+            h * 0.7,
+            heroSize,
+            tilt + Math.PI,
+            0.98,
+            look,
+            {
+              glowBlur: 0,
+              doubleOffset: 1.0,
+              solidFill: true,
+              customInkRgb: '255,255,255',
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+            }
+          );
+        } else if (activeComp === 'mural') {
+          for (const slot of MURAL_SLOTS) {
+            const g = archive.getGlyph(st.glyphIndex + slot.glyphOffset);
+            const sx = slot.xFrac * w;
+            const sy = slot.yFrac * h;
+            const sz = minDim * slot.scaleFrac * (slot.layer === 'hero' ? scaleMult : userScaleRef.current);
+
+            if (slot.layer === 'bg') {
+              drawDoubleEtchedGlyph(g, sx, sy, sz, slot.rot, 0.36, look, {
+                glowBlur: 0,
+                doubleOffset: 1.0,
+                customInkRgb: '120,76,42',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              });
+            } else if (slot.layer === 'mid') {
+              drawDoubleEtchedGlyph(g, sx, sy, sz, slot.rot, 0.74, look, {
+                glowBlur: 0,
+                doubleOffset: 1.1,
+                customInkRgb: '238,166,94',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              });
+            } else {
+              drawDoubleEtchedGlyph(g, sx, sy, sz, slot.rot, 0.99, look, {
+                glowBlur: glowBlur * 1.2,
+                doubleOffset,
+                customInkRgb: '255,252,240',
+                bypassed: isBypassed,
+                airSparkle,
+                timeSec,
+                strokeBoost: 1.18,
+              });
+            }
+          }
+        } else if (activeComp === 'hero') {
+          const heroGlyph = archive.getGlyph(st.glyphIndex);
+          const heroSize = minDim * 0.58 * scaleMult;
+          const swayX = Math.sin(timeSec * 0.45) * minDim * 0.012;
+          const swayY = Math.cos(timeSec * 0.38) * minDim * 0.014;
+          const rot = Math.sin(timeSec * 0.25) * 0.04;
+
+          drawDoubleEtchedGlyph(
+            heroGlyph,
+            w * 0.5 + swayX,
+            h * 0.5 + swayY,
+            heroSize,
+            rot,
+            0.98,
+            look,
+            { glowBlur, doubleOffset, bypassed: isBypassed, airSparkle, timeSec, strokeBoost: 1.15 }
+          );
+        } else if (activeComp === 'chorus') {
+          const heroSize = minDim * 0.5 * scaleMult;
+          const spreadFactor = clamp(0.65 + widthNorm * 0.45, 0.5, 1.55);
+
+          for (const slot of st.ghostSlots) {
+            const g = archive.getGlyph(st.glyphIndex + slot.glyphOffset);
+            const gx =
+              w * 0.5 +
+              slot.xFrac * w * spreadFactor +
+              Math.sin(timeSec * slot.driftSpeed + slot.driftPhase) * minDim * 0.024;
+            const gy =
+              h * 0.5 +
+              slot.yFrac * h +
+              Math.cos(timeSec * slot.driftSpeed * 0.8 + slot.driftPhase) * minDim * 0.022;
+            const gSize = heroSize * slot.scaleFrac;
+
+            drawDoubleEtchedGlyph(g, gx, gy, gSize, slot.rot, slot.alpha, look, {
+              glowBlur: 0,
+              doubleOffset: 1.0,
+              isGhost: !slot.isDarkShadow,
+              isDarkGhost: slot.isDarkShadow && !look.isLightPaper,
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+            });
+          }
+
+          const heroGlyph = archive.getGlyph(st.glyphIndex);
+          drawDoubleEtchedGlyph(
+            heroGlyph,
+            w * 0.5,
+            h * 0.5 + Math.sin(timeSec * 0.5) * minDim * 0.01,
+            heroSize,
+            Math.sin(timeSec * 0.28) * 0.035,
+            0.98,
+            look,
+            { glowBlur, doubleOffset, bypassed: isBypassed, airSparkle, timeSec, strokeBoost: 1.12 }
+          );
+        } else if (activeComp === 'constellation') {
+          if (look.isLightPaper) {
+            for (const sat of PAPER_SATELLITES) {
+              const g = archive.getGlyph(st.glyphIndex + sat.glyphOffset);
+              const sx = sat.xFrac * w + Math.sin(timeSec * 0.35 + sat.glyphOffset) * 6;
+              const sy = sat.yFrac * h + Math.cos(timeSec * 0.28 + sat.glyphOffset) * 5;
+              drawDoubleEtchedGlyph(
+                g,
+                sx,
+                sy,
+                minDim * sat.scaleFrac * userScaleRef.current,
+                sat.rot,
+                sat.alpha,
+                look,
+                { glowBlur: 0, doubleOffset: 0.9, isGhost: true, bypassed: isBypassed, airSparkle: 0, timeSec }
+              );
+            }
+
+            const monoGlyph = archive.getGlyph(st.glyphIndex);
+            drawDoubleEtchedGlyph(
+              monoGlyph,
+              w * 0.44,
+              h * 0.54,
+              minDim * 0.72 * scaleMult,
+              Math.sin(timeSec * 0.18) * 0.02,
+              0.98,
+              look,
+              { glowBlur: 0, doubleOffset: 1.45, bypassed: isBypassed, airSparkle: 0, timeSec, strokeBoost: 1.18 }
+            );
+          } else {
+            const spread = clamp(0.82 + (widthNorm - 1) * 0.22, 0.72, 1.14);
+            for (let i = 0; i < CONSTELLATION_SLOTS.length; i++) {
+              const slot = CONSTELLATION_SLOTS[i];
+              const g = archive.getGlyph(st.glyphIndex + slot.glyphOffset);
+              const nx = 0.5 + (slot.xFrac - 0.5) * spread;
+              const ny = slot.yFrac;
+              const cx = nx * w + Math.sin(timeSec * 0.32 + i * 1.4) * minDim * 0.014;
+              const cy = ny * h + Math.cos(timeSec * 0.27 + i * 1.1) * minDim * 0.012;
+              const gSize = minDim * slot.scaleFrac * scaleMult;
+
+              drawDoubleEtchedGlyph(g, cx, cy, gSize, slot.rot, slot.alpha, look, {
+                glowBlur: slot.isPrimary ? glowBlur * 0.55 : 0,
+                doubleOffset: slot.isPrimary ? doubleOffset : 1.0,
+                isGhost: !slot.isPrimary,
+                isSage: slot.isSageEcho,
+                bypassed: isBypassed,
+                airSparkle: slot.isPrimary ? airSparkle * 0.7 : 0,
+                timeSec,
+              });
+            }
+          }
+        } else if (activeComp === 'procession') {
+          const steps = 8;
+          for (let i = steps - 1; i >= 0; i--) {
+            const t = i / (steps - 1);
+            const perspective = Math.pow(1 - t, 1.55);
+            const px = w * (0.19 + t * 0.65) + Math.sin(timeSec * 0.4 + i) * minDim * 0.008;
+            const py = h * (0.8 - t * 0.56) + Math.cos(timeSec * 0.35 + i) * minDim * 0.008;
+            const gSize = minDim * (0.11 + perspective * 0.42) * scaleMult;
+            const alpha = clamp(0.32 + perspective * 0.66, 0.25, 0.98);
+            const g = archive.getGlyph(st.glyphIndex + i * 4);
+
+            drawDoubleEtchedGlyph(g, px, py, gSize, -0.08 + t * 0.14, alpha, look, {
+              glowBlur: i <= 2 ? glowBlur * (1 - i * 0.28) : 0,
+              doubleOffset: 0.9 + perspective * 0.9,
+              isGhost: i >= 5,
+              isSage: i === 4 || i === 6,
+              bypassed: isBypassed,
+              airSparkle: i === 0 ? airSparkle : 0,
+              timeSec,
+              strokeBoost: i === 0 ? 1.15 : 0.95,
+            });
+          }
+        } else if (activeComp === 'graph_ember') {
+          // IMG_6801 — Nearest-Neighbour Ember Constellation Graph (ZERO text/UI)
+          const nodes = st.emberGraph;
+          const driftAmt = minDim * 0.012;
+
+          // Ultra-faint dark-ink rock sketches floating quietly behind the crimson hearth
+          for (let i = 0; i < 6; i++) {
+            const bx = (0.14 + (i % 3) * 0.36) * w;
+            const by = (0.24 + Math.floor(i / 3) * 0.48) * h;
+            drawDoubleEtchedGlyph(
+              archive.getGlyph(st.glyphIndex + 300 + i * 29),
+              bx,
+              by,
+              minDim * 0.19 * userScaleRef.current,
+              (i - 2.5) * 0.08,
+              0.24,
+              look,
+              { glowBlur: 0, doubleOffset: 0.8, isDarkGhost: true, bypassed: isBypassed, airSparkle: 0, timeSec }
+            );
+          }
+
+          // Compute live node coordinates
+          const coords = nodes.map((n, idx) => ({
+            x: n.x * w + Math.sin(timeSec * 0.42 + idx * 1.3) * driftAmt,
+            y: n.y * h + Math.cos(timeSec * 0.36 + idx * 0.9) * driftAmt,
+          }));
+
+          // Draw crisp white primary & dashed crimson secondary nearest-neighbour filaments
+          ctx.save();
+          for (let i = 0; i < nodes.length; i++) {
+            const p0 = coords[i];
+            const edges = nodes[i].edges;
+            for (let eIdx = 0; eIdx < edges.length; eIdx++) {
+              const j = edges[eIdx];
+              const p1 = coords[j];
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              if (eIdx === 0) {
+                ctx.setLineDash([]);
+                ctx.strokeStyle = `rgba(255, 250, 246, ${(0.34 + mid * 0.24).toFixed(3)})`;
+                ctx.lineWidth = 0.95;
+              } else {
+                ctx.setLineDash([3, 4]);
+                ctx.strokeStyle = `rgba(238, 124, 108, ${(0.36 + sub * 0.25).toFixed(3)})`;
+                ctx.lineWidth = 0.85;
+              }
+              ctx.stroke();
+            }
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          // Render crisp solid-white petroglyph nodes + subtle hub dots
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            const p = coords[i];
+            const isHub = i % 5 === 0;
+            const g = archive.getGlyph(st.glyphIndex + n.glyphSeed);
+            const gSize = minDim * n.scale * (isHub ? scaleMult * 1.18 : userScaleRef.current);
+
+            drawDoubleEtchedGlyph(g, p.x, p.y, gSize, n.rot, isHub ? 0.99 : 0.9, look, {
+              glowBlur: 0,
+              doubleOffset: 0.8,
+              solidFill: true,
+              customInkRgb: '255,253,250',
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+              strokeBoost: 0.72,
+            });
+
+            if (isHub) {
+              ctx.fillStyle = `rgba(255, 232, 220, ${(0.75 + st.beatPulse * 0.25).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, 2.2 + sub * 1.6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        } else if (activeComp === 'graph_cosmos') {
+          // IMG_6802 — Pitch-Black Chromatic Nearest-Neighbour Galaxy (Magenta / Emerald / Ice-Blue zones)
+          const nodes = st.cosmosGraph;
+          const sorted = archive.sortedByComplexity;
+          const total = sorted.length;
+          const zoneColors: [string, string, string] = [
+            '236, 98, 174', // Top: warm magenta-rose (simple sun-wheels/rings)
+            '74, 218, 156', // Mid: soft emerald-mint (figures/animals)
+            '88, 192, 255', // Bottom: electric ice-blue (complex vessels)
+          ];
+          const zoneEnergies: [number, number, number] = [air, mid, sub];
+          const driftAmt = minDim * 0.009;
+
+          const coords = nodes.map((n, idx) => ({
+            x: n.x * w + Math.sin(timeSec * 0.35 + idx * 1.1) * driftAmt,
+            y: n.y * h + Math.cos(timeSec * 0.29 + idx * 0.8) * driftAmt,
+          }));
+
+          // Draw color-coded nearest-neighbour filaments
+          ctx.save();
+          ctx.lineCap = 'round';
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            const p0 = coords[i];
+            const rgb = zoneColors[n.zone];
+            const energy = zoneEnergies[n.zone];
+            for (const j of n.edges) {
+              const p1 = coords[j];
+              const sameZone = nodes[j].zone === n.zone;
+              ctx.strokeStyle = `rgba(${rgb}, ${(sameZone ? 0.34 + energy * 0.32 : 0.16).toFixed(3)})`;
+              ctx.lineWidth = sameZone ? 0.9 + energy * 0.55 : 0.6;
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+
+          // Draw real complexity-stratified crisp white petroglyphs
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            const p = coords[i];
+            const bandLo = n.zone === 0 ? 0.03 : n.zone === 1 ? 0.38 : 0.74;
+            const bandHi = n.zone === 0 ? 0.24 : n.zone === 1 ? 0.66 : 0.97;
+            const frac = bandLo + ((n.glyphSeed * 0.067 + (st.glyphIndex % 97) * 0.003) % 1) * (bandHi - bandLo);
+            const sortedPos = Math.min(total - 1, Math.max(0, Math.floor(frac * total)));
+            const g = archive.getGlyph(sorted[sortedPos]);
+            const pulseBoost = 1 + zoneEnergies[n.zone] * 0.14;
+
+            drawDoubleEtchedGlyph(
+              g,
+              p.x,
+              p.y,
+              minDim * n.scale * userScaleRef.current * pulseBoost,
+              n.rot,
+              0.94,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.7,
+                solidFill: true,
+                customInkRgb: '252,254,255',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+                strokeBoost: 0.65,
+              }
+            );
+          }
+        } else if (activeComp === 'matrix') {
+          // IMG_6804 — Pure Archival White 5x10 Morphological Evolution Matrix + Vermilion-Red Lineage Thread
+          const cols = 5;
+          const rows = 10;
+          const sorted = archive.sortedByComplexity;
+          const total = sorted.length;
+          const padX = w * 0.09;
+          const padY = h * 0.065;
+          const cellW = (w - padX * 2) / cols;
+          const cellH = (h - padY * 2) / rows;
+          const glyphSz = Math.min(cellW, cellH) * 0.68 * userScaleRef.current;
+
+          // Deterministic weaving column index per row for the red morphological lineage path
+          const lineageCols = [2, 1, 2, 3, 2, 1, 2, 3, 4, 2];
+          const activeRow = st.lineageStep % rows;
+          const offsetShift = (st.glyphIndex % 41) * 3;
+
+          // 1. Draw the 50 complexity-ordered carvings in stark black archival ink
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const cellIdx = r * cols + c;
+              const frac = 0.03 + (cellIdx / (rows * cols - 1)) * 0.94;
+              const sortedPos = Math.min(total - 1, Math.max(0, Math.floor(frac * total) + offsetShift) % total);
+              const g = archive.getGlyph(sorted[sortedPos]);
+              const cx = padX + (c + 0.5) * cellW;
+              const cy = padY + (r + 0.5) * cellH;
+              const isSelected = r === activeRow && c === lineageCols[r];
+
+              drawDoubleEtchedGlyph(
+                g,
+                cx,
+                cy,
+                glyphSz * (isSelected ? 1.12 + st.beatPulse * 0.08 : 1),
+                0,
+                isSelected ? 1 : 0.92,
+                look,
+                {
+                  glowBlur: 0,
+                  doubleOffset: 0.7,
+                  solidFill: true,
+                  customInkRgb: isSelected ? '200,56,42' : '20,20,24',
+                  bypassed: isBypassed,
+                  airSparkle: 0,
+                  timeSec,
+                  strokeBoost: 0.68,
+                }
+              );
+            }
+          }
+
+          // 2. Draw razor-thin vermilion-red connecting lineage path + tiny red vertex dots
+          ctx.save();
+          ctx.strokeStyle = 'rgba(204, 62, 46, 0.86)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          for (let r = 0; r < rows; r++) {
+            const vx = padX + (lineageCols[r] + 0.5) * cellW;
+            const vy = padY + (r + 0.5) * cellH;
+            if (r === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+          ctx.stroke();
+
+          for (let r = 0; r < rows; r++) {
+            const vx = padX + (lineageCols[r] + 0.5) * cellW;
+            const vy = padY + (r + 0.5) * cellH;
+            const isNow = r === activeRow;
+            ctx.fillStyle = '#CC3E2E';
+            ctx.beginPath();
+            ctx.arc(vx, vy, isNow ? 3.8 + st.beatPulse * 1.8 : 2.3, 0, Math.PI * 2);
+            ctx.fill();
+            if (isNow) {
+              ctx.strokeStyle = 'rgba(204, 62, 46, 0.45)';
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              ctx.arc(vx, vy, 9 + sub * 6, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        } else if (activeComp === 'monolith_tree') {
+          // IMG_6805 — Crisp Archival Paper Monumental Black Silhouette Embracing a Branching Archive Tree
+          const heroG = archive.getGlyph(st.glyphIndex);
+          // Colossal stark black monolith framing the left/top edge
+          drawDoubleEtchedGlyph(
+            heroG,
+            w * 0.24,
+            h * 0.52,
+            minDim * 0.94 * scaleMult,
+            -0.06 + Math.sin(timeSec * 0.2) * 0.015,
+            0.98,
+            look,
+            {
+              glowBlur: 0,
+              doubleOffset: 0.9,
+              solidFill: true,
+              customInkRgb: '14,14,18',
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+              strokeBoost: 1.05,
+            }
+          );
+
+          // Delicate nearest-neighbour archive tree blooming in the right negative space
+          const nodes = st.monolithTree;
+          const driftAmt = minDim * 0.008;
+          const coords = nodes.map((n, idx) => ({
+            x: n.x * w + Math.sin(timeSec * 0.34 + idx) * driftAmt,
+            y: n.y * h + Math.cos(timeSec * 0.28 + idx * 0.9) * driftAmt,
+          }));
+
+          ctx.save();
+          ctx.strokeStyle = `rgba(22, 22, 28, ${(0.34 + mid * 0.22).toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          for (let i = 0; i < nodes.length; i++) {
+            const p0 = coords[i];
+            for (const j of nodes[i].edges) {
+              const p1 = coords[j];
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            const p = coords[i];
+            const g = archive.getGlyph(st.glyphIndex + 40 + n.glyphSeed);
+            drawDoubleEtchedGlyph(g, p.x, p.y, minDim * n.scale * userScaleRef.current, n.rot, 0.94, look, {
+              glowBlur: 0,
+              doubleOffset: 0.6,
+              solidFill: true,
+              customInkRgb: '18,18,22',
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+              strokeBoost: 0.65,
+            });
+          }
+        } else if (activeComp === 'frame_tunnel') {
+          // IMG_6725 — Recursive Concentric Dark Architectural Frames + Orbiting Kinetic White Carving Shards
+          const cx = w * 0.5;
+          const cy = h * 0.52;
+          const baseW = minDim * 0.9;
+          const baseH = minDim * 0.68;
+
+          // 6 nested receding charcoal architectural bevel frames (zero cloudy bloom)
+          ctx.save();
+          for (let i = 0; i < 6; i++) {
+            const ratio = Math.pow(0.68, i) * (1 + sub * 0.03 * (6 - i) * 0.2);
+            const fw = baseW * ratio;
+            const fh = baseH * ratio;
+            const x0 = cx - fw * 0.5;
+            const y0 = cy - fh * 0.5;
+
+            ctx.strokeStyle = `rgba(38, 40, 44, ${(0.72 - i * 0.06).toFixed(3)})`;
+            ctx.lineWidth = Math.max(1.2, (7 - i) * 1.45);
+            ctx.strokeRect(x0, y0, fw, fh);
+
+            ctx.strokeStyle = `rgba(74, 78, 84, ${(0.34 - i * 0.03).toFixed(3)})`;
+            ctx.lineWidth = 0.9;
+            ctx.strokeRect(x0 + 3, y0 + 3, Math.max(2, fw - 6), Math.max(2, fh - 6));
+          }
+          ctx.restore();
+
+          // Tiny razor-sharp centered petroglyph inside the innermost portal
+          const coreG = archive.getGlyph(st.glyphIndex);
+          drawDoubleEtchedGlyph(coreG, cx, cy, minDim * 0.095 * breath, 0, 0.96, look, {
+            glowBlur: 0,
+            doubleOffset: 0.65,
+            customInkRgb: '240,244,246',
+            bypassed: isBypassed,
+            airSparkle: airSparkle * 0.6,
+            timeSec,
+            strokeBoost: 0.92,
+          });
+
+          // Kinetic orbiting ring of crisp white & dashed carving stroke-segments pulled from real carvings
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          const shardGlyphCount = 6;
+          for (let gIdx = 0; gIdx < shardGlyphCount; gIdx++) {
+            const sg = archive.getGlyph(st.glyphIndex + gIdx * 13);
+            const segs = sg.segments;
+            const segLimit = Math.min(8, segs.length);
+            for (let s = 0; s < segLimit; s++) {
+              const seg = segs[(s * 2) % segs.length];
+              if (seg.length < 4) continue;
+              const slotIndex = gIdx * 8 + s;
+              const ang = (slotIndex / (shardGlyphCount * 8)) * Math.PI * 2 + timeSec * (playing ? 0.14 : 0.04) * (slotIndex % 2 === 0 ? 1 : -0.7);
+              const rx = baseW * (0.24 + (slotIndex % 4) * 0.055) * breath;
+              const ry = baseH * (0.24 + ((slotIndex + 2) % 4) * 0.055) * breath;
+              const sx = cx + Math.cos(ang) * rx;
+              const sy = cy + Math.sin(ang) * ry;
+              const sc = (minDim * 0.0046) * (0.85 + (slotIndex % 3) * 0.25);
+              const isDashed = slotIndex % 5 === 0;
+              const isBright = slotIndex % 3 !== 2;
+
+              ctx.save();
+              ctx.translate(sx, sy);
+              ctx.rotate(ang + Math.PI * 0.5);
+              ctx.strokeStyle = isBright
+                ? `rgba(255, 255, 255, ${(0.88 + st.beatPulse * 0.12).toFixed(3)})`
+                : 'rgba(130, 146, 148, 0.52)';
+              ctx.lineWidth = isBright ? 1.85 : 1.05;
+              ctx.setLineDash(isDashed ? [3, 4] : []);
+              ctx.beginPath();
+              ctx.moveTo((seg[0] - 50) * sc, (seg[1] - 50) * sc);
+              for (let k = 2; k < seg.length; k += 2) {
+                ctx.lineTo((seg[k] - 50) * sc, (seg[k + 1] - 50) * sc);
+              }
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          // Two sparse pale-slate sentinel carvings drifting outside the outer frame
+          drawDoubleEtchedGlyph(
+            archive.getGlyph(st.glyphIndex + 41),
+            w * 0.94,
+            h * 0.53,
+            minDim * 0.12,
+            0.18,
+            0.66,
+            look,
+            { glowBlur: 0, doubleOffset: 0.7, customInkRgb: '146,166,168', bypassed: isBypassed, airSparkle: 0, timeSec }
+          );
+          drawDoubleEtchedGlyph(
+            archive.getGlyph(st.glyphIndex + 73),
+            w * 0.5,
+            h * 0.76,
+            minDim * 0.1,
+            0,
+            0.62,
+            look,
+            { glowBlur: 0, doubleOffset: 0.7, customInkRgb: '146,166,168', bypassed: isBypassed, airSparkle: 0, timeSec }
+          );
+        } else if (activeComp === 'sentinel') {
+          // 100% Real-Archive NN-Walk Sentinel surrounded by morphing companions — ZERO clipart, ZERO drift, ZERO pulse!
+          const panDx = st.smoothStereoPan * minDim * 0.026 * react;
+
+          for (let i = 0; i < SENTINEL_CROWD_SLOTS.length; i++) {
+            const s = SENTINEL_CROWD_SLOTS[i];
+            const bin = tel.postBins[Math.floor((i / SENTINEL_CROWD_SLOTS.length) * tel.postBins.length)] ?? 0;
+            const streamMod = i % 3;
+            const stemLum =
+              streamMod === 0
+                ? clamp(r.bassEnv * 0.75 + r.bassHit * 0.55, 0, 1)
+                : streamMod === 1
+                ? clamp(r.melodyHit * 0.75 + r.vocalEnv * 0.55, 0, 1)
+                : clamp(r.snareHit * 0.7 + r.hatHit * 0.65 + bin * 0.3, 0, 1);
+            const sx = s.x * w + panDx * (0.4 + s.y * 0.4);
+            const sy = s.y * h;
+            const depthAlpha = clamp(0.46 + (1 - s.y * 0.25) * 0.34 + stemLum * 0.22, 0.46, 0.98);
+            const rgbVal = Math.round(clamp(146 + stemLum * 104, 146, 255));
+            const sz = minDim * s.scale * effectiveUserScale;
+
+            const walkPos =
+              streamMod === 0
+                ? archive.getFamilyStart('boats') + st.bassWalkF - i * 2
+                : streamMod === 1
+                ? archive.getFamilyStart('animals') + st.melodyWalkF - i * 2
+                : archive.getFamilyStart('symbols') + st.hatWalkF - i * 2;
+            const g = archive.getWalkGlyph(walkPos);
+            drawSolidArchival(g, sx, sy, sz, s.rot, depthAlpha, `${rgbVal},${rgbVal},${rgbVal}`, 0.8, false, false);
+          }
+
+          // Colossal foreground chalk-white NN-Walk sentinel with linocut cutout halo — freezes when kick stops!
+          const heroG = archive.getWalkGlyph(archive.getFamilyStart('humans') + st.kickWalkF);
+          const heroX = w * 0.23 - panDx * 0.4;
+          const heroY = h * 0.77;
+          const heroSz = Math.max(minDim * 0.94, h * 0.56) * effectiveUserScale;
+          const heroRot = -0.04 + st.smoothStereoPan * 0.03;
+          if (st.xrayReveal > 0.38) {
+            drawHollowArchival(heroG, heroX, heroY, heroSz, heroRot, 1.0, '255,255,255', st.snareFlip);
+          } else {
+            drawSolidArchival(heroG, heroX, heroY, heroSz, heroRot, 0.99, '255,255,255', 1.15, st.snareFlip, true);
+            drawCupMarksOnGlyph(ctx, heroG, heroX, heroY, heroSz, heroRot, 4);
+          }
+        } else if (activeComp === 'outline_river') {
+          // Hollow Outlined NN-Walk Diagonal Procession — 100% real carvings, ZERO drift, ZERO pulse!
+          const steps = 12;
+          const headPos = archive.getFamilyStart('humans') + st.kickWalkF + st.melodyWalkF * 0.65;
+
+          for (let i = steps - 1; i >= 0; i--) {
+            const t = i / (steps - 1);
+            const persp = Math.pow(1 - t, 1.65);
+            const bin = tel.postBins[Math.floor(t * (tel.postBins.length - 1))] ?? 0.08;
+            const sCurve = Math.sin(t * Math.PI * 2.2 + st.melodyPhase * 0.55) * w * 0.055;
+            const px = w * (0.17 + t * 0.78) + sCurve + st.smoothStereoPan * minDim * 0.024 * react;
+            const py = h * (0.83 - t * 0.75);
+            const gSize =
+              (i === 0 ? Math.max(minDim * 0.62, h * 0.35) : minDim * (0.055 + persp * 0.30)) *
+              effectiveUserScale;
+            const g = archive.getWalkGlyph(headPos - i * 2);
+            const isNear = i <= 3;
+            const rimRgb = isNear || bin > 0.52 ? '255,255,255' : '152,158,162';
+            const alpha = clamp(0.32 + persp * 0.65 + bin * 0.18, 0.28, 1.0);
+
+            drawDoubleEtchedGlyph(g, px, py, gSize, -0.06 + t * 0.14, alpha, look, {
+              glowBlur: 0,
+              doubleOffset: 0.8,
+              hollowOutline: true,
+              flipX: st.snareFlip && i % 2 === 1,
+              customInkRgb: rimRgb,
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+              strokeBoost: i === 0 ? 1.42 : isNear ? 1.05 : 0.78,
+            });
+          }
+        } else if (activeComp === 'diagonal_ascent') {
+          // Perspective Chalk NN-Walk Diagonal Ascent — ZERO pulse, ZERO lines!
+          const steps = 12;
+          const beaconIdx = 2 + (r.kickCount % 6);
+          const headPos = archive.getFamilyStart('humans') + st.kickWalkF + st.melodyWalkF * 0.5;
+
+          for (let i = steps - 1; i >= 0; i--) {
+            const t = i / (steps - 1);
+            const persp = Math.pow(1 - t, 1.72);
+            const isHero = i === 0;
+            const isBeacon = i === beaconIdx;
+            const px =
+              w * (0.23 + t * 0.72) +
+              Math.sin(t * Math.PI * 1.6) * w * 0.025 +
+              (i === 5 ? w * 0.055 : 0) +
+              st.smoothStereoPan * minDim * 0.02 * react;
+            const py = h * (0.80 - t * 0.735);
+            const baseSz = isHero
+              ? Math.max(minDim * 0.56, h * 0.31)
+              : minDim * (0.045 + persp * 0.25) * (isBeacon ? 1.24 : 1);
+            const gSize = baseSz * effectiveUserScale;
+            const g = archive.getWalkGlyph(headPos - i * 2);
+
+            drawSolidArchival(
+              g,
+              px,
+              py,
+              gSize,
+              -0.05 + t * 0.08,
+              isHero || isBeacon ? 0.99 : clamp(0.45 + persp * 0.4, 0.42, 0.92),
+              isHero || isBeacon ? '255,255,255' : '136,140,146',
+              isHero ? 1.15 : isBeacon ? 1.05 : 0.74,
+              st.snareFlip && i % 2 === 1,
+              isHero || isBeacon
+            );
+          }
+        } else if (activeComp === 'vertical_twin') {
+          // Monumental Mirrored Chalk-White NN-Walk Totem — strictly audio-gated!
+          const cx = w * 0.5 + st.smoothStereoPan * minDim * 0.024 * react;
+          const cy = h * 0.5;
+          const twinSize = Math.min(w * 0.66, h * 0.44) * effectiveUserScale;
+          const halfOffset = twinSize * 0.46;
+          const heroG = archive.getWalkGlyph(archive.getFamilyStart('humans') + st.kickWalkF + st.melodyWalkF * 0.35);
+          const stereoTilt = st.smoothStereoPan * 0.07 * react;
+
+          drawSolidArchival(
+            archive.getWalkGlyph(archive.getFamilyStart('animals') + st.snareWalkF),
+            w * 0.89,
+            h * 0.12,
+            minDim * 0.115 * effectiveUserScale,
+            0.03,
+            clamp(0.72 + r.snareHit * 0.28, 0.72, 1.0),
+            r.snareHit > 0.4 ? '235,238,242' : '126,130,136',
+            0.74
+          );
+          drawSolidArchival(
+            archive.getWalkGlyph(archive.getFamilyStart('symbols') + st.hatWalkF),
+            w * 0.11,
+            h * 0.89,
+            minDim * 0.115 * effectiveUserScale,
+            -0.04,
+            clamp(0.72 + r.hatHit * 0.28, 0.72, 1.0),
+            r.hatHit > 0.4 ? '235,238,242' : '126,130,136',
+            0.74
+          );
+
+          drawDoubleEtchedGlyph(heroG, cx, cy - halfOffset * 0.92, twinSize * 1.06, stereoTilt, 0.99, look, {
+            glowBlur: 0,
+            doubleOffset: 0.9,
+            solidFill: true,
+            cutoutHalo: true,
+            flipX: st.snareFlip,
+            customInkRgb: '255,255,255',
+            bypassed: isBypassed,
+            airSparkle: 0,
+            timeSec,
+            strokeBoost: 1.15,
+          });
+          drawDoubleEtchedGlyph(heroG, cx, cy + halfOffset * 0.92, twinSize * 1.06, -stereoTilt, 0.99, look, {
+            glowBlur: 0,
+            doubleOffset: 0.9,
+            solidFill: true,
+            cutoutHalo: true,
+            flipY: true,
+            flipX: !st.snareFlip,
+            customInkRgb: '255,255,255',
+            bypassed: isBypassed,
+            airSparkle: 0,
+            timeSec,
+            strokeBoost: 1.15,
+          });
+        } else if (activeComp === 'cross_rosette') {
+          // 100% Real-Archive 4-Fold Rosette — ZERO drawn fans, ZERO fake drift!
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const rotSnap = st.snareSnap * 0.22 + st.smoothStereoPan * 0.06 * react;
+          const cardR = minDim * 0.22 * effectiveUserScale;
+          const diagR = minDim * 0.40 * effectiveUserScale;
+
+          const diagG = archive.getWalkGlyph(archive.getFamilyStart('symbols') + st.hatWalkF);
+          const cardG = archive.getWalkGlyph(archive.getFamilyStart('humans') + st.kickWalkF + st.melodyWalkF * 0.4);
+
+          for (let i = 0; i < 4; i++) {
+            const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25 - rotSnap * 0.5;
+            const lum = Math.round(clamp(140 + r.hatHit * 110 + r.melodyHit * 60, 140, 255));
+            drawSolidArchival(
+              diagG,
+              cx + Math.cos(a) * diagR,
+              cy + Math.sin(a) * diagR,
+              minDim * 0.17 * effectiveUserScale,
+              a + Math.PI * 0.5,
+              0.88,
+              `${lum},${lum},${lum}`,
+              0.86,
+              i % 2 === 1,
+              true
+            );
+          }
+
+          for (let i = 0; i < 4; i++) {
+            const a = (i / 4) * Math.PI * 2 - Math.PI * 0.5 + rotSnap;
+            if (st.xrayReveal > 0.42) {
+              drawHollowArchival(
+                cardG,
+                cx + Math.cos(a) * cardR,
+                cy + Math.sin(a) * cardR,
+                minDim * 0.34 * effectiveUserScale,
+                a + Math.PI * 0.5,
+                1.0,
+                '255,255,255',
+                (i % 2 === 0) !== st.snareFlip
+              );
+            } else {
+              drawSolidArchival(
+                cardG,
+                cx + Math.cos(a) * cardR,
+                cy + Math.sin(a) * cardR,
+                minDim * 0.34 * effectiveUserScale,
+                a + Math.PI * 0.5,
+                0.99,
+                '255,255,255',
+                1.05,
+                (i % 2 === 0) !== st.snareFlip,
+                true
+              );
+            }
+          }
+        } else if (activeComp === 'triskelion') {
+          // 100% Real-Archive 3-Fold Sacred Triskelion — ZERO fake totems, ZERO fake drift!
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const rot = st.kickSpin * 0.28 + st.snareSnap * 0.24;
+          const armR = minDim * 0.22 * effectiveUserScale;
+
+          const armGlyph = archive.getWalkGlyph(archive.getFamilyStart('humans') + st.kickWalkF + st.melodyWalkF * 0.4);
+          const satA = archive.getWalkGlyph(archive.getFamilyStart('animals') + st.melodyWalkF);
+          const satB = archive.getWalkGlyph(archive.getFamilyStart('boats') + st.snareWalkF);
+          const satC = archive.getWalkGlyph(archive.getFamilyStart('symbols') + st.hatWalkF);
+
+          drawSolidArchival(satA, cx - minDim * 0.29, cy - minDim * 0.18, minDim * 0.14 * effectiveUserScale, 0, clamp(0.75 + r.vocalEnv * 0.25, 0.75, 1), r.melodyHit > 0.4 ? '245,248,255' : '146,150,156', 0.82);
+          drawSolidArchival(satB, cx + minDim * 0.31, cy - minDim * 0.05, minDim * 0.14 * effectiveUserScale, 0, clamp(0.75 + r.snareHit * 0.25, 0.75, 1), r.snareHit > 0.4 ? '245,248,255' : '146,150,156', 0.82, st.snareFlip);
+          drawSolidArchival(satC, cx + minDim * 0.12 + st.smoothStereoPan * 14 * react, cy + minDim * 0.31, minDim * 0.14 * effectiveUserScale, 0, clamp(0.75 + r.hatHit * 0.25, 0.75, 1), r.hatHit > 0.4 ? '245,248,255' : '146,150,156', 0.82);
+
+          for (let i = 0; i < 3; i++) {
+            const a = (i / 3) * Math.PI * 2 - Math.PI * 0.5 + rot;
+            if (st.xrayReveal > 0.42) {
+              drawHollowArchival(
+                armGlyph,
+                cx + Math.cos(a) * armR,
+                cy + Math.sin(a) * armR,
+                minDim * 0.34 * effectiveUserScale,
+                a + Math.PI * 0.5,
+                1.0,
+                '255,255,255',
+                st.snareFlip
+              );
+            } else {
+              drawSolidArchival(
+                armGlyph,
+                cx + Math.cos(a) * armR,
+                cy + Math.sin(a) * armR,
+                minDim * 0.34 * effectiveUserScale,
+                a + Math.PI * 0.5,
+                0.99,
+                '255,255,255',
+                1.08,
+                st.snareFlip,
+                true
+              );
+            }
+          }
+        } else if (activeComp === 'cosmogram_swarm') {
+          // 100% Real-Archive Dense Tapered Swarm — ZERO clipart, ZERO fake drift!
+          const slots = st.swarmSlots;
+          for (let i = 0; i < slots.length; i++) {
+            const slot = slots[i];
+            const bin = tel.postBins[Math.floor(slot.x * (tel.postBins.length - 1))] ?? 0.08;
+            const sx = slot.x * w + st.smoothStereoPan * minDim * 0.015 * react;
+            const sy = slot.y * h;
+            const isFocal = slot.tier === 'focal';
+            const gSize = minDim * slot.scale * effectiveUserScale;
+            const alpha = clamp((isFocal ? 0.98 : slot.tier === 'mid' ? 0.82 : 0.56) + bin * 0.2, 0.52, 1.0);
+            const rgb = isFocal || bin > 0.54 ? '255,255,255' : slot.tier === 'mid' ? '210,214,218' : '142,146,152';
+
+            const stream = i % 4;
+            const walkPos =
+              stream === 0
+                ? archive.getFamilyStart('humans') + st.kickWalkF
+                : stream === 1
+                ? archive.getFamilyStart('animals') + st.melodyWalkF
+                : stream === 2
+                ? archive.getFamilyStart('boats') + st.snareWalkF
+                : archive.getFamilyStart('symbols') + st.hatWalkF;
+            const g = archive.getWalkGlyph(walkPos - (i % 16));
+            drawSolidArchival(g, sx, sy, gSize, slot.rot, alpha, rgb, isFocal ? 0.95 : 0.68, false, isFocal);
+          }
+        } else if (activeComp === 'chorus_clash') {
+          // 6 Monumental Solid Chalk-White NN-Walk Giants mapped 1-to-1 to Kick, Bass, Snare, Vocals, Melody, Hi-Hat — 100% real carvings!
+          const innerCompanions = [
+            { x: 0.69, y: 0.09, s: 0.085, o: 1 },
+            { x: 0.84, y: 0.145, s: 0.115, o: 2 },
+            { x: 0.46, y: 0.24, s: 0.095, o: 3 },
+            { x: 0.23, y: 0.39, s: 0.095, o: 4 },
+            { x: 0.48, y: 0.50, s: 0.105, o: 5 },
+            { x: 0.64, y: 0.48, s: 0.10, o: 6 },
+            { x: 0.37, y: 0.56, s: 0.095, o: 7 },
+            { x: 0.60, y: 0.57, s: 0.09, o: 8 },
+            { x: 0.34, y: 0.63, s: 0.085, o: 9 },
+            { x: 0.80, y: 0.78, s: 0.09, o: 10 },
+          ];
+          for (let i = 0; i < innerCompanions.length; i++) {
+            const ic = innerCompanions[i];
+            const sx = ic.x * w + st.smoothStereoPan * minDim * 0.016 * react;
+            const sy = ic.y * h;
+            const sz = minDim * ic.s * effectiveUserScale;
+            const g = archive.getWalkGlyph(archive.getFamilyStart('symbols') + st.hatWalkF - ic.o * 2);
+            drawSolidArchival(g, sx, sy, sz, (i % 2 === 0 ? 1 : -1) * 0.04, 0.78, '142,146,152', 0.74);
+          }
+
+          // 6 monumental NN-Walk giants — each walking at its own instrument's cadence, ZERO scale pulse!
+          const giants = [
+            { x: 0.25, y: 0.21, s: 0.43, rot: -0.08, walk: archive.getFamilyStart('boats') + st.snareWalkF, lum: clamp(r.snareHit * 0.6 + r.snareEnv * 0.4, 0, 1) },
+            { x: 0.76, y: 0.32, s: 0.43, rot: 0.06, walk: archive.getFamilyStart('symbols') + st.hatWalkF, lum: clamp(r.hatHit * 0.6 + r.hatEnv * 0.4, 0, 1) },
+            { x: 0.48, y: 0.37, s: 0.27, rot: -0.03, walk: archive.getFamilyStart('animals') + st.melodyWalkF, lum: clamp(r.vocalEnv * 0.7 + r.melodyHit * 0.4, 0, 1) },
+            { x: 0.18, y: 0.61, s: 0.43, rot: 0.04, walk: archive.getFamilyStart('hybrids') + st.kickWalkF * 0.85, lum: clamp(r.bassEnv * 0.7 + r.bassHit * 0.4, 0, 1) },
+            { x: 0.79, y: 0.65, s: 0.43, rot: -0.07, walk: archive.getFamilyStart('animals') + st.melodyWalkF * 0.9 - 6, lum: clamp(r.melodyHit * 0.7 + r.snareHit * 0.4, 0, 1) },
+            { x: 0.46, y: 0.89, s: 0.54, rot: 0.0, walk: archive.getFamilyStart('humans') + st.kickWalkF, lum: clamp(r.kickHit * 0.7 + r.kickEnv * 0.4, 0, 1) },
+          ];
+          for (let i = 0; i < giants.length; i++) {
+            const gi = giants[i];
+            const g = archive.getWalkGlyph(gi.walk);
+            const lumVal = Math.round(clamp(225 + gi.lum * 30, 225, 255));
+            drawDoubleEtchedGlyph(
+              g,
+              gi.x * w,
+              gi.y * h,
+              minDim * gi.s * effectiveUserScale,
+              gi.rot,
+              0.99,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.9,
+                solidFill: true,
+                flipX: i === 0 ? st.snareFlip : false,
+                customInkRgb: `${lumVal},${lumVal},${lumVal}`,
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+                strokeBoost: 1.12,
+              }
+            );
+          }
+        } else if (activeComp === 'lattice') {
+          // 8C073347.png — Staggered 2-3-2-3-2-3-2 Dusk Ochre Sun-Wheel Lattice with blazing center glyph
+          const rowDefs = [2, 3, 2, 3, 2, 3, 2];
+          const rowsCount = rowDefs.length;
+          const cyCenter = h * 0.5;
+          const cxCenter = w * 0.5;
+          const stepY = h * 0.122;
+          const stepX = minDim * 0.285 * clamp(0.88 + (widthNorm - 1) * 0.22, 0.78, 1.18);
+          const baseGlyph = archive.getGlyph(st.glyphIndex);
+          const altGlyph = archive.getGlyph(st.glyphIndex + 11);
+
+          for (let r = 0; r < rowsCount; r++) {
+            const count = rowDefs[r];
+            const y = cyCenter + (r - (rowsCount - 1) / 2) * stepY;
+            for (let c = 0; c < count; c++) {
+              const x = cxCenter + (c - (count - 1) / 2) * stepX;
+              const isCore = r === 3 && c === 1;
+              const distNorm = Math.hypot((x - cxCenter) / (minDim * 0.45), (y - cyCenter) / (h * 0.42));
+              const radialBrightness = clamp(1 - distNorm * 0.72, 0.24, 1);
+              const g = isCore ? baseGlyph : (r + c) % 4 === 0 ? altGlyph : baseGlyph;
+              const sz = minDim * (isCore ? 0.24 * scaleMult : 0.195 * userScaleRef.current);
+
+              const inkRgb = isCore
+                ? '255,254,248'
+                : radialBrightness > 0.6
+                ? '242,204,142'
+                : '148,124,94';
+
+              drawDoubleEtchedGlyph(
+                g,
+                x,
+                y,
+                sz,
+                Math.sin(timeSec * 0.22 + r * 0.4) * 0.028,
+                isCore ? 0.99 : clamp(radialBrightness + 0.12, 0.28, 0.92),
+                look,
+                {
+                  glowBlur: isCore ? glowBlur * 1.1 : 0,
+                  doubleOffset: isCore ? 1.4 : 0.95,
+                  customInkRgb: inkRgb,
+                  customGlowRgb: isCore ? '246,184,96' : undefined,
+                  bypassed: isBypassed,
+                  airSparkle: isCore ? airSparkle * 0.75 : 0,
+                  timeSec,
+                  strokeBoost: isCore ? 1.28 : 0.94,
+                }
+              );
+            }
+          }
+        } else if (activeComp === 'quartet') {
+          // 6E01316B.png — 4-Fold Twilight Rotational Quartet + 4 Huge Ultra-Faint Perimeter Ghosts
+          const cx = w * 0.5;
+          const cy = h * 0.5;
+          const g = archive.getGlyph(st.glyphIndex);
+          const outerG = archive.getGlyph(st.glyphIndex + 17);
+          const sway = Math.sin(timeSec * 0.35) * 0.04;
+
+          // 4 monumental faint perimeter ghosts in the twilight plum corners
+          const cornerOffsets = [
+            { dx: -0.34, dy: -0.32, rot: -0.15 },
+            { dx: 0.34, dy: -0.32, rot: 0.15 },
+            { dx: 0.34, dy: 0.32, rot: 0.12 },
+            { dx: -0.34, dy: 0.32, rot: -0.12 },
+          ];
+          for (const co of cornerOffsets) {
+            drawDoubleEtchedGlyph(
+              outerG,
+              cx + co.dx * w,
+              cy + co.dy * h,
+              minDim * 0.44 * userScaleRef.current,
+              co.rot,
+              0.16,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 1.0,
+                isGhost: true,
+                customInkRgb: '216,198,236',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              }
+            );
+          }
+
+          // Tight 2x2 90-degree rotational quartet dead-center
+          const qRad = minDim * 0.16 * breath;
+          for (let i = 0; i < 4; i++) {
+            const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+            const qx = cx + Math.cos(ang) * qRad;
+            const qy = cy + Math.sin(ang) * qRad;
+            drawDoubleEtchedGlyph(
+              g,
+              qx,
+              qy,
+              minDim * 0.27 * scaleMult,
+              i * (Math.PI * 0.5) + sway,
+              0.98,
+              look,
+              {
+                glowBlur: glowBlur * 0.85,
+                doubleOffset,
+                customInkRgb: '255,253,255',
+                customGlowRgb: '204,174,234',
+                bypassed: isBypassed,
+                airSparkle: airSparkle * 0.55,
+                timeSec,
+                strokeBoost: 1.15,
+              }
+            );
+          }
+        } else if (activeComp === 'zigzag') {
+          // 1F2275B9.png — Staggered 7-Step Zig-Zag Echoing Dancers on Twilight Plum
+          const steps = 7;
+          const g = archive.getGlyph(st.glyphIndex);
+          const satG = archive.getGlyph(st.glyphIndex + 23);
+          const zigzagAmp = minDim * 0.155 * clamp(0.88 + (widthNorm - 1) * 0.24, 0.75, 1.22);
+          const scrollPhase = Math.sin(timeSec * (playing ? 1.1 : 0.35)) * minDim * 0.014;
+
+          // Subtle diagonal flanking miniature vessels
+          const flanks = [
+            { x: 0.14, y: 0.34, rot: -0.2 },
+            { x: 0.86, y: 0.42, rot: 0.2 },
+            { x: 0.16, y: 0.68, rot: 0.18 },
+            { x: 0.84, y: 0.72, rot: -0.18 },
+          ];
+          for (const fl of flanks) {
+            drawDoubleEtchedGlyph(satG, fl.x * w, fl.y * h, minDim * 0.11, fl.rot, 0.26, look, {
+              glowBlur: 0,
+              doubleOffset: 0.7,
+              isGhost: true,
+              customInkRgb: '214,200,236',
+              bypassed: isBypassed,
+              airSparkle: 0,
+              timeSec,
+            });
+          }
+
+          for (let i = 0; i < steps; i++) {
+            const t = i / (steps - 1);
+            const side = i % 2 === 0 ? -1 : 1;
+            const px = w * 0.5 + side * zigzagAmp + side * scrollPhase;
+            const py = h * (0.12 + t * 0.76);
+            const centerFocus = 1 - Math.abs(t - 0.5) * 1.15;
+            const sz = minDim * (0.165 + centerFocus * 0.045) * scaleMult;
+
+            // Translucent offset motion-echo slightly behind each figure
+            drawDoubleEtchedGlyph(
+              g,
+              px - side * minDim * 0.036,
+              py - minDim * 0.012,
+              sz * 0.96,
+              side * 0.06,
+              0.32,
+              look,
+              {
+                glowBlur: 0,
+                doubleOffset: 0.75,
+                isGhost: true,
+                customInkRgb: '216,198,240',
+                bypassed: isBypassed,
+                airSparkle: 0,
+                timeSec,
+              }
+            );
+
+            // Crisp luminous foreground dancer
+            drawDoubleEtchedGlyph(
+              g,
+              px,
+              py,
+              sz,
+              side * 0.04,
+              clamp(0.68 + centerFocus * 0.32, 0.58, 0.99),
+              look,
+              {
+                glowBlur: centerFocus > 0.45 ? glowBlur * 0.75 : 0,
+                doubleOffset: 1.1,
+                customInkRgb: '255,253,255',
+                customGlowRgb: centerFocus > 0.45 ? '198,170,232' : undefined,
+                bypassed: isBypassed,
+                airSparkle: centerFocus > 0.6 ? airSparkle * 0.5 : 0,
+                timeSec,
+                strokeBoost: 1.08,
+              }
+            );
+          }
+        }
+        ctx.restore(); // End stereo binaural parallax layer
+      }
+
+      // 4. Smooth cinematic chapter transition veil (zero chalk arcs, zero edge hairlines)
+      if (st.chapterFade > 0.01) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${(st.chapterFade * 0.55).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // 6. Subtle red recording dot in top-right ONLY while actively recording video
+      if (recording) {
+        const pulse = 0.72 + 0.28 * Math.sin(timeSec * 4.5);
+        ctx.save();
+        ctx.fillStyle = `rgba(214, 61, 46, ${pulse.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(w - 22, 22, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.restore();
+      if (isAutomated) {
+        timerId = window.setTimeout(() => {
+          rafId = requestAnimationFrame(draw);
+        }, 200);
+      } else {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      onClick={onStageClick}
+      onTouchStart={onStageTouchStart}
+      onTouchMove={onStageTouchMove}
+      onTouchEnd={onStageTouchEnd}
+      onTouchCancel={onStageTouchCancel}
+      data-testid="petroglyph-canvas"
+      data-archive-loaded={archiveCount > 0 ? 'true' : 'false'}
+      data-carving-count={archiveCount}
+      data-look={renderedLook}
+      data-composition={renderedComp}
+      className="ios-touch-stage fixed inset-0 block h-full w-full cursor-pointer select-none"
+      aria-label={`Petroglyph visualizer stage displaying ${PETROGLYPH_LOOKS[renderedLook].label} in ${renderedComp} composition`}
+    />
+  );
+};

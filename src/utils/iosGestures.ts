@@ -1,0 +1,459 @@
+export type IosGestureAction =
+  | { type: 'upload-playlist' }
+  | { type: 'toggle-play' }
+  | { type: 'seek-delta'; deltaSec: number }
+  | { type: 'toggle-auto-scene' }
+  | { type: 'next-track' }
+  | { type: 'prev-track' }
+  | { type: 'next-composition' }
+  | { type: 'prev-composition' }
+  | { type: 'reseed-glyphs' }
+  | { type: 'toggle-record' }
+  | { type: 'pinch-zoom'; scaleFactor: number }
+  | { type: 'pan2-horizontal'; deltaNormX: number; deltaSec: number }
+  | { type: 'pan2-vertical'; deltaNormY: number }
+  | { type: 'pan3-horizontal'; deltaNormX: number }
+  | { type: 'pan3-vertical'; deltaNormY: number };
+
+export interface TouchPointSample {
+  id: number;
+  x: number;
+  y: number;
+}
+
+export interface RectBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export const IOS_GESTURE_THRESHOLDS = {
+  swipeMinPx: 44,
+  swipeDirectionRatio: 1.35,
+  tapMaxMovePx: 16,
+  tapMaxDurationMs: 320,
+  doubleTapWindowMs: 260,
+  doubleTapMaxDistPx: 42,
+  longPressMs: 700,
+  pinchMinDeltaRatio: 0.048,
+  multiPanStartPx: 10,
+  panAxisRatio: 1.1,
+  bottomCornerYStart: 0.8,
+  bottomCornerXMargin: 0.24,
+} as const;
+
+export function isBottomCornerPoint(
+  clientX: number,
+  clientY: number,
+  rect: RectBounds
+): boolean {
+  const nx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0.5;
+  const ny = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+  return (
+    ny >= IOS_GESTURE_THRESHOLDS.bottomCornerYStart &&
+    (nx <= IOS_GESTURE_THRESHOLDS.bottomCornerXMargin ||
+      nx >= 1 - IOS_GESTURE_THRESHOLDS.bottomCornerXMargin)
+  );
+}
+
+/**
+ * Classifies a completed 1-finger swipe gesture into track or visual-composition navigation.
+ */
+export function classifyOneFingerSwipe(
+  dx: number,
+  dy: number
+): IosGestureAction | null {
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  if (
+    absX >= IOS_GESTURE_THRESHOLDS.swipeMinPx &&
+    absX >= absY * IOS_GESTURE_THRESHOLDS.swipeDirectionRatio
+  ) {
+    return dx < 0 ? { type: 'next-track' } : { type: 'prev-track' };
+  }
+  if (
+    absY >= IOS_GESTURE_THRESHOLDS.swipeMinPx &&
+    absY >= absX * IOS_GESTURE_THRESHOLDS.swipeDirectionRatio
+  ) {
+    return dy < 0 ? { type: 'next-composition' } : { type: 'prev-composition' };
+  }
+  return null;
+}
+
+/**
+ * Classifies a 1-finger double-tap by horizontal screen zone:
+ * left 30% -> seek -15s, right 30% -> seek +15s, center 40% -> toggle auto-choreography lock.
+ */
+export function classifyDoubleTapZone(
+  clientX: number,
+  rect: RectBounds
+): IosGestureAction {
+  const nx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0.5;
+  if (nx < 0.3) return { type: 'seek-delta', deltaSec: -15 };
+  if (nx > 0.7) return { type: 'seek-delta', deltaSec: 15 };
+  return { type: 'toggle-auto-scene' };
+}
+
+function computeCentroid(touches: TouchPointSample[]): { x: number; y: number } {
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < touches.length; i++) {
+    sx += touches[i].x;
+    sy += touches[i].y;
+  }
+  const n = Math.max(1, touches.length);
+  return { x: sx / n, y: sy / n };
+}
+
+export interface MultiTouchGestureCallbacks {
+  onAction: (action: IosGestureAction) => void;
+  /** Invoked synchronously inside touchstart/touchend so iOS Safari unlocks Web Audio */
+  onAudioUnlock?: () => void;
+  getRect: () => RectBounds;
+}
+
+/**
+ * Zero-UI iOS / iPhone multi-touch gesture recognizer attached directly to the full-bleed stage:
+ *  - Bottom-left/right tap -> upload & replace multi-file looping playlist
+ *  - 1-finger tap -> play/pause
+ *  - 1-finger double-tap left/right -> seek -15s / +15s; center -> lock/unlock auto choreography
+ *  - 1-finger swipe left/right -> next/prev track
+ *  - 1-finger swipe up/down -> next/prev visual composition
+ *  - 2-finger horizontal pan -> continuous real-time audio timeline scrub
+ *  - 2-finger vertical pan -> continuous smooth stage zoom / scale
+ *  - 2-finger pinch -> continuous smooth stage zoom
+ *  - 2-finger tap -> re-seed glyphs & reset scale/reactivity
+ *  - 2-finger long press -> toggle silent canvas+audio capture
+ *  - 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain
+ *  - 3-finger vertical pan -> continuous master audio volume
+ *  - 3-finger tap -> toggle auto-choreography lock
+ */
+export class IosStageGestureController {
+  private readonly callbacks: MultiTouchGestureCallbacks;
+  private maxTouchCount = 0;
+  private startTimeMs = 0;
+  private startX = 0;
+  private startY = 0;
+  private lastX = 0;
+  private lastY = 0;
+  private moved = false;
+  private longPressFired = false;
+  private longPressTimer: number | null = null;
+
+  // Multi-finger pan & pinch state
+  private prevPinchDist = 0;
+  private prevMidX = 0;
+  private prevMidY = 0;
+  private multiMode: 'none' | 'pinch' | 'pan-h' | 'pan-v' = 'none';
+
+  // Double-tap disambiguation
+  private pendingSingleTapTimer: number | null = null;
+  private lastTapTimeMs = 0;
+  private lastTapX = 0;
+  private lastTapY = 0;
+
+  // Guard against synthetic mouse clicks immediately after touch gestures
+  public lastTouchEndMs = 0;
+
+  constructor(callbacks: MultiTouchGestureCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  private clearLongPress(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  private clearPendingSingleTap(): void {
+    if (this.pendingSingleTapTimer !== null) {
+      window.clearTimeout(this.pendingSingleTapTimer);
+      this.pendingSingleTapTimer = null;
+    }
+  }
+
+  public handleTouchStart(touches: TouchPointSample[], nowMs = performance.now()): void {
+    this.callbacks.onAudioUnlock?.();
+    const count = touches.length;
+    if (count === 0) return;
+
+    if (count > this.maxTouchCount) {
+      this.maxTouchCount = count;
+    }
+
+    if (count === 1 && this.maxTouchCount === 1) {
+      this.startTimeMs = nowMs;
+      this.startX = touches[0].x;
+      this.startY = touches[0].y;
+      this.lastX = touches[0].x;
+      this.lastY = touches[0].y;
+      this.moved = false;
+      this.longPressFired = false;
+      this.multiMode = 'none';
+      this.clearLongPress();
+    } else if (count === 2 && this.maxTouchCount <= 2) {
+      this.clearPendingSingleTap();
+      this.clearLongPress();
+      this.startTimeMs = nowMs;
+      this.moved = false;
+      this.longPressFired = false;
+      this.multiMode = 'none';
+      const mid = computeCentroid(touches);
+      this.prevPinchDist = Math.hypot(
+        touches[1].x - touches[0].x,
+        touches[1].y - touches[0].y
+      );
+      this.prevMidX = mid.x;
+      this.prevMidY = mid.y;
+      this.startX = mid.x;
+      this.startY = mid.y;
+
+      this.longPressTimer = window.setTimeout(() => {
+        if (!this.moved && this.maxTouchCount === 2) {
+          this.longPressFired = true;
+          this.callbacks.onAction({ type: 'toggle-record' });
+        }
+      }, IOS_GESTURE_THRESHOLDS.longPressMs);
+    } else if (count >= 3) {
+      this.clearPendingSingleTap();
+      this.clearLongPress();
+      this.startTimeMs = nowMs;
+      this.moved = false;
+      this.longPressFired = false;
+      this.multiMode = 'none';
+      const mid = computeCentroid(touches);
+      this.prevMidX = mid.x;
+      this.prevMidY = mid.y;
+      this.startX = mid.x;
+      this.startY = mid.y;
+    }
+  }
+
+  public handleTouchMove(touches: TouchPointSample[]): void {
+    const count = touches.length;
+    if (count === 0) return;
+
+    if (count === 1 && this.maxTouchCount === 1) {
+      this.lastX = touches[0].x;
+      this.lastY = touches[0].y;
+      if (
+        Math.hypot(this.lastX - this.startX, this.lastY - this.startY) >
+        IOS_GESTURE_THRESHOLDS.tapMaxMovePx
+      ) {
+        this.moved = true;
+        this.clearLongPress();
+      }
+      return;
+    }
+
+    const rect = this.callbacks.getRect();
+    const width = Math.max(240, rect.width);
+    const height = Math.max(240, rect.height);
+
+    if (count === 2 && this.maxTouchCount === 2) {
+      const dist = Math.hypot(touches[1].x - touches[0].x, touches[1].y - touches[0].y);
+      const mid = computeCentroid(touches);
+      const totalDx = mid.x - this.startX;
+      const totalDy = mid.y - this.startY;
+      const stepDx = mid.x - this.prevMidX;
+      const stepDy = mid.y - this.prevMidY;
+
+      const ratio = this.prevPinchDist > 8 ? dist / this.prevPinchDist : 1;
+      const deltaRatio = Math.abs(ratio - 1);
+
+      if (this.multiMode === 'none') {
+        const absTotalX = Math.abs(totalDx);
+        const absTotalY = Math.abs(totalDy);
+        const totalDist = Math.hypot(totalDx, totalDy);
+
+        // Distinguish parallel 2-finger pan from deliberate pinch zoom
+        if (
+          this.prevPinchDist > 12 &&
+          deltaRatio >= IOS_GESTURE_THRESHOLDS.pinchMinDeltaRatio &&
+          totalDist < IOS_GESTURE_THRESHOLDS.multiPanStartPx * 1.4
+        ) {
+          this.multiMode = 'pinch';
+        } else if (
+          absTotalX >= IOS_GESTURE_THRESHOLDS.multiPanStartPx &&
+          absTotalX >= absTotalY * IOS_GESTURE_THRESHOLDS.panAxisRatio
+        ) {
+          this.multiMode = 'pan-h';
+        } else if (
+          absTotalY >= IOS_GESTURE_THRESHOLDS.multiPanStartPx &&
+          absTotalY >= absTotalX * IOS_GESTURE_THRESHOLDS.panAxisRatio
+        ) {
+          this.multiMode = 'pan-v';
+        }
+      }
+
+      if (this.multiMode === 'pinch') {
+        this.moved = true;
+        this.clearLongPress();
+        if (deltaRatio > 0.004) {
+          this.callbacks.onAction({ type: 'pinch-zoom', scaleFactor: ratio });
+        }
+      } else if (this.multiMode === 'pan-h') {
+        this.moved = true;
+        this.clearLongPress();
+        const deltaNormX = stepDx / width;
+        const deltaSec = deltaNormX * 72;
+        if (Math.abs(deltaNormX) > 0.001) {
+          this.callbacks.onAction({ type: 'pan2-horizontal', deltaNormX, deltaSec });
+        }
+      } else if (this.multiMode === 'pan-v') {
+        this.moved = true;
+        this.clearLongPress();
+        // Dragging up gives positive deltaNormY for intuitive "increase / zoom in"
+        const deltaNormY = -stepDy / height;
+        if (Math.abs(deltaNormY) > 0.001) {
+          this.callbacks.onAction({ type: 'pan2-vertical', deltaNormY });
+        }
+      }
+
+      this.prevPinchDist = dist;
+      this.prevMidX = mid.x;
+      this.prevMidY = mid.y;
+      return;
+    }
+
+    if (count >= 3) {
+      const mid = computeCentroid(touches);
+      const totalDx = mid.x - this.startX;
+      const totalDy = mid.y - this.startY;
+      const stepDx = mid.x - this.prevMidX;
+      const stepDy = mid.y - this.prevMidY;
+
+      if (this.multiMode === 'none') {
+        const absTotalX = Math.abs(totalDx);
+        const absTotalY = Math.abs(totalDy);
+        if (
+          absTotalX >= IOS_GESTURE_THRESHOLDS.multiPanStartPx &&
+          absTotalX >= absTotalY * IOS_GESTURE_THRESHOLDS.panAxisRatio
+        ) {
+          this.multiMode = 'pan-h';
+        } else if (
+          absTotalY >= IOS_GESTURE_THRESHOLDS.multiPanStartPx &&
+          absTotalY >= absTotalX * IOS_GESTURE_THRESHOLDS.panAxisRatio
+        ) {
+          this.multiMode = 'pan-v';
+        }
+      }
+
+      if (this.multiMode === 'pan-h') {
+        this.moved = true;
+        const deltaNormX = stepDx / width;
+        if (Math.abs(deltaNormX) > 0.001) {
+          this.callbacks.onAction({ type: 'pan3-horizontal', deltaNormX });
+        }
+      } else if (this.multiMode === 'pan-v') {
+        this.moved = true;
+        // Dragging up gives positive deltaNormY -> louder master volume
+        const deltaNormY = -stepDy / height;
+        if (Math.abs(deltaNormY) > 0.001) {
+          this.callbacks.onAction({ type: 'pan3-vertical', deltaNormY });
+        }
+      }
+
+      this.prevMidX = mid.x;
+      this.prevMidY = mid.y;
+    }
+  }
+
+  public handleTouchEnd(remainingCount: number, nowMs = performance.now()): void {
+    this.callbacks.onAudioUnlock?.();
+    this.lastTouchEndMs = nowMs;
+
+    if (remainingCount > 0) {
+      return;
+    }
+
+    this.clearLongPress();
+    const durationMs = nowMs - this.startTimeMs;
+    const peakFingers = this.maxTouchCount;
+    const wasLongPress = this.longPressFired;
+    const wasMoved = this.moved;
+    const dx = this.lastX - this.startX;
+    const dy = this.lastY - this.startY;
+    const endX = this.lastX;
+    const endY = this.lastY;
+
+    // Reset finger tracking immediately
+    this.maxTouchCount = 0;
+    this.moved = false;
+    this.longPressFired = false;
+    this.multiMode = 'none';
+    this.prevPinchDist = 0;
+
+    if (wasLongPress) return;
+
+    if (peakFingers >= 3) {
+      if (!wasMoved && durationMs <= IOS_GESTURE_THRESHOLDS.tapMaxDurationMs + 100) {
+        this.callbacks.onAction({ type: 'toggle-auto-scene' });
+      }
+      return;
+    }
+
+    if (peakFingers === 2) {
+      if (!wasMoved && durationMs <= IOS_GESTURE_THRESHOLDS.tapMaxDurationMs) {
+        this.callbacks.onAction({ type: 'reseed-glyphs' });
+      }
+      return;
+    }
+
+    // 1-finger gestures
+    if (peakFingers === 1) {
+      if (wasMoved) {
+        const swipe = classifyOneFingerSwipe(dx, dy);
+        if (swipe) {
+          this.clearPendingSingleTap();
+          this.lastTapTimeMs = 0;
+          this.callbacks.onAction(swipe);
+        }
+        return;
+      }
+
+      if (durationMs <= IOS_GESTURE_THRESHOLDS.tapMaxDurationMs) {
+        const rect = this.callbacks.getRect();
+
+        // Bottom-left / bottom-right corner tap opens audio upload picker immediately
+        if (isBottomCornerPoint(endX, endY, rect)) {
+          this.clearPendingSingleTap();
+          this.lastTapTimeMs = 0;
+          this.callbacks.onAction({ type: 'upload-playlist' });
+          return;
+        }
+
+        // Check for double-tap
+        const sinceLastTap = nowMs - this.lastTapTimeMs;
+        const distFromLast = Math.hypot(endX - this.lastTapX, endY - this.lastTapY);
+        if (
+          sinceLastTap > 0 &&
+          sinceLastTap <= IOS_GESTURE_THRESHOLDS.doubleTapWindowMs &&
+          distFromLast <= IOS_GESTURE_THRESHOLDS.doubleTapMaxDistPx
+        ) {
+          this.clearPendingSingleTap();
+          this.lastTapTimeMs = 0;
+          this.callbacks.onAction(classifyDoubleTapZone(endX, rect));
+          return;
+        }
+
+        // Queue single-tap play/pause (cancels cleanly if second tap arrives inside 260ms)
+        this.lastTapTimeMs = nowMs;
+        this.lastTapX = endX;
+        this.lastTapY = endY;
+        this.clearPendingSingleTap();
+        this.pendingSingleTapTimer = window.setTimeout(() => {
+          this.pendingSingleTapTimer = null;
+          this.callbacks.onAction({ type: 'toggle-play' });
+        }, IOS_GESTURE_THRESHOLDS.doubleTapWindowMs);
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.clearLongPress();
+    this.clearPendingSingleTap();
+  }
+}

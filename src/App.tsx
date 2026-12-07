@@ -1,0 +1,777 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  PetroglyphComposition,
+  PetroglyphLookId,
+  PetroglyphSceneComposition,
+} from './types/mastering';
+import {
+  COMPOSITION_MODES,
+  LOOK_LIST,
+  PRELOADED_TRACKS,
+  SUITE_TRACK,
+} from './audio/tracks';
+import { MasteringAudioEngine } from './audio/masteringEngine';
+import { PetroglyphCanvas } from './components/PetroglyphCanvas';
+import { clamp } from './audio/dspMath';
+import {
+  IosStageGestureController,
+  isBottomCornerPoint,
+  type IosGestureAction,
+  type TouchPointSample,
+} from './utils/iosGestures';
+
+const STAGE_PREFS_KEY = 'auralis_stage_prefs_v1';
+
+interface SavedStagePrefs {
+  gestureScale?: number;
+  reactivityScale?: number;
+  masterVolume?: number;
+}
+
+function loadSavedStagePrefs(): SavedStagePrefs {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(STAGE_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as SavedStagePrefs;
+    return {
+      gestureScale:
+        typeof parsed.gestureScale === 'number'
+          ? clamp(parsed.gestureScale, 0.55, 1.95)
+          : undefined,
+      reactivityScale:
+        typeof parsed.reactivityScale === 'number'
+          ? clamp(parsed.reactivityScale, 0.4, 2.4)
+          : undefined,
+      masterVolume:
+        typeof parsed.masterVolume === 'number'
+          ? clamp(parsed.masterVolume, 0, 1)
+          : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** Curated 100% archival Obsidian-Chalk compositions navigated seamlessly via vertical swipe or arrows */
+const SWIPE_COMPOSITIONS: PetroglyphSceneComposition[] = [
+  'nn_monolith',
+  'nn_kaleidoscope',
+  'nn_echo_trail',
+  'nn_contact_sheet',
+  'nn_totem_pillar',
+  'nn_quad_families',
+  'fractal_spiral',
+  'tunnel_mandala',
+  'radial_ring',
+  'sentinel',
+  'diagonal_ascent',
+  'chorus_clash',
+  'cross_rosette',
+  'triskelion',
+  'cosmogram_swarm',
+  'vertical_twin',
+  'outline_river',
+];
+
+function extractTouchPoints(list: React.TouchList): TouchPointSample[] {
+  const pts: TouchPointSample[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const t = list.item(i);
+    if (t) pts.push({ id: t.identifier, x: t.clientX, y: t.clientY });
+  }
+  return pts;
+}
+
+export default function App() {
+  const [playlistCount, setPlaylistCount] = useState<number>(PRELOADED_TRACKS.length);
+  const [playlistIndex, setPlaylistIndex] = useState<number>(0);
+  const [isCustomPlaylist, setIsCustomPlaylist] = useState<boolean>(false);
+
+  const activeTrack = isCustomPlaylist
+    ? SUITE_TRACK
+    : (PRELOADED_TRACKS[playlistIndex] ?? SUITE_TRACK);
+
+  // Pure Obsidian Chalk monochrome stage on #000000 — zero visible UI, zero drawers
+  const [lookOverride, setLookOverride] = useState<PetroglyphLookId | null>(null);
+  const [renderedLook, setRenderedLook] = useState<PetroglyphLookId>(
+    SUITE_TRACK.defaultLook
+  );
+  const [composition, setComposition] = useState<PetroglyphComposition>('auto');
+  const [renderedComp, setRenderedComp] = useState<PetroglyphSceneComposition>(
+    SUITE_TRACK.defaultComposition
+  );
+  const [audioSourceUrl, setAudioSourceUrl] = useState<string>(SUITE_TRACK.audioUrl);
+
+  // Continuous zero-UI 2-finger & 3-finger pan stage controls (persisted across iOS Home Screen sessions)
+  const initialPrefsRef = useRef<SavedStagePrefs | null>(null);
+  if (initialPrefsRef.current === null) {
+    initialPrefsRef.current = loadSavedStagePrefs();
+  }
+  const [gestureScale, setGestureScale] = useState<number>(
+    initialPrefsRef.current.gestureScale ?? 1.0
+  );
+  const [reactivityScale, setReactivityScale] = useState<number>(
+    initialPrefsRef.current.reactivityScale ?? 1.15
+  );
+  const [masterVolume, setMasterVolume] = useState<number>(
+    initialPrefsRef.current.masterVolume ?? 0.92
+  );
+  const [gestureSeedBump, setGestureSeedBump] = useState<number>(0);
+  const [lastGesture, setLastGesture] = useState<string>('none');
+
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+
+  const stageRef = useRef<HTMLElement | null>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadModeRef = useRef<'replace' | 'append'>('replace');
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  const engineRef = useRef<MasteringAudioEngine | null>(null);
+  if (!engineRef.current) {
+    engineRef.current = new MasteringAudioEngine(SUITE_TRACK.signatureParams);
+  }
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--studio-accent', activeTrack.accentHex);
+  }, [activeTrack.accentHex]);
+
+  // Preload the 5-track endlessly looping streaming playlist starting with Språkmaskina — Fraktal
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    engine.onPlaylistChange((snap) => {
+      setAudioSourceUrl(snap.isCustom ? snap.currentName : snap.currentUrl);
+      setPlaylistCount(snap.count);
+      setPlaylistIndex(snap.index);
+      setIsCustomPlaylist(snap.isCustom);
+    });
+
+    const audioEl = engine.loadPreloadedPlaylist(PRELOADED_TRACKS);
+    engine.setVolume(initialPrefsRef.current?.masterVolume ?? 0.92);
+
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
+    const onLoadedMeta = () => {
+      const current = engine.getActiveAudioUrl();
+      if (current) setAudioSourceUrl(current);
+    };
+
+    audioEl.addEventListener('play', onPlay);
+    audioEl.addEventListener('pause', onPause);
+    audioEl.addEventListener('loadedmetadata', onLoadedMeta);
+
+    return () => {
+      audioEl.removeEventListener('play', onPlay);
+      audioEl.removeEventListener('pause', onPause);
+      audioEl.removeEventListener('loadedmetadata', onLoadedMeta);
+      engine.onPlaylistChange(null);
+      engine.dispose();
+    };
+  }, []);
+
+  // Persist pan/volume preferences quietly for instant iPhone Home Screen relaunch
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STAGE_PREFS_KEY,
+        JSON.stringify({
+          gestureScale: Number(gestureScale.toFixed(3)),
+          reactivityScale: Number(reactivityScale.toFixed(3)),
+          masterVolume: Number(masterVolume.toFixed(3)),
+        })
+      );
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+  }, [gestureScale, reactivityScale, masterVolume]);
+
+  // Prevent native iOS Safari gesturestart/gesturechange pinch hijack over the full-bleed stage
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const blockSafariGesture = (ev: Event) => {
+      ev.preventDefault();
+    };
+    el.addEventListener('gesturestart', blockSafariGesture, { passive: false });
+    el.addEventListener('gesturechange', blockSafariGesture, { passive: false });
+    el.addEventListener('gestureend', blockSafariGesture, { passive: false });
+    return () => {
+      el.removeEventListener('gesturestart', blockSafariGesture);
+      el.removeEventListener('gesturechange', blockSafariGesture);
+      el.removeEventListener('gestureend', blockSafariGesture);
+    };
+  }, []);
+
+  // Screen Wake Lock + iOS standalone foreground AudioContext resume
+  useEffect(() => {
+    let active = true;
+
+    const acquireWakeLock = async () => {
+      if (!active || !isPlaying) return;
+      const wl = (
+        navigator as unknown as {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        }
+      ).wakeLock;
+      if (!wl) return;
+      try {
+        if (!wakeLockRef.current) {
+          wakeLockRef.current = await wl.request('screen');
+        }
+      } catch {
+        // Wake Lock unavailable or low-power mode active
+      }
+    };
+
+    const releaseWakeLock = async () => {
+      const lock = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (lock) {
+        try {
+          await lock.release();
+        } catch {
+          // Ignore already released lock
+        }
+      }
+    };
+
+    if (isPlaying) {
+      void acquireWakeLock();
+    } else {
+      void releaseWakeLock();
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        engineRef.current?.unlockAudio(true);
+        if (isPlaying) void acquireWakeLock();
+      } else {
+        void releaseWakeLock();
+      }
+    };
+
+    const onPageShow = () => {
+      engineRef.current?.unlockAudio(true);
+      if (isPlaying) void acquireWakeLock();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+      void releaseWakeLock();
+    };
+  }, [isPlaying]);
+
+  const handleLoadUploadedFiles = useCallback(
+    async (files: File[], mode: 'replace' | 'append' = 'replace') => {
+      const engine = engineRef.current;
+      if (!engine || files.length === 0) return;
+      try {
+        const snap = await engine.loadPlaylistFiles(files, mode, true);
+        setAudioSourceUrl(snap.isCustom ? snap.currentName : snap.currentUrl);
+        setPlaylistCount(snap.count);
+        setPlaylistIndex(snap.index);
+        setIsCustomPlaylist(snap.isCustom);
+        if (mode === 'replace') {
+          setLookOverride(null);
+          setComposition('auto');
+        }
+        setIsPlaying(true);
+      } catch {
+        // Ignore unsupported file drops
+      }
+    },
+    []
+  );
+
+  const openAudioUploadPicker = useCallback((mode: 'replace' | 'append' = 'replace') => {
+    uploadModeRef.current = mode;
+    fileInputRef.current?.click();
+  }, []);
+
+  // Invisible drag-and-drop anywhere on the stage (supports single or multi-file playlist replace)
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      const dropped = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+      if (dropped.length > 0) void handleLoadUploadedFiles(dropped, 'replace');
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleLoadUploadedFiles]);
+
+  const handleTogglePlay = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (engine.getIsPlaying()) {
+      engine.pause();
+      setIsPlaying(false);
+    } else {
+      try {
+        await engine.play();
+        setIsPlaying(true);
+      } catch {
+        setIsPlaying(false);
+      }
+    }
+  }, []);
+
+  const handleStepComposition = useCallback(
+    (delta: 1 | -1) => {
+      setComposition((prev) => {
+        const currentScene = prev === 'auto' ? renderedComp : prev;
+        const idx = SWIPE_COMPOSITIONS.indexOf(currentScene);
+        const baseIdx = idx >= 0 ? idx : 0;
+        const nextIdx =
+          (baseIdx + delta + SWIPE_COMPOSITIONS.length) % SWIPE_COMPOSITIONS.length;
+        return SWIPE_COMPOSITIONS[nextIdx];
+      });
+    },
+    [renderedComp]
+  );
+
+  const handleCycleLook = useCallback(() => {
+    const currentId = lookOverride ?? renderedLook;
+    const idx = LOOK_LIST.findIndex((l) => l.id === currentId);
+    const nextLook = LOOK_LIST[(idx + 1) % LOOK_LIST.length].id;
+    setLookOverride(nextLook);
+    setRenderedLook(nextLook);
+  }, [lookOverride, renderedLook]);
+
+  const handleCycleComposition = useCallback(() => {
+    const idx = COMPOSITION_MODES.findIndex((m) => m.id === composition);
+    const next = COMPOSITION_MODES[(idx + 1) % COMPOSITION_MODES.length].id;
+    setComposition(next);
+  }, [composition]);
+
+  const handleToggleRecord = useCallback(async () => {
+    if (isRecording) {
+      recorderRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+
+    const canvas = canvasElRef.current;
+    const engine = engineRef.current;
+    if (!canvas || !engine || typeof MediaRecorder === 'undefined') return;
+
+    try {
+      if (!engine.getIsPlaying()) {
+        await engine.play();
+        setIsPlaying(true);
+      }
+      const videoStream = canvas.captureStream(30);
+      const audioStream = engine.getMediaStream();
+      const tracks = [
+        ...videoStream.getVideoTracks(),
+        ...(audioStream ? audioStream.getAudioTracks() : []),
+      ];
+      const combined = new MediaStream(tracks);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+        ? 'video/webm;codecs=vp9,opus'
+        : MediaRecorder.isTypeSupported('video/webm')
+        ? 'video/webm'
+        : '';
+
+      const recorder = mimeType
+        ? new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 6_000_000 })
+        : new MediaRecorder(combined);
+
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: mimeType || 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `glyf-${activeTrack.id}.webm`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setIsRecording(true);
+    } catch {
+      setIsRecording(false);
+    }
+  }, [activeTrack.id, isRecording]);
+
+  // Execute zero-UI iPhone / iOS gestures (including 2-finger & 3-finger vertical/horizontal pan)
+  const handleIosGestureAction = useCallback(
+    (action: IosGestureAction) => {
+      setLastGesture(action.type);
+      switch (action.type) {
+        case 'upload-playlist':
+          openAudioUploadPicker('replace');
+          break;
+        case 'toggle-play':
+          void handleTogglePlay();
+          break;
+        case 'seek-delta':
+          if (engineRef.current) {
+            const target = engineRef.current.getCurrentTime() + action.deltaSec;
+            engineRef.current.seek(target);
+          }
+          break;
+        case 'pan2-horizontal':
+          // 2-finger horizontal pan -> smooth continuous timeline scrub
+          if (engineRef.current) {
+            const target = engineRef.current.getCurrentTime() + action.deltaSec;
+            engineRef.current.seek(target);
+          }
+          break;
+        case 'pan2-vertical':
+          // 2-finger vertical pan -> smooth continuous stage zoom/scale
+          setGestureScale((s) => clamp(s + action.deltaNormY * 1.45, 0.55, 1.95));
+          break;
+        case 'pinch-zoom':
+          setGestureScale((s) => clamp(s * action.scaleFactor, 0.55, 1.95));
+          break;
+        case 'pan3-horizontal':
+          // 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain
+          setReactivityScale((r) => clamp(r + action.deltaNormX * 2.2, 0.4, 2.4));
+          break;
+        case 'pan3-vertical':
+          // 3-finger vertical pan -> continuous master audio volume
+          setMasterVolume((v) => {
+            const next = clamp(v + action.deltaNormY * 1.25, 0, 1);
+            engineRef.current?.setVolume(next);
+            return next;
+          });
+          break;
+        case 'toggle-auto-scene':
+          setComposition((prev) => (prev === 'auto' ? renderedComp : 'auto'));
+          break;
+        case 'next-track':
+          void engineRef.current?.nextTrack().catch(() => {});
+          break;
+        case 'prev-track':
+          void engineRef.current?.prevTrack().catch(() => {});
+          break;
+        case 'next-composition':
+          handleStepComposition(1);
+          break;
+        case 'prev-composition':
+          handleStepComposition(-1);
+          break;
+        case 'reseed-glyphs':
+          setGestureSeedBump((n) => n + 1);
+          setGestureScale(1.0);
+          setReactivityScale(1.15);
+          break;
+        case 'toggle-record':
+          void handleToggleRecord();
+          break;
+      }
+    },
+    [
+      handleStepComposition,
+      handleTogglePlay,
+      handleToggleRecord,
+      openAudioUploadPicker,
+      renderedComp,
+    ]
+  );
+
+  const gestureActionRef = useRef(handleIosGestureAction);
+  gestureActionRef.current = handleIosGestureAction;
+
+  const gestureCtrlRef = useRef<IosStageGestureController | null>(null);
+  if (!gestureCtrlRef.current) {
+    gestureCtrlRef.current = new IosStageGestureController({
+      onAction: (action) => gestureActionRef.current(action),
+      onAudioUnlock: () => engineRef.current?.unlockAudio(),
+      getRect: () => {
+        const el = canvasElRef.current;
+        if (el) return el.getBoundingClientRect();
+        return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+      },
+    });
+  }
+
+  useEffect(() => {
+    return () => gestureCtrlRef.current?.dispose();
+  }, []);
+
+  const handleStageTouchStart = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
+    gestureCtrlRef.current?.handleTouchStart(extractTouchPoints(e.touches));
+  }, []);
+
+  const handleStageTouchMove = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
+    gestureCtrlRef.current?.handleTouchMove(extractTouchPoints(e.touches));
+  }, []);
+
+  const handleStageTouchEnd = useCallback((e: React.TouchEvent<HTMLCanvasElement>) => {
+    gestureCtrlRef.current?.handleTouchEnd(e.touches.length);
+  }, []);
+
+  const handleStageTouchCancel = useCallback(() => {
+    gestureCtrlRef.current?.handleTouchEnd(0);
+  }, []);
+
+  // Desktop click handler (guarded against synthetic post-touch click events on iOS Safari)
+  const handleStageTap = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const ctrl = gestureCtrlRef.current;
+      if (ctrl && performance.now() - ctrl.lastTouchEndMs < 480) {
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (isBottomCornerPoint(e.clientX, e.clientY, rect)) {
+        openAudioUploadPicker('replace');
+        return;
+      }
+      void handleTogglePlay();
+    },
+    [handleTogglePlay, openAudioUploadPicker]
+  );
+
+  // Native iOS Lock Screen, Control Center, Dynamic Island, and AirPods Media Session integration
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const syncPosition = () => {
+      if (!engineRef.current || typeof ms.setPositionState !== 'function') return;
+      const duration = engineRef.current.getDurationSec();
+      const position = engineRef.current.getCurrentTime();
+      if (Number.isFinite(duration) && duration > 0) {
+        try {
+          ms.setPositionState({
+            duration,
+            playbackRate: 1,
+            position: clamp(position, 0, duration),
+          });
+        } catch {
+          // Ignore transient metadata timing errors
+        }
+      }
+    };
+
+    try {
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: activeTrack.title,
+          artist: 'Auralis Suite',
+          album: activeTrack.subtitle,
+          artwork: [
+            { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+            { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          ],
+        });
+      }
+      ms.playbackState = isPlaying ? 'playing' : 'paused';
+      syncPosition();
+
+      ms.setActionHandler('play', () => {
+        void engineRef.current?.play().then(() => setIsPlaying(true)).catch(() => {});
+      });
+      ms.setActionHandler('pause', () => {
+        engineRef.current?.pause();
+        setIsPlaying(false);
+      });
+      ms.setActionHandler('previoustrack', () => {
+        void engineRef.current?.prevTrack().catch(() => {});
+      });
+      ms.setActionHandler('nexttrack', () => {
+        void engineRef.current?.nextTrack().catch(() => {});
+      });
+      ms.setActionHandler('seekbackward', (details) => {
+        const offset = details.seekOffset ?? 15;
+        if (engineRef.current) {
+          engineRef.current.seek(engineRef.current.getCurrentTime() - offset);
+          syncPosition();
+        }
+      });
+      ms.setActionHandler('seekforward', (details) => {
+        const offset = details.seekOffset ?? 15;
+        if (engineRef.current) {
+          engineRef.current.seek(engineRef.current.getCurrentTime() + offset);
+          syncPosition();
+        }
+      });
+      ms.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number' && engineRef.current) {
+          engineRef.current.seek(details.seekTime);
+          syncPosition();
+        }
+      });
+    } catch {
+      // Ignore unsupported MediaSession actions
+    }
+
+    const posTimer = isPlaying ? window.setInterval(syncPosition, 1000) : null;
+    return () => {
+      if (posTimer !== null) window.clearInterval(posTimer);
+    };
+  }, [activeTrack.subtitle, activeTrack.title, isPlaying]);
+
+  // Invisible keyboard shortcuts (Space, Arrows/[/], N/P playlist, L, 0, V, R, F, O / Shift+O)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (e.key === '0') {
+        setLookOverride(null);
+        setComposition('auto');
+        setGestureScale(1.0);
+        setReactivityScale(1.15);
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        handleCycleLook();
+      } else if (e.key === 'v' || e.key === 'V') {
+        e.preventDefault();
+        handleCycleComposition();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        handleStepComposition(1);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        handleStepComposition(-1);
+      } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        openAudioUploadPicker(e.shiftKey ? 'append' : 'replace');
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        void engineRef.current?.nextTrack().catch(() => {});
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        void engineRef.current?.prevTrack().catch(() => {});
+      } else if (e.key === '[' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          void engineRef.current?.prevTrack().catch(() => {});
+        } else if (engineRef.current) {
+          engineRef.current.seek(engineRef.current.getCurrentTime() - 10);
+        }
+      } else if (e.key === ']' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          void engineRef.current?.nextTrack().catch(() => {});
+        } else if (engineRef.current) {
+          engineRef.current.seek(engineRef.current.getCurrentTime() + 10);
+        }
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        void handleToggleRecord();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleCycleComposition,
+    handleCycleLook,
+    handleStepComposition,
+    handleTogglePlay,
+    handleToggleRecord,
+    openAudioUploadPicker,
+  ]);
+
+  const readTelemetry = useCallback((timeSec: number) => {
+    return engineRef.current!.readTelemetry(timeSec);
+  }, []);
+
+  const getPlaybackTime = useCallback(() => {
+    return engineRef.current ? engineRef.current.getCurrentTime() : 0;
+  }, []);
+
+  const getDurationSec = useCallback(() => {
+    return engineRef.current ? engineRef.current.getDurationSec() : activeTrack.durationSec;
+  }, [activeTrack.durationSec]);
+
+  const handleCanvasReady = useCallback((el: HTMLCanvasElement | null) => {
+    canvasElRef.current = el;
+  }, []);
+
+  return (
+    <main
+      ref={stageRef}
+      className="ios-touch-stage relative h-dvh w-full overflow-hidden bg-black select-none"
+      data-playback-state={isPlaying ? 'playing' : 'paused'}
+      data-active-track={activeTrack.id}
+      data-audio-source={audioSourceUrl}
+      data-playlist-count={playlistCount}
+      data-playlist-index={playlistIndex}
+      data-active-look={renderedLook}
+      data-active-composition={renderedComp}
+      data-composition-mode={composition}
+      data-gesture-zoom={gestureScale.toFixed(2)}
+      data-reactivity-scale={reactivityScale.toFixed(2)}
+      data-master-volume={masterVolume.toFixed(2)}
+      data-last-gesture={lastGesture}
+    >
+      {/* Hidden multi-file audio picker (activated via invisible bottom-left/bottom-right taps, 'O', or drag-and-drop) */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="audio/*,.mp3,.wav,.opus,.ogg,.m4a,.aac,.flac"
+        data-testid="audio-upload-input"
+        hidden
+        onChange={(e) => {
+          const picked = e.target.files ? Array.from(e.target.files) : [];
+          if (picked.length > 0) {
+            void handleLoadUploadedFiles(picked, uploadModeRef.current);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Pure 100% Full-Bleed Petroglyph Stage — Zero Visible UI Everywhere */}
+      <PetroglyphCanvas
+        track={activeTrack}
+        lookOverride={lookOverride}
+        composition={composition}
+        params={SUITE_TRACK.signatureParams}
+        bypassed={false}
+        isPlaying={isPlaying}
+        isRecording={isRecording}
+        gestureScale={gestureScale}
+        reactivityScale={reactivityScale}
+        gestureSeedBump={gestureSeedBump}
+        readTelemetry={readTelemetry}
+        getPlaybackTime={getPlaybackTime}
+        getDurationSec={getDurationSec}
+        onStageClick={handleStageTap}
+        onStageTouchStart={handleStageTouchStart}
+        onStageTouchMove={handleStageTouchMove}
+        onStageTouchEnd={handleStageTouchEnd}
+        onStageTouchCancel={handleStageTouchCancel}
+        onCanvasReady={handleCanvasReady}
+        onActiveLookChange={setRenderedLook}
+        onActiveCompositionChange={setRenderedComp}
+      />
+    </main>
+  );
+}

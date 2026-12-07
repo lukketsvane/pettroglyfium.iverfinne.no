@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#000000"/>
+  <!-- Outer ritual dashed halo -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="14 22" stroke-linecap="round" opacity="0.55"/>
+  <!-- Hand-carved Nordic hollow sun-torso ritual figure -->
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Crowned head -->
+    <circle cx="256" cy="118" r="22" fill="#FFFFFF" stroke="none"/>
+    <!-- Raised ritual arms -->
+    <path d="M 122 146 Q 152 214 218 206" stroke-width="22"/>
+    <path d="M 390 146 Q 360 214 294 206" stroke-width="22"/>
+    <!-- Hollow sun-wheel torso -->
+    <circle cx="256" cy="258" r="64" stroke-width="24"/>
+    <!-- Inner subtle sun-cross -->
+    <path d="M 256 210 L 256 306 M 208 258 L 304 258" stroke-width="6" opacity="0.4"/>
+    <!-- Carved legs -->
+    <path d="M 224 316 Q 214 366 196 410" stroke-width="22"/>
+    <path d="M 288 316 Q 298 366 316 410" stroke-width="22"/>
+    <!-- Cup-mark stars -->
+    <circle cx="152" cy="108" r="5" fill="#FFFFFF" stroke="none" opacity="0.85"/>
+    <circle cx="360" cy="108" r="5" fill="#FFFFFF" stroke="none" opacity="0.85"/>
+  </g>
+</svg>
