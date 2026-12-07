@@ -1,3 +1,5 @@
+import type { VjSceneId } from '../components/vjScenes';
+
 export type PetroglyphLookId =
   | 'ember'
   | 'crimson'
@@ -9,6 +11,7 @@ export type PetroglyphLookId =
   | 'water';
 
 export type PetroglyphSceneComposition =
+  | VjSceneId
   | 'nn_monolith'
   | 'nn_kaleidoscope'
   | 'nn_echo_trail'

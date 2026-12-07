@@ -15,6 +15,7 @@ import {
   type PetroglyphArchive,
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
+import { drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
 import {
   buildSpiralGalaxySlots,
   buildStarfield,
@@ -153,25 +154,10 @@ interface SwarmSlot {
  * Pure pitch-black ground, crisp chalk-white focal carvings, matte stone-grey companions,
  * zero hazy grey bloom.
  */
-const SUITE_TIMELINE: Array<{ atFrac: number; cue: TrackSceneCue }> = [
-  { atFrac: 0.0, cue: { look: 'void', composition: 'nn_monolith' } },
-  { atFrac: 0.07, cue: { look: 'void', composition: 'nn_kaleidoscope' } },
-  { atFrac: 0.14, cue: { look: 'void', composition: 'nn_echo_trail' } },
-  { atFrac: 0.21, cue: { look: 'void', composition: 'nn_contact_sheet' } },
-  { atFrac: 0.28, cue: { look: 'void', composition: 'nn_totem_pillar' } },
-  { atFrac: 0.35, cue: { look: 'void', composition: 'nn_quad_families' } },
-  { atFrac: 0.42, cue: { look: 'void', composition: 'fractal_spiral' } },
-  { atFrac: 0.49, cue: { look: 'void', composition: 'tunnel_mandala' } },
-  { atFrac: 0.56, cue: { look: 'void', composition: 'radial_ring' } },
-  { atFrac: 0.63, cue: { look: 'void', composition: 'sentinel' } },
-  { atFrac: 0.69, cue: { look: 'void', composition: 'diagonal_ascent' } },
-  { atFrac: 0.75, cue: { look: 'void', composition: 'chorus_clash' } },
-  { atFrac: 0.81, cue: { look: 'void', composition: 'cross_rosette' } },
-  { atFrac: 0.87, cue: { look: 'void', composition: 'triskelion' } },
-  { atFrac: 0.92, cue: { look: 'void', composition: 'cosmogram_swarm' } },
-  { atFrac: 0.96, cue: { look: 'void', composition: 'vertical_twin' } },
-  { atFrac: 0.985, cue: { look: 'void', composition: 'outline_river' } },
-];
+const SUITE_TIMELINE: Array<{ atFrac: number; cue: TrackSceneCue }> = VJ_SCENES.map(({ id }, i) => ({
+  atFrac: i / VJ_SCENES.length,
+  cue: { look: 'void', composition: id },
+}));
 
 function getSuiteCueAtProgress(progressFrac: number): TrackSceneCue {
   const frac = ((progressFrac % 1) + 1) % 1;
@@ -1388,7 +1374,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       ctx.scale(dpr, dpr);
 
       // 1. Atmospheric Backdrop
-      drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
+      if (isVjScene(activeComp)) {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
+      }
 
       // 2. Swirling Mineral Strands (legacy non-void scenes only)
       if (
@@ -1424,7 +1415,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
         // Subtle binaural stereo parallax drift for physical 3D depth across headphones & iPhone OLED
         ctx.save();
-        if (playing) {
+        if (playing && !isVjScene(activeComp)) {
           const stereoShiftX = st.smoothStereoPan * minDim * 0.014 * clamp(react, 0.5, 1.6);
           ctx.translate(stereoShiftX, 0);
         }
@@ -1478,7 +1469,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           });
         };
 
-        if (
+        if (isVjScene(activeComp)) {
+          drawVjScene(ctx, activeComp, w, h, archive, st.grooveClock, st.kickWalkF + st.melodyWalkF, st.familyIndex, effectiveUserScale);
+        } else if (
           activeComp === 'nn_monolith' ||
           activeComp === 'ritual_halo' ||
           activeComp === 'fractal_cascade' ||
@@ -3225,7 +3218,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
 
       // 4. Smooth cinematic chapter transition veil (zero chalk arcs, zero edge hairlines)
-      if (st.chapterFade > 0.01) {
+      if (st.chapterFade > 0.01 && !isVjScene(activeComp)) {
         ctx.fillStyle = `rgba(0, 0, 0, ${(st.chapterFade * 0.55).toFixed(3)})`;
         ctx.fillRect(0, 0, w, h);
       }

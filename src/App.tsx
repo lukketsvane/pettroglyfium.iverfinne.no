@@ -12,6 +12,7 @@ import {
 } from './audio/tracks';
 import { MasteringAudioEngine } from './audio/masteringEngine';
 import { PetroglyphCanvas } from './components/PetroglyphCanvas';
+import { VJ_SCENES } from './components/vjScenes';
 import { clamp } from './audio/dspMath';
 import {
   IosStageGestureController,
@@ -55,6 +56,7 @@ function loadSavedStagePrefs(): SavedStagePrefs {
 
 /** Curated 100% archival Obsidian-Chalk compositions navigated seamlessly via vertical swipe or arrows */
 const SWIPE_COMPOSITIONS: PetroglyphSceneComposition[] = [
+  ...VJ_SCENES.map(({ id }) => id),
   'nn_monolith',
   'nn_kaleidoscope',
   'nn_echo_trail',

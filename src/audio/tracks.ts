@@ -1,3 +1,4 @@
+import { VJ_SCENES } from '../components/vjScenes';
 import type {
   MasteringParams,
   MasteringPresetId,
@@ -176,6 +177,7 @@ export const LOOK_LIST: PetroglyphLookSpec[] = [
 
 export const COMPOSITION_MODES: Array<{ id: PetroglyphComposition; label: string }> = [
   { id: 'auto', label: 'Suite Choreography' },
+  ...VJ_SCENES,
   { id: 'nn_monolith', label: 'NN-Walk Monolith' },
   { id: 'nn_kaleidoscope', label: 'NN-Walk Sacred Mandala' },
   { id: 'nn_echo_trail', label: 'NN-Walk Serpent Ribbon' },
@@ -234,6 +236,7 @@ const TRANSPARENT_MASTER_PARAMS: MasteringParams = {
 };
 
 const SUITE_SCENES: TrackDefinition['scenes'] = [
+  ...VJ_SCENES.map(({ id }) => ({ look: 'void' as const, composition: id })),
   { look: 'void', composition: 'nn_monolith' },
   { look: 'void', composition: 'nn_kaleidoscope' },
   { look: 'void', composition: 'nn_echo_trail' },
@@ -269,7 +272,7 @@ export const PRELOADED_TRACKS: TrackDefinition[] = [
     accentSecondaryHex: '#A1A5AA',
     accentRgb: [255, 255, 255],
     defaultLook: 'void',
-    defaultComposition: 'nn_monolith',
+    defaultComposition: 'vj_orbit',
     scenes: SUITE_SCENES,
     glyphRegionStart: 0.752,
     cutEveryBeats: 4,
@@ -294,7 +297,7 @@ export const PRELOADED_TRACKS: TrackDefinition[] = [
     accentSecondaryHex: '#A1A5AA',
     accentRgb: [255, 255, 255],
     defaultLook: 'void',
-    defaultComposition: 'nn_echo_trail',
+    defaultComposition: 'vj_triskelion',
     scenes: SUITE_SCENES,
     glyphRegionStart: 0.312,
     cutEveryBeats: 4,
@@ -319,7 +322,7 @@ export const PRELOADED_TRACKS: TrackDefinition[] = [
     accentSecondaryHex: '#A1A5AA',
     accentRgb: [255, 255, 255],
     defaultLook: 'void',
-    defaultComposition: 'nn_quad_families',
+    defaultComposition: 'vj_mirror',
     scenes: SUITE_SCENES,
     glyphRegionStart: 0.105,
     cutEveryBeats: 4,
@@ -344,7 +347,7 @@ export const PRELOADED_TRACKS: TrackDefinition[] = [
     accentSecondaryHex: '#A1A5AA',
     accentRgb: [255, 255, 255],
     defaultLook: 'void',
-    defaultComposition: 'nn_kaleidoscope',
+    defaultComposition: 'vj_tree',
     scenes: SUITE_SCENES,
     glyphRegionStart: 0.462,
     cutEveryBeats: 4,
@@ -369,7 +372,7 @@ export const PRELOADED_TRACKS: TrackDefinition[] = [
     accentSecondaryHex: '#A1A5AA',
     accentRgb: [255, 255, 255],
     defaultLook: 'void',
-    defaultComposition: 'nn_contact_sheet',
+    defaultComposition: 'vj_network',
     scenes: SUITE_SCENES,
     glyphRegionStart: 0.76,
     cutEveryBeats: 4,
