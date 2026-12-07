@@ -16,6 +16,7 @@ import {
 } from './dspMath';
 
 import { RhythmInstrumentTracker } from './rhythmSync';
+import { SoundStructureTracker } from './audioStructure';
 import { ScratchDeck } from './scratchDeck';
 import { scratchMovement, scratchReleaseVelocity } from './scratchMotion';
 
@@ -274,6 +275,9 @@ export class MasteringAudioEngine {
   // Reusable typed arrays for zero-GC 60fps metering + rhythm sync
   private readonly rawPostFreq = new Uint8Array(FFT_SIZE / 2);
   private readonly rawSyncFreq = new Uint8Array(SYNC_FFT_SIZE / 2);
+  private readonly structureFreq = new Float32Array(SYNC_FFT_SIZE / 2);
+  private readonly structureWave = new Float32Array(SYNC_FFT_SIZE);
+  private readonly structureTracker = new SoundStructureTracker();
   private readonly rawPreFreq = new Uint8Array(FFT_SIZE / 2);
   private readonly postBins = new Float32Array(BINS_COUNT);
   private readonly preBins = new Float32Array(BINS_COUNT);
@@ -976,11 +980,14 @@ export class MasteringAudioEngine {
       this.attachMediaElementToGraph();
     }
 
-    const hasLiveAudio = Boolean(this.isPlaying && this.ctx && this.nodes && this.ctx.state === 'running');
+    const structureKey=this.mode==='buffer'?this.activeBuffer:this.activeMediaUrl;
+    const hasLiveAudio = Boolean((this.isPlaying || this.scratchPosition!==null) && this.ctx && this.nodes && this.ctx.state === 'running');
 
     if (hasLiveAudio && this.nodes && this.ctx) {
       this.nodes.postAnalyser.getByteFrequencyData(this.rawPostFreq);
       this.nodes.syncAnalyser.getByteFrequencyData(this.rawSyncFreq);
+      this.nodes.syncAnalyser.getFloatFrequencyData(this.structureFreq);
+      this.nodes.syncAnalyser.getFloatTimeDomainData(this.structureWave);
       this.nodes.preAnalyser.getByteFrequencyData(this.rawPreFreq);
       this.nodes.leftAnalyser.getFloatTimeDomainData(this.waveLeft);
       this.nodes.rightAnalyser.getFloatTimeDomainData(this.waveRight);
@@ -1031,6 +1038,7 @@ export class MasteringAudioEngine {
         dynamicRangeDb: clamp(truePeakDb - this.smoothedShortLufs, 2, 22),
         bandEnergies: this.computeBands(this.postBins),
         rhythm,
+        soundStructure:this.structureTracker.read(this.structureFreq,this.structureWave,this.ctx.sampleRate,timeSec,structureKey),
         postBins: this.postBins,
         preBins: this.preBins,
         waveLeft: this.waveLeft,
@@ -1074,6 +1082,7 @@ export class MasteringAudioEngine {
       dynamicRangeDb: 0,
       bandEnergies: this.computeBands(this.postBins),
       rhythm: this.rhythmTracker.readStandby(timeSec),
+      soundStructure:this.structureTracker.standby(structureKey),
       postBins: this.postBins,
       preBins: this.preBins,
       waveLeft: this.waveLeft,

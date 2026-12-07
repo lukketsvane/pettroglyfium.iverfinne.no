@@ -1,4 +1,5 @@
 import type { VjSceneId } from '../components/vjScenes';
+import type { SoundStructure } from '../audio/audioStructure';
 
 export type PetroglyphLookId =
   | 'ember'
@@ -229,6 +230,7 @@ export interface LiveTelemetry {
   };
   /** Real-time multi-instrument rhythm, onset, melody, stereo, and beat-PLL sync state */
   rhythm: RhythmSyncState;
+  soundStructure?: SoundStructure;
   /** Downsampled 64-bin normalized post-master FFT (0..1) */
   postBins: Float32Array;
   /** Downsampled 64-bin normalized pre-master FFT (0..1) */
