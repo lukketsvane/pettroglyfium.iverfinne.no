@@ -1,6 +1,6 @@
 const SCRATCH_SAMPLE_RATE = 32000;
 
-export const SCRATCH_SECONDS_PER_WIDTH = 1.8;
+import { SCRATCH_FRICTION } from './scratchMotion';
 
 export class ScratchDeck {
   private generation = 0;
@@ -12,6 +12,8 @@ export class ScratchDeck {
   private node: AudioWorkletNode | null = null;
   private module: Promise<void> | null = null;
   private ready = false;
+  private serial = 0;
+  public onCoastPosition: ((seconds: number, finished: boolean) => void) | null = null;
 
   public get isReady(): boolean {
     return this.ready;
@@ -82,7 +84,11 @@ export class ScratchDeck {
       });
       this.node = node;
       node.port.onmessage = ({data}) => {
-        if (this.node === node && data.type === 'ready') this.ready = true;
+        if (this.node !== node) return;
+        if (data.type === 'ready') this.ready = true;
+        if ((data.type === 'coast-position' || data.type === 'coast-end') && data.serial === this.serial) {
+          this.onCoastPosition?.(data.seconds, data.type === 'coast-end');
+        }
       };
       node.onprocessorerror = () => {
         if (this.node === node) this.ready = false;
@@ -96,20 +102,25 @@ export class ScratchDeck {
 
   public start(seconds: number): boolean {
     if (!this.ready || !this.node) return false;
-    this.node.port.postMessage({type:'start',seconds});
+    this.node.port.postMessage({type:'start',seconds,serial:++this.serial});
     return true;
   }
 
   public move(seconds: number, interval: number): void {
-    this.node?.port.postMessage({type:'move',seconds,interval});
+    this.node?.port.postMessage({type:'move',seconds,interval,serial:++this.serial});
+  }
+
+  public coast(velocity: number): void {
+    this.node?.port.postMessage({type:'coast',velocity,friction:SCRATCH_FRICTION,serial:++this.serial});
   }
 
   public stop(): void {
-    this.node?.port.postMessage({type:'stop'});
+    this.node?.port.postMessage({type:'stop',serial:++this.serial});
   }
 
   private resetTrack(): void {
     this.generation++;
+    this.serial++;
     this.request?.abort();
     this.request = null;
     this.ready = false;

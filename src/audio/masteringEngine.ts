@@ -16,7 +16,8 @@ import {
 } from './dspMath';
 
 import { RhythmInstrumentTracker } from './rhythmSync';
-import { ScratchDeck, SCRATCH_SECONDS_PER_WIDTH } from './scratchDeck';
+import { ScratchDeck } from './scratchDeck';
+import { scratchMovement, scratchReleaseVelocity } from './scratchMotion';
 
 const FFT_SIZE = 1024;
 const SYNC_FFT_SIZE = 2048;
@@ -258,6 +259,8 @@ export class MasteringAudioEngine {
   private scratchResume = false;
   private scratchLastMs = 0;
   private scratchFallback = false;
+  private scratchVelocity = 0;
+  private scratchCoasting = false;
 
   private mode: 'stream' | 'buffer' = 'stream';
   private isPlaying = false;
@@ -281,6 +284,11 @@ export class MasteringAudioEngine {
 
   constructor(initialParams: MasteringParams) {
     this.currentParams = { ...initialParams };
+    this.scratchDeck.onCoastPosition = (seconds, finished) => {
+      if (!this.scratchCoasting) return;
+      this.scratchPosition = seconds;
+      if (finished) this.finishScratch();
+    };
   }
 
   public onPlaylistChange(listener: ((snapshot: PlaylistSnapshot) => void) | null): void {
@@ -776,7 +784,7 @@ export class MasteringAudioEngine {
   public pause(): void {
     if (this.scratchPosition !== null) {
       this.scratchResume = false;
-      this.endScratch();
+      this.finishScratch();
     }
     if (!this.isPlaying) return;
     if (this.mode === 'stream') {
@@ -801,35 +809,57 @@ export class MasteringAudioEngine {
     const duration = this.getDurationSec();
     if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(deltaNormX)) return;
     const now = performance.now();
+    if (this.scratchCoasting) {
+      this.scratchCoasting = false;
+      this.scratchVelocity = 0;
+      this.scratchLastMs = now - 16;
+    }
     if (this.scratchPosition === null && !this.scratchFallback) {
       const position = this.getCurrentTime();
+      this.scratchLastMs = now - 16;
+      this.scratchVelocity = 0;
       if (this.scratchDeck.start(position)) {
         this.scratchResume = this.isPlaying;
         this.scratchPosition = position;
-        this.scratchLastMs = now - 16;
         if (this.mode === 'stream') this.mediaEl?.pause();
         else this.stopBufferSource();
       } else {
         this.scratchFallback = true;
       }
     }
+    const interval = Math.max(.008, (now - this.scratchLastMs) / 1000);
+    const movement = scratchMovement(deltaNormX, interval);
+    this.scratchLastMs = now;
     if (this.scratchPosition === null) {
-      this.seek(this.getCurrentTime() + deltaNormX * SCRATCH_SECONDS_PER_WIDTH);
+      this.seek(this.getCurrentTime() + movement.deltaSec);
       return;
     }
-    this.scratchPosition = clamp(this.scratchPosition + deltaNormX * SCRATCH_SECONDS_PER_WIDTH, 0, Math.max(0,duration - .1));
-    this.scratchDeck.move(this.scratchPosition,(now-this.scratchLastMs)/1000);
-    this.scratchLastMs = now;
+    const before = this.scratchPosition;
+    this.scratchPosition = clamp(before + movement.deltaSec, 0, Math.max(0,duration - .1));
+    const velocity = (this.scratchPosition - before) / Math.min(.08, interval);
+    this.scratchVelocity = Math.sign(velocity) !== Math.sign(this.scratchVelocity)
+      ? velocity
+      : this.scratchVelocity * .25 + velocity * .75;
+    this.scratchDeck.move(this.scratchPosition,interval);
   }
 
   public endScratch(): void {
     this.scratchFallback = false;
+    if (this.scratchPosition === null || this.scratchCoasting) return;
+    const velocity = scratchReleaseVelocity(this.scratchVelocity,(performance.now()-this.scratchLastMs)/1000);
+    if (Math.abs(velocity) >= .45) {
+      this.scratchCoasting = true;
+      this.scratchDeck.coast(velocity);
+    } else {
+      this.finishScratch();
+    }
+  }
+
+  private finishScratch(): void {
     if (this.scratchPosition === null) return;
     const position = this.scratchPosition;
     const resume = this.scratchResume;
-    this.scratchDeck.stop();
-    this.scratchPosition = null;
-    this.scratchResume = false;
+    this.cancelScratch();
     this.isPlaying = false;
     this.seek(position);
     if (resume) {
@@ -846,6 +876,8 @@ export class MasteringAudioEngine {
     this.scratchPosition = null;
     this.scratchResume = false;
     this.scratchFallback = false;
+    this.scratchVelocity = 0;
+    this.scratchCoasting = false;
   }
 
   public seek(seconds: number): void {
