@@ -1,6 +1,7 @@
 {
-  "name": "Auralis Mastering Visualizer",
-  "description": "Precision Web Audio mastering console and reactive visualizer tailored exclusively for four preloaded original studio compositions.",
+  "name": "Pettroglyfium",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

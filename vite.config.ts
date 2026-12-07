@@ -21,10 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Auralis — Obsidian Chalk Visualizer',
-          short_name: 'Auralis',
-          description:
-            'Full-bleed Obsidian Chalk Nordic petroglyph audio visualizer synced to real-time rhythm and instruments.',
+          name: 'Pettroglyfium',
+          short_name: 'Pettroglyfium',
           theme_color: '#000000',
           background_color: '#000000',
           display: 'standalone',

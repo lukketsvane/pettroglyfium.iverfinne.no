@@ -8,7 +8,7 @@ for (const { id } of VJ_SCENES) {
     for (const [w,h] of [[390,844],[844,390],[1920,1080],[320,568]]) {
       const a=makeVjLayout(id,w,h,0,1);
       assert.deepEqual(a,makeVjLayout(id,w,h,0,1));
-      assert.ok(a.nodes.length>=20 && a.nodes.length<=300);
+      assert.ok(a.nodes.length>=20 && a.nodes.length<=420);
       for (const n of a.nodes) {
         assert.ok([n.x,n.y,n.size,n.rotation].every(Number.isFinite));
         assert.ok(n.size>0 && n.shade>=0 && n.shade<=255);
@@ -47,7 +47,7 @@ test('every VJ composition draws only unchanged archive paths', () => {
   const path = {} as Path2D;
   const glyph = {path,contours:[[0,0,100,0,100,100,0,100]],segments:[]};
   const archive = {
-    allRich: Uint32Array.of(0),tallFigures: Uint32Array.of(0),
+    count: 1,allRich: Uint32Array.of(0),tallFigures: Uint32Array.of(0),
     getFamilyStart:()=>0,getGlyph:()=>glyph
   } as unknown as PetroglyphArchive;
   let fills=0;
@@ -61,5 +61,22 @@ test('every VJ composition draws only unchanged archive paths', () => {
     const before=fills;
     drawVjScene(ctx,id,390,844,archive,0,0,0,1);
     assert.ok(fills>before);
+  }
+});
+
+test('pattern fields use only bounded, separated grid cells and archived motif neighborhoods', () => {
+  const ids = ['vj_phase_field','vj_density_interference','vj_traveling_bands','vj_hex_weave','vj_cellular_tiling'] as const;
+  for (const [w,h] of [[390,844],[844,390],[1920,1080],[320,568]]) {
+    for (const clock of [0,12,80]) {
+      for(const id of ids) {
+        const {nodes}=makeVjLayout(id,w,h,clock,1);
+        assert.ok(nodes.length>20 && nodes.length<=420);
+        assert.ok(nodes.every(n=>n.x-n.size/2>=-1e-6 && n.x+n.size/2<=w+1e-6 && n.y-n.size/2>=-1e-6 && n.y+n.size/2<=h+1e-6));
+        assert.ok(nodes.every(n=>n.shade===255 && ['humans','boats','animals'].includes(n.pool)));
+        assert.equal(new Set(nodes.map(n=>n.x+','+n.y)).size,nodes.length);
+      }
+      const field=makeVjLayout('vj_density_interference',w,h,clock,1);
+      assert.ok(field.nodes.length<Math.floor(w/Math.max(Math.min(w,h)/13,Math.sqrt(w*h/360)))*Math.floor(h/Math.max(Math.min(w,h)/13,Math.sqrt(w*h/360))));
+    }
   }
 });

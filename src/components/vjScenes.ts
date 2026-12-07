@@ -24,6 +24,26 @@ export const VJ_SCENES = [
   {
     "id": "vj_network",
     "label": "Branching Network"
+  },
+  {
+    "id": "vj_phase_field",
+    "label": "Phase Field"
+  },
+  {
+    "id": "vj_density_interference",
+    "label": "Density Interference"
+  },
+  {
+    "id": "vj_traveling_bands",
+    "label": "Traveling Bands"
+  },
+  {
+    "id": "vj_hex_weave",
+    "label": "Hex Weave"
+  },
+  {
+    "id": "vj_cellular_tiling",
+    "label": "Cellular Tiling"
   }
 ] as const;
 export type VjSceneId = typeof VJ_SCENES[number]['id'];
@@ -114,6 +134,52 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
         }
       }
     }
+  }else{
+    const columns=mode==='vj_phase_field'?9:mode==='vj_density_interference'?13:11;
+    const cell=Math.max(d/columns*Math.max(.76,zoom),Math.sqrt(w*h/360));
+    const cols=Math.floor(w/cell),rows=Math.floor(h/cell);
+    const phase=clock*.34;
+    for(let row=0;row<rows;row++){
+      for(let col=0;col<cols;col++){
+        const u=col-(cols-1)/2,v=row-(rows-1)/2;
+        const band=Math.floor(row/2)%2;
+        let x=cx+u*cell,y=cy+v*cell;
+        let pool=band===0?'humans':'boats';
+        let offset=(row%2)*cols+col+Math.floor(row/4)*7;
+        let rotation=Math.sin(col*.68+row*.23+phase)*.68;
+        let size=cell*.73;
+        let flip=false;
+        if(mode==='vj_density_interference'){
+          const field=Math.cos(u*.43+v*.31+phase)+Math.sin(u*.38-v*.52-phase*.71);
+          if(field<-.45)continue;
+          rotation=pool==='boats'?Math.sin(col*.4+phase)*.16:Math.sin(row*.4+col*.32+phase)*.18;
+          size=cell*.67;
+        }else if(mode==='vj_traveling_bands'){
+          const wave=Math.sin(u*.59-v*.52+phase);
+          if(Math.abs(wave)<.23)continue;
+          pool=(wave>0?'humans':'boats');
+          rotation=Math.sin(u*.45+v*.33+phase)*.48;
+          offset=Math.floor(col+row*.6);
+          size=cell*.76;
+        }else if(mode==='vj_hex_weave'){
+          x+=(row%2===0?-.23:.23)*cell;
+          if(x-size*.5<0||x+size*.5>w)continue;
+          pool=(row+col)%3===0?'animals':(row%2===0?'humans':'boats');
+          rotation=((row+col)%2===0?1:-1)*Math.sin(phase+u*.35)*.42;
+          offset=Math.floor(row/2)*3+col;
+          size=cell*.66;
+        }else if(mode==='vj_cellular_tiling'){
+          const bx=Math.floor(col/3),by=Math.floor(row/3);
+          const localX=col%3,localY=row%3;
+          pool=(bx+by)%2===0?'humans':'boats';
+          offset=(bx+by*3)*4+Math.abs(localX-1)+Math.abs(localY-1);
+          rotation=(localX-1)*.47+Math.sin(phase+by*.5)*.17;
+          flip=localX===0;
+          size=cell*(localX===1&&localY===1?.82:.62);
+        }
+        add(x,y,size,offset,pool,rotation,flip);
+      }
+    }
   }
   return {nodes};
 }
@@ -164,7 +230,10 @@ export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: n
     if(n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h||n.size<2)continue;
     const pool=n.pool==='tall'?tall:rich;
     const start=n.pool==='tall'?tallStart:richStart;
-    const glyph=archive.getGlyph(poolIndex(pool,start+cursor+n.offset));
+    const index=n.pool==='humans'||n.pool==='boats'||n.pool==='animals'
+      ? ((archive.getFamilyStart(n.pool)+cursor+n.offset)%archive.count+archive.count)%archive.count
+      : poolIndex(pool,start+cursor+n.offset);
+    const glyph=archive.getGlyph(index);
     drawGlyph(ctx,glyph,n.x,n.y,n.size,n.rotation,n.flip,n.shade);
   }
   ctx.restore();
