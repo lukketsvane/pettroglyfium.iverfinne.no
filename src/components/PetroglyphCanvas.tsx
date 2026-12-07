@@ -18,8 +18,6 @@ import { clamp } from '../audio/dspMath';
 import { drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
 import {
   buildSpiralGalaxySlots,
-  buildStarfield,
-  drawCupMarksOnGlyph,
   drawFractalSpiralGalaxy,
   drawRadialAudioRing,
   drawTunnelMandala,
@@ -657,7 +655,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     monolithTree: buildMonolithTreeNodes(),
     swarmSlots: buildSwarmSlots(),
     spiralSlots: buildSpiralGalaxySlots(),
-    stars: buildStarfield(160),
     lineageStep: 0,
     lastLook: lookOverride ?? track.defaultLook,
     lastComp: (composition === 'auto'
@@ -784,35 +781,11 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
 
-      if (opts.hollowOutline) {
-        // Plate 1 look: pitch-black interior occlusion + crisp hollow luminous chalk rim (zero muddy grey bloom)
-        const rimRgb = opts.customInkRgb ?? '255,255,255';
-        const boost = opts.strokeBoost ?? 1;
-        ctx.fillStyle = '#000000';
+      if (opts.hollowOutline || opts.solidFill) {
+        const rgb = (opts.customInkRgb ?? look.ink).split(',').map(Number);
+        const shade = Math.round((rgb[0] + rgb[1] + rgb[2]) / 3);
+        ctx.fillStyle = `rgba(${shade},${shade},${shade}, ${alpha})`;
         ctx.fill(glyph.path, 'evenodd');
-        ctx.strokeStyle = `rgba(${rimRgb}, ${(0.28 * alpha).toFixed(3)})`;
-        ctx.lineWidth = (4.6 * boost) * invScale;
-        ctx.stroke(glyph.path);
-        ctx.strokeStyle = `rgba(${rimRgb}, ${alpha.toFixed(3)})`;
-        ctx.lineWidth = (2.15 * boost) * invScale;
-        ctx.stroke(glyph.path);
-        ctx.restore();
-        return;
-      }
-
-      if (opts.solidFill) {
-        const fillRgb = opts.customInkRgb ?? look.ink;
-        if (opts.cutoutHalo) {
-          // Crisp linocut obsidian separation rim behind foreground reliefs so overlapping carvings never muddy
-          ctx.strokeStyle = '#000000';
-          ctx.lineWidth = 7.4 * invScale;
-          ctx.stroke(glyph.path);
-        }
-        ctx.fillStyle = `rgba(${fillRgb}, ${alpha})`;
-        ctx.fill(glyph.path, 'evenodd');
-        ctx.strokeStyle = `rgba(${fillRgb}, ${alpha})`;
-        ctx.lineWidth = (2.4 * (opts.strokeBoost ?? 1)) * invScale;
-        ctx.stroke(glyph.path);
         ctx.restore();
         return;
       }
@@ -1556,7 +1529,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           );
         } else if (activeComp === 'tunnel_mandala') {
           drawTunnelMandala(
-            ctx,
             w,
             h,
             minDim,
@@ -1567,12 +1539,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           );
         } else if (activeComp === 'radial_ring') {
           drawRadialAudioRing(
-            ctx,
             w,
             h,
             minDim,
             archive,
-            st.stars,
             motion,
             effectiveUserScale,
             drawSolidArchival,
@@ -2719,7 +2689,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             drawHollowArchival(heroG, heroX, heroY, heroSz, heroRot, 1.0, '255,255,255', st.snareFlip);
           } else {
             drawSolidArchival(heroG, heroX, heroY, heroSz, heroRot, 0.99, '255,255,255', 1.15, st.snareFlip, true);
-            drawCupMarksOnGlyph(ctx, heroG, heroX, heroY, heroSz, heroRot, 4);
           }
         } else if (activeComp === 'outline_river') {
           // Hollow Outlined NN-Walk Diagonal Procession — 100% real carvings, ZERO drift, ZERO pulse!

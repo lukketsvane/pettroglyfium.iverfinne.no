@@ -2,13 +2,6 @@ import type { BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
 import type { LiveTelemetry } from '../types/mastering';
 import { clamp } from '../audio/dspMath';
 
-export interface StarSpec {
-  x: number;
-  y: number;
-  r: number;
-  phase: number;
-}
-
 export interface SpiralGlyphSlot {
   arm: number;
   t: number; // 0 (center) .. 1 (outer)
@@ -24,20 +17,6 @@ function seededRand(seed: number): () => number {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
-}
-
-export function buildStarfield(count = 160): StarSpec[] {
-  const rnd = seededRand(918273);
-  const stars: StarSpec[] = [];
-  for (let i = 0; i < count; i++) {
-    stars.push({
-      x: rnd(),
-      y: rnd(),
-      r: 0.45 + rnd() * 1.15,
-      phase: rnd() * Math.PI * 2,
-    });
-  }
-  return stars;
 }
 
 export function buildSpiralGalaxySlots(): SpiralGlyphSlot[] {
@@ -60,53 +39,6 @@ export function buildSpiralGalaxySlots(): SpiralGlyphSlot[] {
     }
   }
   return slots;
-}
-
-/**
- * Punches crisp tiny black archaeological cup-mark pinholes inside a solid-white hero glyph.
- */
-export function drawCupMarksOnGlyph(
-  ctx: CanvasRenderingContext2D,
-  glyph: BuiltGlyph,
-  cx: number,
-  cy: number,
-  size: number,
-  rot: number,
-  count: number
-): void {
-  if (size < 90 || glyph.contours.length === 0) return;
-  const pts = glyph.contours[0];
-  if (pts.length < 16) return;
-
-  let sx = 0;
-  let sy = 0;
-  const n = pts.length / 2;
-  for (let i = 0; i < n; i++) {
-    sx += pts[i * 2];
-    sy += pts[i * 2 + 1];
-  }
-  const mx = sx / n;
-  const my = sy / n;
-
-  const scale = size / 100;
-  const dotR = clamp(size * 0.011, 2.2, 5.2);
-
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(rot);
-  ctx.fillStyle = '#000000';
-
-  for (let k = 0; k < count; k++) {
-    const idx = Math.floor(((k + 0.35) / count) * n) % n;
-    const vx = pts[idx * 2];
-    const vy = pts[idx * 2 + 1];
-    const gx = (mx * 0.58 + vx * 0.42 - 50) * scale;
-    const gy = (my * 0.58 + vy * 0.42 - 50) * scale;
-    ctx.beginPath();
-    ctx.arc(gx, gy, dotR, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 export interface InstrumentVisualMotion {
@@ -289,7 +221,6 @@ export function drawFractalSpiralGalaxy(
  * framed by mirrored real archival guardian carvings. Freezes dead still when music pauses!
  */
 export function drawTunnelMandala(
-  ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   minDim: number,
@@ -344,12 +275,6 @@ export function drawTunnelMandala(
     }
   }
 
-  // Clean pitch-black tunnel center
-  ctx.fillStyle = '#000000';
-  ctx.beginPath();
-  ctx.arc(cx, cy, minDim * 0.042 * userScale, 0, Math.PI * 2);
-  ctx.fill();
-
   // Four symmetrical real-archive guardian monoliths flanking top, bottom, left, right
   const rxOuter = Math.min(w * 0.42, minDim * 0.44) * userScale;
   const ryOuter = Math.min(h * 0.40, minDim * 0.54) * userScale;
@@ -371,12 +296,10 @@ export function drawTunnelMandala(
  * (Kick/Bass inner, Snare/Boats mid, Hi-Hat/Symbols outer). Freezes dead still when rhythm stops!
  */
 export function drawRadialAudioRing(
-  ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   minDim: number,
   archive: PetroglyphArchive,
-  stars: StarSpec[],
   motion: InstrumentVisualMotion,
   userScale: number,
   drawArchival: ArchivalDrawFn,
@@ -400,23 +323,6 @@ export function drawRadialAudioRing(
 
   const cx = w * 0.5;
   const cy = h * 0.5;
-
-  // Starfield shimmers strictly with grooveClock + Hi-Hat air
-  ctx.save();
-  const hatSpark = r.hatHit * 0.55 * reactivity;
-  for (let i = 0; i < stars.length; i++) {
-    const st = stars[i];
-    const twinkle = clamp(
-      0.16 + 0.32 * (0.5 + 0.5 * Math.sin(grooveClock * 1.4 + st.phase)) + (i % 3 === 0 ? hatSpark : hatSpark * 0.35),
-      0.14,
-      1.0
-    );
-    ctx.fillStyle = `rgba(255,255,255,${twinkle.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 
   // Melodic spotlight sweeps strictly with melodyPhase, snareSnap & stereoPan
   const spotAngle = melodyPhase * 0.55 + snareSnap * 0.35 + r.stereoPan * 0.65 * reactivity;

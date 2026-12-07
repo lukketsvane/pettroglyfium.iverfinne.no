@@ -34,21 +34,17 @@ export function isVjScene(id: string): id is VjSceneId {
 
 export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: number, zoom: number){
   const d=Math.min(w,h),cx=w/2,cy=h/2,tau=Math.PI*2;
-  const s=d*zoom, stretch=Math.min(1.43,h/w), sy=Math.max(1,stretch);
-  const nodes=[],edges=[],rings=[];
-  const add=(x,y,size,offset=0,pool='rich',rotation=0,flip=false,shade=255,parent=-1)=>{
-    const i=nodes.length;
+  const s=d*zoom;
+  const nodes=[];
+  const add=(x,y,size,offset=0,pool='rich',rotation=0,flip=false,shade=255)=>{
     nodes.push({x,y,size,offset,pool,rotation,flip,shade});
-    if(parent>=0) edges.push([parent,i]);
-    return i;
   };
-  const orbit=(radius,a)=>[cx+Math.cos(a)*radius,cy+Math.sin(a)*radius*sy];
+  const orbit=(radius,a)=>[cx+Math.cos(a)*radius,cy+Math.sin(a)*radius];
   if(mode==='vj_orbit'){
     add(cx,cy,s*.43,0,'tall');
     for(let k=0;k<3;k++){
-      const r=s*[.30,.41,.49][k],n=[8,12,20][k];
+      const r=s*[.30,.39,.46][k],n=[8,12,20][k];
       const turn=clock*[.045,-.025,.013][k]-Math.PI/2+(k%2)*Math.PI/n;
-      if(k===0)rings.push({rx:r,ry:r*sy,rotation:turn});
       for(let j=0;j<n;j++){
         const a=turn+tau*j/n,[x,y]=orbit(r,a);
         add(x,y,s*[.11,.085,.054][k],11+k*37+j*3,'rich',k===0?0:a+Math.PI/2,false,[235,190,145][k]);
@@ -83,47 +79,43 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
       }
     }
   }else if(mode==='vj_tree'){
-    const depths=7,root=add(cx,h*.88,s*.30,0,'rich');
-    let last=[root];
+    const depths=7;
+    add(cx,h*.88,s*.30,0,'rich');
     for(let depth=1;depth<depths;depth++){
-      const n=2**depth,next=[];
+      const n=2**depth;
       const y=h*(.88-depth*.127);
       for(let j=0;j<n;j++){
         const x=cx+((j+.5)/n-.5)*w*.91*zoom;
         const sz=Math.min(s*.28*Math.pow(.66,depth),w*.83/n);
-        next.push(add(x,y,sz,depth*17+j*2,'rich',0,false,Math.max(135,255-depth*17),last[Math.floor(j/2)]));
+        add(x,y,sz,depth*17+j*2,'rich',0,false,Math.max(135,255-depth*17));
       }
-      last=next;
     }
   }else if(mode==='vj_spiral'){
-    let parent=-1;
     const n=27;
     for(let j=0;j<n;j++){
       const q=j/(n-1),y=h*(.88-.80*Math.pow(q,.81));
       const x=cx+Math.sin(q*8*Math.PI+clock*.08)*w*.29*(1-q)*zoom;
       const size=s*(.27*Math.pow(1-q,2.4)+.024);
-      parent=add(x,y,size,j*3,j===0?'tall':'rich',0,false,Math.max(145,255-j*4),parent);
+      add(x,y,size,j*3,j===0?'tall':'rich',0,false,Math.max(145,255-j*4));
     }
   }else if(mode==='vj_network'){
-    const root=add(cx,cy,s*.20,0,'tall');
+    add(cx,cy,s*.20,0,'tall');
     const turn=-Math.PI/2+Math.sin(clock*.08)*.10;
     const branches=7;
     for(let arm=0;arm<branches;arm++){
       const axis=turn+arm*tau/branches;
-      let parents=[root];
       for(let depth=0;depth<4;depth++){
-        const n=2**depth,next=[];
+        const n=2**depth;
         const r=s*[.17,.28,.39,.48][depth];
         for(let j=0;j<n;j++){
           const a=axis+((j+.5)/n-.5)*(tau/branches)*.86;
           const [x,y]=orbit(r,a);
-          next.push(add(x,y,s*[.095,.067,.047,.028][depth],arm*79+depth*13+j*2,'rich',a+Math.PI/2,false,[255,220,180,150][depth],parents[Math.floor(j/2)]));
+          add(x,y,s*[.095,.067,.047,.028][depth],arm*79+depth*13+j*2,'rich',a+Math.PI/2,false,[255,220,180,150][depth]);
         }
-        parents=next;
       }
     }
   }
-  return {nodes,edges,rings};
+  return {nodes};
 }
 
 const glyphBounds = new WeakMap<BuiltGlyph, [number, number, number]>();
@@ -154,7 +146,7 @@ function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, 
 }
 
 export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: number, h: number, archive: PetroglyphArchive, clock: number, walk: number, familyIndex: number, zoom: number) {
-  const {nodes,edges,rings} = makeVjLayout(mode,w,h,clock,zoom);
+  const {nodes} = makeVjLayout(mode,w,h,clock,zoom);
   const poolIndex = (pool: Uint32Array, offset: number) => pool.length ? pool[((offset%pool.length)+pool.length)%pool.length] : 0;
   const family = ['humans','animals','boats','symbols','hybrids'] as const;
   const anchor = archive.getFamilyStart(family[((familyIndex%5)+5)%5]);
@@ -168,25 +160,6 @@ export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: n
   };
   const richStart=nearest(rich,anchor),tallStart=nearest(tall,anchor);
   ctx.save();
-  ctx.lineWidth=.7;
-  ctx.strokeStyle='#555555';
-  for(const ring of rings){
-    ctx.setLineDash([6,7]);
-    ctx.lineDashOffset=-ring.rotation*12;
-    ctx.beginPath();
-    ctx.ellipse(w/2,h/2,ring.rx,ring.ry,0,0,Math.PI*2);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  for(const [i,j] of edges){
-    const a=nodes[i],b=nodes[j],dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
-    const gapA=Math.min(a.size*.53,len*.45),gapB=Math.min(b.size*.53,len*.45);
-    if(len<=gapA+gapB||len<1)continue;
-    ctx.beginPath();
-    ctx.moveTo(a.x+dx/len*gapA,a.y+dy/len*gapA);
-    ctx.lineTo(b.x-dx/len*gapB,b.y-dy/len*gapB);
-    ctx.stroke();
-  }
   for(const n of nodes){
     if(n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h||n.size<2)continue;
     const pool=n.pool==='tall'?tall:rich;
