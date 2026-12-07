@@ -16,6 +16,7 @@ import {
 } from './dspMath';
 
 import { RhythmInstrumentTracker } from './rhythmSync';
+import { ScratchDeck, SCRATCH_SECONDS_PER_WIDTH } from './scratchDeck';
 
 const FFT_SIZE = 1024;
 const SYNC_FFT_SIZE = 2048;
@@ -252,6 +253,11 @@ export class MasteringAudioEngine {
   private bufferSource: AudioBufferSourceNode | null = null;
   private activeBuffer: AudioBuffer | null = null;
   private activeTrackData: SynthesizedTrackData | null = null;
+  private readonly scratchDeck = new ScratchDeck();
+  private scratchPosition: number | null = null;
+  private scratchResume = false;
+  private scratchLastMs = 0;
+  private scratchFallback = false;
 
   private mode: 'stream' | 'buffer' = 'stream';
   private isPlaying = false;
@@ -337,6 +343,7 @@ export class MasteringAudioEngine {
         if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
         this.nodes = buildMasteringGraph(this.ctx, this.currentParams, this.bypassed, this.volume);
+        this.scratchDeck.connect(this.ctx, this.nodes.inputTrim);
       } catch {
         this.ctx = null;
         this.nodes = null;
@@ -416,6 +423,8 @@ export class MasteringAudioEngine {
         if (!this.isCustomPlaylist && this.fallbackIndex < this.fallbackMediaUrls.length) {
           const nextUrl = this.fallbackMediaUrls[this.fallbackIndex++];
           this.activeMediaUrl = nextUrl;
+          this.cancelScratch();
+          this.scratchDeck.load(nextUrl);
           this.playlist = [{ name: nextUrl, url: nextUrl, isObjectUrl: false }];
           this.playlistIndex = 0;
           audio.src = encodeURI(nextUrl);
@@ -447,6 +456,8 @@ export class MasteringAudioEngine {
     this.activeBuffer = null;
     this.activeTrackData = null;
     this.activeMediaUrl = entry.url;
+    this.cancelScratch();
+    this.scratchDeck.load(entry.url);
     if (entry.durationSec && entry.durationSec > 0) {
       this.knownDurationSec = entry.durationSec;
     }
@@ -494,6 +505,8 @@ export class MasteringAudioEngine {
     const first = this.playlist[0];
     this.knownDurationSec = first?.durationSec ?? 408.22;
     this.activeMediaUrl = first?.url ?? null;
+    this.cancelScratch();
+    this.scratchDeck.load(this.activeMediaUrl);
 
     const audio = this.ensureMediaElement();
     audio.loop = this.playlist.length <= 1;
@@ -519,6 +532,8 @@ export class MasteringAudioEngine {
     this.mode = 'stream';
     this.knownDurationSec = expectedDurationSec;
     this.activeMediaUrl = primaryUrl;
+    this.cancelScratch();
+    this.scratchDeck.load(primaryUrl);
     this.fallbackMediaUrls = fallbackUrls;
     this.fallbackIndex = 0;
     this.isCustomPlaylist = false;
@@ -667,6 +682,8 @@ export class MasteringAudioEngine {
     this.mode = 'buffer';
     this.activeTrackData = data;
     this.activeBuffer = decoded;
+    this.cancelScratch();
+    this.scratchDeck.load(decoded);
     this.knownDurationSec = decoded.duration;
     this.offsetSec = 0;
 
@@ -757,6 +774,10 @@ export class MasteringAudioEngine {
   }
 
   public pause(): void {
+    if (this.scratchPosition !== null) {
+      this.scratchResume = false;
+      this.endScratch();
+    }
     if (!this.isPlaying) return;
     if (this.mode === 'stream') {
       if (this.mediaEl) {
@@ -770,6 +791,61 @@ export class MasteringAudioEngine {
     this.isPlaying = false;
     // Keep AudioContext open on pause in stream mode to prevent iOS CoreAudio
     // "Failed to start the audio device" failures on rapid pause/resume cycles.
+  }
+
+  public getIsScratching(): boolean {
+    return this.scratchPosition !== null;
+  }
+
+  public scratch(deltaNormX: number): void {
+    const duration = this.getDurationSec();
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(deltaNormX)) return;
+    const now = performance.now();
+    if (this.scratchPosition === null && !this.scratchFallback) {
+      const position = this.getCurrentTime();
+      if (this.scratchDeck.start(position)) {
+        this.scratchResume = this.isPlaying;
+        this.scratchPosition = position;
+        this.scratchLastMs = now - 16;
+        if (this.mode === 'stream') this.mediaEl?.pause();
+        else this.stopBufferSource();
+      } else {
+        this.scratchFallback = true;
+      }
+    }
+    if (this.scratchPosition === null) {
+      this.seek(this.getCurrentTime() + deltaNormX * SCRATCH_SECONDS_PER_WIDTH);
+      return;
+    }
+    this.scratchPosition = clamp(this.scratchPosition + deltaNormX * SCRATCH_SECONDS_PER_WIDTH, 0, Math.max(0,duration - .1));
+    this.scratchDeck.move(this.scratchPosition,(now-this.scratchLastMs)/1000);
+    this.scratchLastMs = now;
+  }
+
+  public endScratch(): void {
+    this.scratchFallback = false;
+    if (this.scratchPosition === null) return;
+    const position = this.scratchPosition;
+    const resume = this.scratchResume;
+    this.scratchDeck.stop();
+    this.scratchPosition = null;
+    this.scratchResume = false;
+    this.isPlaying = false;
+    this.seek(position);
+    if (resume) {
+      if (this.mode === 'stream' && this.mediaEl) {
+        this.mediaEl.play().then(() => { this.isPlaying = !this.mediaEl?.paused; }).catch(() => {});
+      } else {
+        this.startBufferSourceAt(position);
+      }
+    }
+  }
+
+  private cancelScratch(): void {
+    this.scratchDeck.stop();
+    this.scratchPosition = null;
+    this.scratchResume = false;
+    this.scratchFallback = false;
   }
 
   public seek(seconds: number): void {
@@ -791,6 +867,7 @@ export class MasteringAudioEngine {
   }
 
   public getCurrentTime(): number {
+    if (this.scratchPosition !== null) return this.scratchPosition;
     if (this.mode === 'stream') {
       if (this.mediaEl) return this.mediaEl.currentTime || 0;
       return this.offsetSec;
@@ -1042,6 +1119,8 @@ export class MasteringAudioEngine {
   }
 
   public dispose(): void {
+    this.cancelScratch();
+    this.scratchDeck.dispose();
     this.stopBufferSource();
     this.revokeObjectUrls(this.playlist);
     this.playlist = [];

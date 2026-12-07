@@ -11,6 +11,7 @@ export type IosGestureAction =
   | { type: 'toggle-record' }
   | { type: 'pinch-zoom'; scaleFactor: number }
   | { type: 'pan2-horizontal'; deltaNormX: number }
+  | { type: 'pan2-horizontal-end' }
   | { type: 'pan2-vertical'; deltaNormY: number }
   | { type: 'pan3-horizontal'; deltaNormX: number }
   | { type: 'pan3-vertical'; deltaNormY: number };
@@ -179,6 +180,9 @@ export class IosStageGestureController {
     const count = touches.length;
     if (count === 0) return;
 
+    if (count >= 3 && this.maxTouchCount === 2 && this.multiMode === 'pan-h') {
+      this.callbacks.onAction({ type: 'pan2-horizontal-end' });
+    }
     if (count > this.maxTouchCount) {
       this.maxTouchCount = count;
     }
@@ -365,6 +369,10 @@ export class IosStageGestureController {
     this.callbacks.onAudioUnlock?.();
     this.lastTouchEndMs = nowMs;
 
+    if (this.maxTouchCount === 2 && this.multiMode === 'pan-h' && remainingCount < 2) {
+      this.callbacks.onAction({ type: 'pan2-horizontal-end' });
+      this.multiMode = 'none';
+    }
     if (remainingCount > 0) {
       return;
     }

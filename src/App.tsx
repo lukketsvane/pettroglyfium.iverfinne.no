@@ -158,7 +158,7 @@ export default function App() {
     engine.setVolume(initialPrefsRef.current?.masterVolume ?? 0.92);
 
     const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
+    const onPause = () => { if (!engine.getIsScratching()) setIsPlaying(false); };
     const onLoadedMeta = () => {
       const current = engine.getActiveAudioUrl();
       if (current) setAudioSourceUrl(current);
@@ -437,12 +437,10 @@ export default function App() {
           }
           break;
         case 'pan2-horizontal':
-          if (engineRef.current) {
-            const duration = engineRef.current.getDurationSec();
-            if (Number.isFinite(duration) && duration > 0) {
-              engineRef.current.seek(engineRef.current.getCurrentTime() + action.deltaNormX * duration);
-            }
-          }
+          engineRef.current?.scratch(action.deltaNormX);
+          break;
+        case 'pan2-horizontal-end':
+          engineRef.current?.endScratch();
           break;
         case 'pan2-vertical':
           // 2-finger vertical pan -> smooth continuous stage zoom/scale
