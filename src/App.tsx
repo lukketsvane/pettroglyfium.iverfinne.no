@@ -752,6 +752,7 @@ export default function App() {
       {/* Pure 100% Full-Bleed Petroglyph Stage — Zero Visible UI Everywhere */}
       <PetroglyphCanvas
         track={activeTrack}
+        scoredTrack={!isCustomPlaylist}
         lookOverride={lookOverride}
         composition={composition}
         params={SUITE_TRACK.signatureParams}

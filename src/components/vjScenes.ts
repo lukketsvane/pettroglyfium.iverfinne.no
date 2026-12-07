@@ -186,7 +186,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
 
 const glyphBounds = new WeakMap<BuiltGlyph, [number, number, number]>();
 
-function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, y: number, size: number, rotation: number, flip: boolean, shade: number) {
+export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, y: number, size: number, rotation: number, flip: boolean, shade: number) {
   let bounds = glyphBounds.get(glyph);
   if (!bounds) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;

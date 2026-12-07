@@ -16,6 +16,7 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
+import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import {
   buildSpiralGalaxySlots,
   drawFractalSpiralGalaxy,
@@ -34,6 +35,7 @@ import {
 
 interface PetroglyphCanvasProps {
   track: TrackDefinition;
+  scoredTrack?: boolean;
   lookOverride: PetroglyphLookId | null;
   composition: PetroglyphComposition;
   params: MasteringParams;
@@ -543,6 +545,7 @@ function lerpRgb(
 
 export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   track,
+  scoredTrack = false,
   lookOverride,
   composition,
   params,
@@ -576,6 +579,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
   const propsRef = useRef({
     track,
+    scoredTrack,
     lookOverride,
     composition,
     params,
@@ -592,6 +596,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   });
   propsRef.current = {
     track,
+    scoredTrack,
     lookOverride,
     composition,
     params,
@@ -1117,6 +1122,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       const {
         track: activeTrack,
+        scoredTrack: useScore,
         lookOverride: manualLook,
         composition: compMode,
         params: mParams,
@@ -1169,6 +1175,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const archive = archiveRef.current;
 
       const trackTime = getTrackTime();
+      const fraktalAuto = useScore && compMode === 'auto' && activeTrack.id === 'sprakmaskina-fraktal';
       const totalDur = Math.max(30, getTrackDuration() || activeTrack.durationSec);
       const progressFrac = trackTime / totalDur;
       const baseCue = getSuiteCueAtProgress(progressFrac);
@@ -1179,14 +1186,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ((baseSceneIdx >= 0 ? baseSceneIdx : 0) + st.autoSceneOffset) % SUITE_TIMELINE.length;
       const sceneCue = SUITE_TIMELINE[shiftedIdx]?.cue ?? baseCue;
 
-      const activeLookId: PetroglyphLookId = manualLook
+      const activeLookId: PetroglyphLookId = fraktalAuto ? 'void' : manualLook
         ? manualLook
         : playing || trackTime > 0.2
         ? sceneCue.look
         : activeTrack.defaultLook;
 
       const activeComp: PetroglyphSceneComposition =
-        compMode === 'auto'
+        fraktalAuto ? getFraktalCue(trackTime).composition as PetroglyphSceneComposition : compMode === 'auto'
           ? playing || trackTime > 0.2
             ? sceneCue.composition
             : activeTrack.defaultComposition
@@ -1254,7 +1261,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
           // Phrase-locked auto-choreography: advance chapter cleanly on drops or 32-beat phrases
           if (
-            compMode === 'auto' &&
+            !fraktalAuto && compMode === 'auto' &&
             timeSec - st.lastAutoCutTime > 15 &&
             (r.dropImpact > 0.54 || (newBeat && r.beatCount > 0 && r.beatCount % 32 === 0))
           ) {
@@ -1347,7 +1354,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       ctx.scale(dpr, dpr);
 
       // 1. Atmospheric Backdrop
-      if (isVjScene(activeComp)) {
+      if (fraktalAuto || isVjScene(activeComp)) {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, w, h);
       } else {
@@ -1388,7 +1395,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
         // Subtle binaural stereo parallax drift for physical 3D depth across headphones & iPhone OLED
         ctx.save();
-        if (playing && !isVjScene(activeComp)) {
+        if (playing && !fraktalAuto && !isVjScene(activeComp)) {
           const stereoShiftX = st.smoothStereoPan * minDim * 0.014 * clamp(react, 0.5, 1.6);
           ctx.translate(stereoShiftX, 0);
         }
@@ -1442,7 +1449,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           });
         };
 
-        if (isVjScene(activeComp)) {
+        if (fraktalAuto) {
+          drawFraktalScore(ctx,w,h,archive,trackTime,effectiveUserScale,react);
+        } else if (isVjScene(activeComp)) {
           drawVjScene(ctx, activeComp, w, h, archive, st.grooveClock, st.kickWalkF + st.melodyWalkF, st.familyIndex, effectiveUserScale);
         } else if (
           activeComp === 'nn_monolith' ||
@@ -3187,7 +3196,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
 
       // 4. Smooth cinematic chapter transition veil (zero chalk arcs, zero edge hairlines)
-      if (st.chapterFade > 0.01 && !isVjScene(activeComp)) {
+      if (st.chapterFade > 0.01 && !fraktalAuto && !isVjScene(activeComp)) {
         ctx.fillStyle = `rgba(0, 0, 0, ${(st.chapterFade * 0.55).toFixed(3)})`;
         ctx.fillRect(0, 0, w, h);
       }
