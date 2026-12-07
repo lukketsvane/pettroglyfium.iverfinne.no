@@ -6,10 +6,17 @@ import type { ArchivePlacement } from './archiveViewMorph';
 
 const clamp=(x:number,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const hash=(key:number)=>((Math.imul(key+104729,2654435761)>>>0)/4294967296);
+const ensembleIndices=new WeakMap<PetroglyphArchive,number[]>();
+function ensembleIndex(archive:PetroglyphArchive,i:number):number {
+  let indices=ensembleIndices.get(archive);
+  if(!indices){indices=[];ensembleIndices.set(archive,indices);}
+  if(indices[i]===undefined){const root=soundMorphologyRoot(archive,i%5);indices[i]=i>=5?relatedArchiveGlyph(archive,root,i):root;}
+  return indices[i];
+}
 
 export function soundBodyBudget(s:SoundStructure,scored:boolean):number {
   const organized=smooth((s.complexity-.12)/.78);
-  return organized*(scored?36:10)*(.60+.40*s.level);
+  return organized*(scored?28:10)*(.60+.40*s.level);
 }
 
 function articulation(n:ArchivePlacement,band:number,v:SoundVoice,s:SoundStructure,w:number,h:number,react:number):ArchivePlacement {
@@ -29,24 +36,24 @@ export function makeSoundBodies(archive:PetroglyphArchive,proposal:ArchivePlacem
   if(scored&&!proposal.length)return [];
   const d=Math.min(w,h),cx=w/2,cy=h/2,budget=soundBodyBudget(s,scored),organized=smooth((s.complexity-.12)/.78);
   const root=archive.getGlyph(soundMorphologyRoot(archive,3));
-  const primarySize=d*(.46-.23*organized)*zoom;
+  const available=scored?smooth(Math.max(...proposal.map(n=>n.size))/(d*.17*zoom)):1;
+  const primarySize=d*(.46-.31*organized)*zoom*available;
   const phrasing=s.activity*clamp(react,.4,2.4);
   const primary:ArchivePlacement={
     key:-100,glyph:root,x:cx,
     y:cy-d*(.014*s.level+.020*s.articulation)*phrasing,
     size:primarySize*(1+.042*s.level*phrasing),
-    rot:s.pitch*.065*phrasing,flip:false,shade:255
+    rot:phrasing>0?s.pitch*.065*phrasing:0,flip:false,shade:255
   };
   const result=[primary];
   if(budget<=.001)return result;
   const spread=smooth(separation)*organized;
-  const maxCount=scored?36:10;
+  const maxCount=scored?28:10;
   const candidates:ArchivePlacement[]=proposal.length
     ? proposal.slice().sort((a,b)=>hash(a.key)-hash(b.key)).slice(0,maxCount)
     : Array.from({length:10},(_,i)=>{
         const band=i%5,ring=Math.floor(i/5),a=-Math.PI/2+band*2*Math.PI/5+ring*Math.PI/5,r=d*(ring?.39:.28)*zoom;
-        const index=soundMorphologyRoot(archive,band);
-        const glyph=archive.getGlyph(ring?relatedArchiveGlyph(archive,index,i):index);
+        const glyph=archive.getGlyph(ensembleIndex(archive,i));
         return {key:i+100,glyph,x:cx+Math.cos(a)*r,y:cy+Math.sin(a)*r,size:d*(ring?.095:.15)*zoom,rot:a+Math.PI/2,flip:false,shade:255};
       });
   for(let i=0;i<candidates.length;i++){
@@ -60,5 +67,17 @@ export function makeSoundBodies(archive:PetroglyphArchive,proposal:ArchivePlacem
     if(size<.35)continue;
     result.push(articulation({...n,x,y,size,shade:255},band,v,s,w,h,react));
   }
-  return result;
+  const packed=result.map((n,i)=>{
+    if(i===0)return n;
+    const gap=Math.max(0,Math.hypot(n.x-primary.x,n.y-primary.y)-primary.size*.68);
+    let size=Math.min(n.size,gap*1.24);
+    for(let j=1;j<result.length;j++){
+      if(i===j)continue;
+      const other=result[j];
+      const distance=Math.hypot(n.x-other.x,n.y-other.y);
+      size=Math.min(size,n.size*Math.min(1,1.35*distance/Math.max(.01,n.size+other.size)));
+    }
+    return {...n,size};
+  });
+  return packed.filter((n,i)=>i===0||n.size>=.35);
 }

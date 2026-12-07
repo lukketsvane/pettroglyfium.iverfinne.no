@@ -138,17 +138,25 @@ const measuredStructures:SoundStructure[]=[];
 const globalEnergy=Array.from({length:FRAKTAL_VOICES.energyFrames},(_,i)=>(bytes[i*3]>>4)/15);
 for(let i=0;i<globalEnergy.length;i++){
   const t=i*FRAKTAL_VOICES.energyStep;
-  const events=onsets.map(b=>b.slice(upperBound(b,t-2.7),upperBound(b,t+1.3)));
-  const group=(b:number)=>b<2?0:b<4?1:2;
-  const isolated=events.map((list,b)=>list.filter(e=>!events.some((others,j)=>group(j)!==group(b)&&others.some(o=>Math.abs(o-e)<.085))).length);
-  const groups=[0,1,2].map(g=>Math.max(...isolated.filter((_,b)=>group(b)===g)));
-  const effective=groups.map(n=>smooth((n-1)/5)).reduce((a,b)=>a+b,0);
+  const events=onsets.map(b=>b.slice(upperBound(b,t-3),upperBound(b,t+2)));
+  const groups=[
+    [...new Set([...events[0],...events[1]])],
+    [...new Set([...events[2],...events[3]])],
+    events[4]
+  ];
+  const pairSupport:number[]=[];
+  for(let j=0;j<groups.length;j++)for(let k=j+1;k<groups.length;k++){
+    const a=groups[j].filter(x=>!groups[k].some(y=>Math.abs(x-y)<.07)).length;
+    const b=groups[k].filter(x=>!groups[j].some(y=>Math.abs(x-y)<.07)).length;
+    pairSupport.push(smooth(Math.min(a,b)/5));
+  }
+  const contrast=.65*Math.max(...pairSupport)+.35*pairSupport.reduce((a,b)=>a+b,0)/pairSupport.length;
+  const rate=smooth((new Set(groups.flat()).size-5)/25);
   const level=globalEnergy[i];
-  const local=globalEnergy.slice(Math.max(0,i-7),Math.min(globalEnergy.length,i+8));
+  const local=globalEnergy.slice(Math.max(0,i-10),Math.min(globalEnergy.length,i+11));
   const localLevel=local.reduce((s,v)=>s+v,0)/Math.max(1,local.length);
-  const independence=smooth((effective-.6)/1.65);
-  const complexity=independence*smooth((localLevel-.10)/.45);
-  const support=envelopes.map((e,b)=>smooth((e[i]-.025)/.48)*(.45+.55*smooth(isolated[b]/4)));
+  const complexity=smooth((localLevel-.10)/.58)*(.78*contrast+.22*rate);
+  const support=envelopes.map((e,b)=>smooth((e[i]-.025)/.48)*(.45+.55*smooth(events[b].length/7)));
   measuredStructures.push({activity:smooth((level-.015)/.12),level,pitch:0,articulation:0,complexity,support});
 }
 

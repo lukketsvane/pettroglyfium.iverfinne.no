@@ -121,7 +121,8 @@ export class SoundStructureTracker {
     let actualLevel=blend(s.level,level,level>s.level?.055:.12);
     let articulation=blend(s.articulation,attack,attack>s.articulation?.025:.10);
     const support=f.bands.map((v,i)=>blend(s.support[i],signal?clamp(v/Math.max(.001,this.peak)*2):0,.16));
-    if(t-this.lastSignal>.36){activity=0;actualLevel=0;articulation=0;complexity=0;support.fill(0);}
+    if(t-this.lastSignal>.36){activity=0;actualLevel=0;articulation=0;}
+    if(complexity<.001)complexity=0;
     this.previous=f.bands.slice();
     this.baseline=this.baseline.map((v,i)=>blend(v,f.bands[i],.21));
     this.lastRms=f.rms;
