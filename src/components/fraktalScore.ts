@@ -2,6 +2,7 @@ import { FRAKTAL_ANALYSIS } from '../audio/fraktalAnalysis';
 import { drawGlyph } from './vjScenes';
 import { relatedArchiveGlyph } from './archiveMorphology';
 import type { ArchiveEmitter } from './archiveViewMorph';
+import type { PetroglyphArchive } from '../audio/petroglyphLib';
 
 export const FRAKTAL_CUES = [
   {"at":0,"label":"The first form","shape":"seed","density":1,"scale":0.92,"blend":0,"motion":0.08,"composition":"nn_monolith"},
@@ -46,43 +47,47 @@ export const FRAKTAL_CUES = [
   {"at":433.2,"label":"Silence","shape":"void","density":0,"scale":1,"blend":2.8,"motion":0,"composition":"nn_monolith"}
 ];
 
-const limit=(x,a,b)=>Math.max(a,Math.min(b,x));
+type Cue = typeof FRAKTAL_CUES[number];
+type Form = {id:number;x:number;y:number;size:number;rot:number;shade:number;flip:boolean};
+type ScorePair = {from:Form;to:Form;kind:'retain'|'birth'|'merge'};
+
+const limit=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
 const TAU=2*Math.PI;
 const data=Uint8Array.from(atob(FRAKTAL_ANALYSIS.data),c=>c.charCodeAt(0));
-const energy=[];
+const energy:number[][]=[];
 const phase=[0];
 for(let i=0;i<FRAKTAL_ANALYSIS.energyFrames;i++){
   const a=data[i*2],b=data[i*2+1],row=[a>>4,a&15,b>>4,b&15].map(x=>x/15);
   energy.push(row);
   phase.push(phase[i]+FRAKTAL_ANALYSIS.energyStep*(row[1]*.62+row[2]*.28+row[3]*.1));
 }
-const events=[],counts=[[0,0,0]],lastTimes=[[-100,-100,-100]];
+const events:number[]=[],counts=[[0,0,0]],lastTimes=[[-100,-100,-100]];
 for(let i=FRAKTAL_ANALYSIS.energyFrames*2;i<data.length;i+=3){
   const at=(data[i]*256+data[i+1])*FRAKTAL_ANALYSIS.eventStep,mask=data[i+2];
   events.push(at);
   counts.push(counts[counts.length-1].map((v,j)=>v+((mask>>j)&1)));
   lastTimes.push(lastTimes[lastTimes.length-1].map((v,j)=>((mask>>j)&1)?at:v));
 }
-function upperBound(values,t){
+function upperBound(values:number[],t:number){
   let lo=0,hi=values.length;
   while(lo<hi){const m=(lo+hi)>>>1;if(values[m]<=t)lo=m+1;else hi=m;}
   return lo;
 }
-export function getFraktalCue(t){
+export function getFraktalCue(t:number):Cue{
   let lo=0,hi=FRAKTAL_CUES.length;
   while(lo<hi){const m=(lo+hi)>>>1;if(FRAKTAL_CUES[m].at<=t)lo=m+1;else hi=m;}
   return FRAKTAL_CUES[Math.max(0,lo-1)];
 }
-export function readFraktalAudio(t){
+export function readFraktalAudio(t:number){
   t=limit(t,0,FRAKTAL_ANALYSIS.duration);
   const p=t/FRAKTAL_ANALYSIS.energyStep,i=Math.min(energy.length-1,Math.floor(p)),j=Math.min(energy.length-1,i+1),f=limit(p-i,0,1);
   const e=energy[i].map((v,k)=>v+(energy[j][k]-v)*f),n=upperBound(events,t);
   return {energy:e[0],low:e[1],mid:e[2],high:e[3],phase:phase[i]+(phase[i+1]-phase[i])*f,hits:lastTimes[n].map(v=>Math.exp(-Math.max(0,t-v)*11)),counts:counts[n]};
 }
-function makeLayout(c,w,h){
-  const d=Math.min(w,h),nodes=[];
-  const add=(x,y,size,rot=0,shade=255,flip=false)=>nodes.push({id:-1,x:w/2+x,y:h/2+y,size:size*c.scale,rot,shade,flip});
-  const polar=(r,a,size,rot,shade=255,flip=false)=>add(Math.cos(a)*r,Math.sin(a)*r,size,rot,shade,flip);
+function makeLayout(c:Cue,w:number,h:number):Form[]{
+  const d=Math.min(w,h),nodes:Form[]=[];
+  const add=(x:number,y:number,size:number,rot=0,shade=255,flip=false)=>nodes.push({id:-1,x:w/2+x,y:h/2+y,size:size*c.scale,rot,shade,flip});
+  const polar=(r:number,a:number,size:number,rot:number,shade=255,flip=false)=>add(Math.cos(a)*r,Math.sin(a)*r,size,rot,shade,flip);
   if(c.shape==='void')return nodes;
   if(c.shape==='seed')add(0,0,d*.57);
   else if(c.shape==='lineage'){
@@ -139,24 +144,24 @@ function makeLayout(c,w,h){
   }
   return nodes;
 }
-function nearest(n,candidates){
-  let best,dist=Infinity;
+function nearest(n:Form,candidates:Form[]){
+  let best:Form|undefined,dist=Infinity;
   for(const p of candidates){
     const dx=n.x-p.x,dy=n.y-p.y,v=dx*dx+dy*dy+.08*(n.size-p.size)**2;
     if(v<dist){dist=v;best=p;}
   }
   return best;
 }
-let cachedW=0,cachedH=0,cached=[],transitions=[],parents=new Map<number,number>();
+let cachedW=0,cachedH=0,cached:Form[][]=[],transitions:ScorePair[][]=[],parents=new Map<number,number>();
 const motifCache=new WeakMap<object,{parents:Map<number,number>;motifs:Map<number,number>}>();
-function buildLayouts(w,h){
+function buildLayouts(w:number,h:number){
   if(cachedW===w&&cachedH===h&&cached.length)return;
   cachedW=w;cachedH=h;cached=[];transitions=[];parents=new Map();
   let nextId=1;
   for(const c of FRAKTAL_CUES){
-    const prev=cached[cached.length-1]??[],available=prev.slice(),layout=makeLayout(c,w,h),pairs=[];
+    const prev=cached[cached.length-1]??[],layout=makeLayout(c,w,h),pairs:ScorePair[]=[];
     layout.sort((a,b)=>Math.hypot(a.x-w/2,a.y-h/2)-Math.hypot(b.x-w/2,b.y-h/2));
-    const candidates=[];
+    const candidates:{i:number;j:number;cost:number}[]=[];
     for(let i=0;i<prev.length;i++)for(let j=0;j<layout.length;j++){
       const a=prev[i],b=layout[j],dx=a.x-b.x,dy=a.y-b.y;
       candidates.push({i,j,cost:dx*dx+dy*dy+.28*(a.size-b.size)**2});
@@ -200,7 +205,7 @@ export function fraktalTransitionDuration(index:number):number {
   return Math.min(interval*.72,Math.max(cue.blend,Math.min(5.6,3.2+Math.abs(Math.log2((cue.density+1)/(prev.density+1)))*.55)));
 }
 
-function animate(n,c,a,startPhase,w,h,react){
+function animate(n:Form,c:Cue,a:ReturnType<typeof readFraktalAudio>,startPhase:number,w:number,h:number,react:number):Form{
   const d=Math.min(w,h),cx=w/2,cy=h/2,local=Math.max(0,a.phase-startPhase),amount=c.motion*react*.72;
   const radial=['orbit','rosette','spiral','mirror'].includes(c.shape),grid=['field','bands','interference','weave'].includes(c.shape);
   const turn=radial?local*.14*amount*(c.shape==='mirror'?-1:1):0,x=n.x-cx,y=n.y-cy;
@@ -215,15 +220,15 @@ function animate(n,c,a,startPhase,w,h,react){
   }else if(c.shape==='seed')rot+=.11*amount*Math.sin(local*2.6);
   return {...n,x:px,y:py,rot};
 }
-export function makeFraktalFrame(t,w,h,zoom=1,react=1){
+export function makeFraktalFrame(t:number,w:number,h:number,zoom=1,react=1):Form[]{
   t=limit(t,0,FRAKTAL_ANALYSIS.duration);buildLayouts(w,h);
   const c=getFraktalCue(t),i=FRAKTAL_CUES.indexOf(c),old=FRAKTAL_CUES[Math.max(0,i-1)];
   const a=readFraktalAudio(t),start=readFraktalAudio(c.at).phase,oldStart=readFraktalAudio(old.at).phase;
   const duration=fraktalTransitionDuration(i);
   const p=duration===0?1:limit((t-c.at)/duration,0,1);
-  const applyZoom=n=>({...n,x:w/2+(n.x-w/2)*zoom,y:h/2+(n.y-h/2)*zoom,size:n.size*zoom});
+  const applyZoom=(n:Form):Form=>({...n,x:w/2+(n.x-w/2)*zoom,y:h/2+(n.y-h/2)*zoom,size:n.size*zoom});
   if(p>=1)return cached[i].slice().sort((a,b)=>a.id-b.id).map(n=>applyZoom(animate(n,c,a,start,w,h,react)));
-  const out=[];
+  const out:Form[]=[];
   for(const pair of transitions[i]){
     const from=animate(pair.from,old,a,oldStart,w,h,react),to=animate(pair.to,c,a,start,w,h,react);
     const order=((pair.to.id*17)%19)/18;
@@ -239,7 +244,7 @@ export function makeFraktalFrame(t,w,h,zoom=1,react=1){
   return out;
 }
 
-export function fraktalGlyphIndex(archive,id:number):number {
+export function fraktalGlyphIndex(archive:PetroglyphArchive,id:number):number {
   let cachedMotifs=motifCache.get(archive);
   if(!cachedMotifs||cachedMotifs.parents!==parents){
     cachedMotifs={parents,motifs:new Map()};
@@ -260,7 +265,7 @@ export function fraktalGlyphIndex(archive,id:number):number {
   return index;
 }
 
-export function drawFraktalScore(ctx,w,h,archive,time,zoom,react,emit?:ArchiveEmitter){
+export function drawFraktalScore(ctx:CanvasRenderingContext2D,w:number,h:number,archive:PetroglyphArchive,time:number,zoom:number,react:number,emit?:ArchiveEmitter){
   const nodes=makeFraktalFrame(time,w,h,zoom,react);
   for(const n of nodes){
     if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;

@@ -56,11 +56,11 @@ export function isVjScene(id: string): id is VjSceneId {
 export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: number, zoom: number){
   const d=Math.min(w,h),cx=w/2,cy=h/2,tau=Math.PI*2;
   const s=d*zoom;
-  const nodes=[];
-  const add=(x,y,size,offset=0,pool='rich',rotation=0,flip=false,shade=255)=>{
+  const nodes:{x:number;y:number;size:number;offset:number;pool:string;rotation:number;flip:boolean;shade:number}[]=[];
+  const add=(x:number,y:number,size:number,offset=0,pool='rich',rotation=0,flip=false,shade=255)=>{
     nodes.push({x,y,size,offset,pool,rotation,flip,shade});
   };
-  const orbit=(radius,a)=>[cx+Math.cos(a)*radius,cy+Math.sin(a)*radius];
+  const orbit=(radius:number,a:number)=>[cx+Math.cos(a)*radius,cy+Math.sin(a)*radius];
   if(mode==='vj_orbit'){
     add(cx,cy,s*.43,0,'tall');
     for(let k=0;k<3;k++){
