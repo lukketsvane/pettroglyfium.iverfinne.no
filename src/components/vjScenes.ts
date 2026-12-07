@@ -73,7 +73,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
     for(let depth=0;depth<8;depth++){
       const q=Math.pow(.68,depth),r=reach*q;
       for(let j=0;j<8;j++){
-        const a=(j+.5)*Math.PI/8+Math.sin(clock*.12+depth*.38)*.035;
+        const a=(j+.5)*Math.PI/16+Math.sin(clock*.12+depth*.38)*.035;
         const x=Math.cos(a)*r*(w/Math.max(w,h)),y=Math.sin(a)*r;
         const sz=s*.29*q;
         for(const vertical of [-1,1]){
@@ -83,8 +83,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
       }
     }
   }else if(mode==='vj_tree'){
-    const depths=7,root=add(cx,cy+s*.87*(h/d),s*.30,0,'rich');
-    nodes[root].y=h*.88;
+    const depths=7,root=add(cx,h*.88,s*.30,0,'rich');
     let last=[root];
     for(let depth=1;depth<depths;depth++){
       const n=2**depth,next=[];
