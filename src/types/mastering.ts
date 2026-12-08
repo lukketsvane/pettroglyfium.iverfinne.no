@@ -11,7 +11,16 @@ export type PetroglyphLookId =
   | 'paper'
   | 'water';
 
+export type MusicalRegime =
+  | 'stillness'
+  | 'voice_lead'
+  | 'harmony_bed'
+  | 'percussion'
+  | 'groove'
+  | 'ensemble_climax';
+
 export type PetroglyphSceneComposition =
+  | 'adaptive_ensemble'
   | VjSceneId
   | 'nn_monolith'
   | 'nn_kaleidoscope'
@@ -204,7 +213,7 @@ export interface RhythmSyncState {
   beatCount: number;
   /** 4-beat bar phase (0..1) */
   barPhase: number;
-  /** Estimated live tempo in BPM */
+  /** Estimated live tempo in BPM (56..184 across any genre/instrumentation) */
   estimatedBpm: number;
   /** Musical energy drop / climax impact when fast RMS surges over phrase RMS (0..1) */
   dropImpact: number;
@@ -216,6 +225,46 @@ export interface RhythmSyncState {
   audioActivity: number;
   /** Instantaneous percussive-vs-harmonic ratio (0 = pure pad/melody, 1 = sharp drums) */
   percussiveRatio: number;
+  /** Autocorrelation tempo lock confidence (0 = free-time/rubato/ambient, 1 = tight rhythmic pulse) */
+  tempoConfidence?: number;
+  /** Eighth-note subdivision phase locked to live BPM (0..1) */
+  halfBeatPhase?: number;
+  /** Isolated tonal solo voice / horn / sax / lead melody envelope (0..1) */
+  voiceLeadEnv?: number;
+  /** Expressive voice/lead note or syllable attack transient (0..1) */
+  voiceLeadHit?: number;
+  /** True on exact frame a voice/lead melodic note articulates */
+  voiceLeadOnset?: boolean;
+  /** Monotonic count of voice/lead melodic articulations */
+  voiceLeadCount?: number;
+  /** Tracked fundamental pitch in Hz when a tonal voice/instrument is active (0 when unvoiced) */
+  leadPitchHz?: number;
+  /** Smooth normalized melodic pitch altitude (0 = low register, 1 = soaring high register) */
+  leadPitchNorm?: number;
+  /** Harmonic periodicity / voicing confidence (0 = noise/percussion, 1 = pure voiced tone) */
+  leadVoicing?: number;
+  /** Polyphonic harmonic bed (piano chords, pads, strings, warm keys) envelope (0..1) */
+  harmonyPadEnv?: number;
+  /** Chordal / piano harmonic attack transient (0..1) */
+  harmonyPadHit?: number;
+  /** True on exact frame a chord/piano harmonic attack occurs */
+  harmonyPadOnset?: boolean;
+  /** Monotonic count of harmonic chord attacks */
+  harmonyPadCount?: number;
+  /** Broadband acoustic/electronic percussion (handclaps, woodblocks, snares, rimshots, foley) envelope (0..1) */
+  percTransientEnv?: number;
+  /** Sharp broadband percussive strike transient (0..1) */
+  percTransientHit?: number;
+  /** True on exact frame a broadband percussive transient hits */
+  percTransientOnset?: boolean;
+  /** Monotonic count of broadband percussive hits */
+  percTransientCount?: number;
+  /** Mid/high spectral flatness (0 = pure harmonic tone, 1 = broadband noise/percussion) */
+  spectralFlatness?: number;
+  /** Smooth atmospheric / room / reverse-sweep bed energy (0..1) */
+  ambientBedEnv?: number;
+  /** Real-time classified musical regime for source-aware choreography */
+  dominantRole?: MusicalRegime;
 }
 
 export interface LiveTelemetry {

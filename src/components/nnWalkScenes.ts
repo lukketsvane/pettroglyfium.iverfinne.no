@@ -7,6 +7,7 @@ import type {
 } from '../audio/petroglyphLib';
 import { NN_WALK_FAMILIES } from '../audio/petroglyphLib';
 import type { LiveTelemetry } from '../types/mastering';
+import type { AdaptiveAudioDirective } from '../audio/adaptiveAudio';
 import { clamp } from '../audio/dspMath';
 
 const PURE_WHITE = '255,255,255';
@@ -46,6 +47,8 @@ export interface NnWalkMotionState {
   bassPitch: number;
   /** Active v4 collection filter ('all' uses all 7 v4 families + base archive) */
   activeCollection?: ArchiveCollectionId;
+  /** Live source-adaptive multi-stem, tempo, and voice-pitch directive */
+  adaptive?: AdaptiveAudioDirective;
 }
 
 export type DrawSolidGlyphFn = (
@@ -1178,33 +1181,31 @@ export function drawNnSacredClustersScene(
     const innerSize = clusterRadius * (sp.innerCount >= 8 ? 0.34 : 0.42);
     const outerSize = clusterRadius * 0.25;
 
-    // Central hero carving
+    // Central hero carving (steps with its mapped instrument stem, fixed size, upright)
     const heroGlyph = pickBoldCollectionGlyph(archive, sp.heroCol, sp.walkPos + i * 11, activeCollection);
     drawSolid(heroGlyph, sp.x, sp.y, heroSize, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i % 2 === 1, false);
 
-    // Inner ring of companions
+    // Inner ring of companions (stationary architecture, carving forms advance with stems)
     for (let k = 0; k < sp.innerCount; k++) {
-      const a = (k / sp.innerCount) * Math.PI * 2 - Math.PI * 0.5 + sp.spin;
+      const a = (k / sp.innerCount) * Math.PI * 2 - Math.PI * 0.5;
       const rx = sp.x + Math.cos(a) * innerR;
       const ry = sp.y + Math.sin(a) * innerR;
       const g = pickBoldCollectionGlyph(archive, sp.ringCol, sp.walkPos + k * 3 + 1, activeCollection);
-      const rot = sp.radialOrient ? a + Math.PI * 0.5 : 0;
-      drawSolid(g, rx, ry, innerSize, rot, 1.0, PURE_WHITE, 1.0, false, false);
+      drawSolid(g, rx, ry, innerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
     }
 
     // Outer staggered accent ring
     if (sp.outerCol && sp.outerCount > 0) {
       const phaseOffset = Math.PI / sp.outerCount;
       for (let k = 0; k < sp.outerCount; k++) {
-        const a = (k / sp.outerCount) * Math.PI * 2 - Math.PI * 0.5 + phaseOffset - sp.spin * 0.65;
+        const a = (k / sp.outerCount) * Math.PI * 2 - Math.PI * 0.5 + phaseOffset;
         const rx = sp.x + Math.cos(a) * outerR;
         const ry = sp.y + Math.sin(a) * outerR;
         if (rx < outerSize * 0.55 || rx > w - outerSize * 0.55 || ry < outerSize * 0.55 || ry > h - outerSize * 0.55) {
           continue;
         }
         const g = pickBoldCollectionGlyph(archive, sp.outerCol, sp.walkPos + k * 5 + 17, activeCollection);
-        const rot = sp.radialOrient ? a + Math.PI * 0.5 : 0;
-        drawSolid(g, rx, ry, outerSize, rot, 1.0, PURE_WHITE, 1.0, false, false);
+        drawSolid(g, rx, ry, outerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
       }
     }
   }
@@ -1248,30 +1249,30 @@ export function drawNnTwinVortexScene(
   ];
   const armWalks = [hatWalk, melodyWalk, snareWalk, bassWalk, kickWalk, kickWalk + melodyWalk * 0.5];
 
-  // 1. Central 7-figure divider frieze (horizontal on portrait/square, vertical on wide desktop)
+  // 1. Central 7-figure divider frieze (fixed upright size, steps carving forms with live voiceWalk)
   const friezeCount = 7;
   const friezeSize = (isWide ? Math.min(h * 0.11, w * 0.09) : Math.min(w * 0.125, h * 0.072)) * clamp(userScale, 0.78, 1.22);
   for (let i = 0; i < friezeCount; i++) {
     const t = i / (friezeCount - 1);
     const fx = isWide ? w * 0.5 : w * (0.095 + t * 0.81);
     const fy = isWide ? h * (0.1 + t * 0.8) : h * 0.5;
-    const g = pickBoldCollectionGlyph(archive, 'humans', kickWalk + i * 7 + 5, activeCollection);
+    const g = pickBoldCollectionGlyph(archive, 'humans', Math.floor(walk.adaptive?.voiceWalk ?? kickWalk) + i * 7 + 5, activeCollection);
     drawSolid(g, fx, fy, friezeSize, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i % 2 === 1, false);
   }
 
-  // 2. Twin counter-rotating logarithmic spirals
+  // 2. Twin stationary logarithmic spiral matrices (carving forms step with live stems; no audio spin or enlarging)
   const maxR = isWide
     ? Math.min(w * 0.215, h * 0.44) * clamp(userScale, 0.8, 1.15)
     : Math.min(w * 0.44, h * 0.205) * clamp(userScale, 0.8, 1.15);
 
   const vortices = isWide
     ? [
-        { cx: w * 0.235, cy: h * 0.5, dir: 1, baseAngle: kickSpin * 0.24 },
-        { cx: w * 0.765, cy: h * 0.5, dir: -1, baseAngle: Math.PI - melodyPhase * 0.24 },
+        { cx: w * 0.235, cy: h * 0.5, dir: 1, baseAngle: 0 },
+        { cx: w * 0.765, cy: h * 0.5, dir: -1, baseAngle: Math.PI },
       ]
     : [
-        { cx: w * 0.5, cy: h * 0.235, dir: 1, baseAngle: kickSpin * 0.24 },
-        { cx: w * 0.5, cy: h * 0.765, dir: -1, baseAngle: Math.PI - melodyPhase * 0.24 },
+        { cx: w * 0.5, cy: h * 0.235, dir: 1, baseAngle: 0 },
+        { cx: w * 0.5, cy: h * 0.765, dir: -1, baseAngle: Math.PI },
       ];
 
   const arms = armCollections.length;
@@ -1286,22 +1287,19 @@ export function drawNnTwinVortexScene(
     for (let arm = 0; arm < arms; arm++) {
       const col = armCollections[arm];
       const armOffset = (arm / arms) * Math.PI * 2;
-      const walkBase = armWalks[arm];
+      const walkBase = Math.floor(armWalks[arm]);
 
       for (let s = 0; s < stepsPerArm; s++) {
-        const u = s / (stepsPerArm - 1); // 0..1 from inner core to outer rim
-        // Smooth logarithmic spiral expansion
+        const u = s / (stepsPerArm - 1);
         const radius = maxR * (0.09 + 0.88 * Math.pow(u, 1.48));
         const theta = baseAngle + armOffset + dir * u * Math.PI * 1.45;
         const gx = vx + Math.cos(theta) * radius;
         const gy = vy + Math.sin(theta) * radius;
 
-        // Size scales gently with radius so neighboring spiral arms stay crisp and separated
         const sz = maxR * (0.055 + 0.165 * Math.pow(u, 1.08));
         const g = pickBoldCollectionGlyph(archive, col, walkBase + s * 3 + v * 13, activeCollection);
-        const rot = theta + (dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
 
-        drawSolid(g, gx, gy, sz, rot, 1.0, PURE_WHITE, 1.0, false, false);
+        drawSolid(g, gx, gy, sz, 0, 1.0, PURE_WHITE, 1.0, false, false);
       }
     }
   }
@@ -1366,13 +1364,14 @@ export function drawNnCeremonialTapestryScene(
   ];
 
   const tapestryScale = Math.min(w * (isWide ? 0.60 : 0.86), h * 0.96) * clamp(userScale, 0.8, 1.18);
+
   for (let i = 0; i < spineSlots.length; i++) {
     const sl = spineSlots[i];
-    const g = pickBoldCollectionGlyph(archive, sl.col, sl.offset + i * 5, activeCollection);
+    const g = pickBoldCollectionGlyph(archive, sl.col, Math.floor(sl.offset) + i * 5, activeCollection);
     drawSolid(g, cx, sl.y * h, tapestryScale * sl.size, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i === 6, false);
   }
 
-  // 3. Mirrored bilateral flanking pairs weaving gracefully down both sides of the spine
+  // 3. Mirrored bilateral flanking pairs weaving gracefully down both sides of the spine (fixed upright sizes)
   const flankPairs: Array<{
     y: number;
     dx: number;
@@ -1396,10 +1395,10 @@ export function drawNnCeremonialTapestryScene(
   const usableHalfW = (w - borderX * 2) * 0.5;
   for (let i = 0; i < flankPairs.length; i++) {
     const fp = flankPairs[i];
-    const distX = Math.min(usableHalfW * 0.78, fp.dx * (isWide ? w * 0.72 : w));
+    const distX = Math.min(usableHalfW * 0.8, fp.dx * (isWide ? w * 0.72 : w));
     const fy = fp.y * h;
-    const fSize = Math.min(tapestryScale * fp.size, usableHalfW * 0.46);
-    const g = pickBoldCollectionGlyph(archive, fp.col, fp.offset, activeCollection);
+    const fSize = Math.min(tapestryScale * fp.size, usableHalfW * 0.48);
+    const g = pickBoldCollectionGlyph(archive, fp.col, Math.floor(fp.offset), activeCollection);
 
     drawSolid(g, cx - distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
     drawSolid(g, cx + distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
@@ -1532,7 +1531,7 @@ export function drawNnGlobalAtlasScene(
   const outerSize = minDim * 0.085 * clamp(userScale, 0.78, 1.15);
 
   for (let i = 0; i < sectors.length; i++) {
-    const a = (i / sectors.length) * Math.PI * 2 - Math.PI * 0.5 + kickSpin * 0.15;
+    const a = (i / sectors.length) * Math.PI * 2 - Math.PI * 0.5;
     const sec = sectors[i];
     const gMain = pickCollectionGlyph(archive, sec.col, sec.walkPos, activeCollection);
     drawSolid(gMain, cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR, innerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);

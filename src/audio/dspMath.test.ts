@@ -89,11 +89,12 @@ test('WAV encoder writes valid RIFF/WAVE header and exact byte size', () => {
   assert.equal(view.getUint32(24, true), 44100);
 });
 
-test('preloaded 6-track looping playlist starts with Kammerkonsert', () => {
-  assert.equal(PRELOADED_TRACKS.length, 6);
+test('preloaded 7-track looping playlist starts with Mosseveien Counterweight', () => {
+  assert.equal(PRELOADED_TRACKS.length, 7);
   assert.deepEqual(
     PRELOADED_TRACKS.map((t) => t.audioUrl),
     [
+      '/assets/aistudio/Mosseveien_Counterweight_5edfa584.mp3',
       '/assets/aistudio/Sprakmaskina_05_Kammerkonsert.mp3',
       '/assets/aistudio/Sprakmaskina_Fraktal_f0f07fdb.mp3',
       '/assets/aistudio/MASKINA_04_Ver_ikkje_redde_5aba9c98.mp3',
@@ -104,12 +105,13 @@ test('preloaded 6-track looping playlist starts with Kammerkonsert', () => {
   );
 
   const first = PRELOADED_TRACKS[0];
-  assert.equal(first.id, 'sprakmaskina-kammerkonsert');
-  assert.equal(PRELOADED_TRACKS[1].id, 'sprakmaskina-fraktal');
+  assert.equal(first.id, 'mosseveien-counterweight');
+  assert.equal(PRELOADED_TRACKS[1].id, 'sprakmaskina-kammerkonsert');
+  assert.equal(PRELOADED_TRACKS[2].id, 'sprakmaskina-fraktal');
   assert.equal(first.defaultLook, 'void');
-  assert.equal(first.defaultComposition, 'nn_monolith');
+  assert.equal(first.defaultComposition, 'adaptive_ensemble');
   for (const track of PRELOADED_TRACKS) {
-    assert.ok(track.durationSec > 350, `Expected duration > 350s for ${track.id}`);
+    assert.ok(track.durationSec > 250, `Expected duration > 250s for ${track.id}`);
     assert.equal(track.signatureParams.stereoWidth, 100);
     assert.equal(track.signatureParams.tapeDrive, 0);
   }

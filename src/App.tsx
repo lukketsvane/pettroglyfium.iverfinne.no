@@ -77,6 +77,7 @@ function loadSavedStagePrefs(): SavedStagePrefs {
 
 /** Curated 100% archival Obsidian-Chalk compositions navigated seamlessly via vertical swipe or arrows */
 const SWIPE_COMPOSITIONS: PetroglyphSceneComposition[] = [
+  'adaptive_ensemble',
   'nn_mosaic_body',
   'nn_sacred_clusters',
   'nn_twin_vortex',
