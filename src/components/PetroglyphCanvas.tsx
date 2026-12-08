@@ -19,6 +19,7 @@ import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, VJ_SCENES } from './
 import type { ArchivePlacement } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, SEPARATION_STEPS } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
+import { getKammerCue, kammerPlacements } from './kammerkonsertScore';
 import { DEFAULT_SOUND_SEPARATION, LiveSoundVoices, measuredSoundVoices, measuredSoundStructure, measuredSoundFrames } from './soundEmbodiment';
 import { quietStructure } from '../audio/audioStructure';
 import { makeSoundBodies } from './soundBodies';
@@ -1096,7 +1097,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       const trackTime = getTrackTime();
       const fraktalAuto = useScore && compMode === 'auto' && activeTrack.id === 'sprakmaskina-fraktal';
-      const adaptiveAuto=!fraktalAuto&&compMode==='auto';
+      const kammerAuto=useScore&&compMode==='auto'&&activeTrack.id==='sprakmaskina-kammerkonsert';
+      const adaptiveAuto=!fraktalAuto&&!kammerAuto&&compMode==='auto';
       const structure=tel.soundStructure??quietStructure();
       const totalDur = Math.max(30, getTrackDuration() || activeTrack.durationSec);
       const progressFrac = trackTime / totalDur;
@@ -1108,14 +1110,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ((baseSceneIdx >= 0 ? baseSceneIdx : 0) + st.autoSceneOffset) % SUITE_TIMELINE.length;
       const sceneCue = SUITE_TIMELINE[shiftedIdx]?.cue ?? baseCue;
 
-      const activeLookId: PetroglyphLookId = fraktalAuto ? 'void' : manualLook
+      const activeLookId: PetroglyphLookId = fraktalAuto||kammerAuto ? 'void' : manualLook
         ? manualLook
         : playing || trackTime > 0.2
         ? sceneCue.look
         : activeTrack.defaultLook;
 
       const activeComp: PetroglyphSceneComposition =
-        fraktalAuto ? getFraktalCue(trackTime).composition as PetroglyphSceneComposition : adaptiveAuto ? 'nn_monolith' : compMode === 'auto'
+        kammerAuto ? getKammerCue(trackTime).composition : fraktalAuto ? getFraktalCue(trackTime).composition as PetroglyphSceneComposition : adaptiveAuto ? 'nn_monolith' : compMode === 'auto'
           ? playing || trackTime > 0.2
             ? sceneCue.composition
             : activeTrack.defaultComposition
@@ -1183,7 +1185,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
           // Phrase-locked auto-choreography: advance chapter cleanly on drops or 32-beat phrases
           if (
-            !fraktalAuto && !adaptiveAuto && compMode === 'auto' &&
+            !fraktalAuto && !kammerAuto && !adaptiveAuto && compMode === 'auto' &&
             timeSec - st.lastAutoCutTime > 15 &&
             (r.dropImpact > 0.54 || (newBeat && r.beatCount > 0 && r.beatCount % 32 === 0))
           ) {
@@ -1278,7 +1280,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       captureScale=dpr;
 
       // 1. Atmospheric Backdrop
-      if (fraktalAuto || adaptiveAuto || isVjScene(activeComp)) {
+      if (fraktalAuto || kammerAuto || adaptiveAuto || isVjScene(activeComp)) {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, w, h);
       } else {
@@ -1369,7 +1371,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           });
         };
 
-        if(adaptiveAuto||fraktalAuto) {
+        if(adaptiveAuto||fraktalAuto||kammerAuto) {
         } else if (isVjScene(activeComp)) {
           drawVjScene(ctx, activeComp, w, h, archive, 0, 0, st.familyIndex, effectiveUserScale,emit);
         } else if (
@@ -3123,10 +3125,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=fraktalAuto&&getFraktalCue(trackTime).shape==='void';
       let forms:ArchivePlacement[]=[];
-      if(archive&&!silence){
+      if(archive&&kammerAuto){
+        forms=kammerPlacements(archive,trackTime,w,h,layout).map(n=>cameraPlacement(n,w,h,zoom));
+      }else if(archive&&!silence){
         const scope=(fraktalAuto?'fraktal':adaptiveAuto?'adaptive':activeComp)+':'+activeTrack.id+':'+w+':'+h;
         forms=sequence.frame(archive,scope,cursors,layout,fraktalAuto,at=>{
-          if(!fraktalAuto)return makeSoundBodies(archive,captured,structure,voices,w,h,separation,1,react,false);
+          if(!fraktalAuto)return adaptiveAuto?makeSoundBodies(archive,captured,structure,voices,w,h,separation,1,react,false):captured;
           const proposal:ArchivePlacement[]=[];
           drawFraktalScore(ctx,w,h,archive,at,1,react,n=>proposal.push(n));
           return makeSoundBodies(archive,proposal,measuredSoundStructure(at),measuredSoundVoices(at),w,h,separation,1,react,true);
