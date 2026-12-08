@@ -17,7 +17,7 @@ import {
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
 import type { ArchivePlacement } from './archiveViewMorph';
-import { ArchiveSequence, cameraPlacement, separationFrame, SEPARATION_STEPS } from './archiveSequence';
+import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import { getKammerCue, kammerPlacements } from './kammerkonsertScore';
 import { DEFAULT_SOUND_SEPARATION, LiveSoundVoices, measuredSoundVoices, measuredSoundStructure, measuredSoundFrames } from './soundEmbodiment';
@@ -3119,7 +3119,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       ctx.fillStyle='#000000';
       ctx.fillRect(0,0,w,h);
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
-      const separation=layout/SEPARATION_STEPS;
       const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95);
       const voices=liveVoices.read(r,dt,playing,activeTrack.id);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
@@ -3130,10 +3129,15 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }else if(archive&&!silence){
         const scope=(fraktalAuto?'fraktal':adaptiveAuto?'adaptive':activeComp)+':'+activeTrack.id+':'+w+':'+h;
         forms=sequence.frame(archive,scope,cursors,layout,fraktalAuto,at=>{
-          if(!fraktalAuto)return adaptiveAuto?makeSoundBodies(archive,captured,structure,voices,w,h,separation,1,react,false):captured;
-          const proposal:ArchivePlacement[]=[];
-          drawFraktalScore(ctx,w,h,archive,at,1,react,n=>proposal.push(n));
-          return makeSoundBodies(archive,proposal,measuredSoundStructure(at),measuredSoundVoices(at),w,h,separation,1,react,true);
+          let proposal:ArchivePlacement[];
+          if(!fraktalAuto){
+            proposal=adaptiveAuto?makeSoundBodies(archive,captured,structure,voices,w,h,0,1,react,false):captured;
+          }else{
+            const scored:ArchivePlacement[]=[];
+            drawFraktalScore(ctx,w,h,archive,at,1,react,n=>scored.push(n));
+            proposal=makeSoundBodies(archive,scored,measuredSoundStructure(at),measuredSoundVoices(at),w,h,0,1,react,true);
+          }
+          return proposal.map(n=>separateArchivePlacement(n,w,h,layout));
         }).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(silence)sequence.clear();
       for(const n of forms){

@@ -2,6 +2,7 @@ import type { PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchivePlacement } from './archiveViewMorph';
 import type { PetroglyphSceneComposition } from '../types/mastering';
 import { KAMMER_ANALYSIS } from '../audio/kammerkonsertAnalysis';
+import { NEUTRAL_SEPARATION_STEP, separateArchivePlacement } from './archiveSequence';
 
 type Shape='chamber'|'dialogue'|'rosette'|'orbit'|'field'|'weave'|'lineage'|'branch'|'void';
 type Cue={at:number;label:string;shape:Shape;count:number;blend:number;scale:number;composition:PetroglyphSceneComposition};
@@ -211,7 +212,7 @@ export function kammerGlyphIndex(key:number,step:number,layoutStep=0):number{
 
 export type KammerForm=Pose&{index:number;voice:number};
 
-export function makeKammerFrame(t:number,w:number,h:number,layoutStep=5):KammerForm[]{
+export function makeKammerFrame(t:number,w:number,h:number,layoutStep=NEUTRAL_SEPARATION_STEP):KammerForm[]{
   prepare(w,h);
   const frame=getKammerEvent(t);
   let nodes:Pose[];
@@ -225,13 +226,9 @@ export function makeKammerFrame(t:number,w:number,h:number,layoutStep=5):KammerF
       nodes.push({...b,x:a.x+(b.x-a.x)*p,y:a.y+(b.y-a.y)*p,size,rot:a.rot+turn*p,flip:a.flip});
     }
   }
-  const spread=ease((layoutStep-5)/19),vertical=h>=w,long=vertical?h:w,lane=long*.9/5;
   return nodes.map(n=>{
-    const voice=band(n.key),axis=long/2+(2-voice)*lane;
-    const lx=vertical?n.x:axis+(n.x-w/2)/Math.max(1,w/2)*lane*.31;
-    const ly=vertical?axis+(n.y-h/2)/Math.max(1,h/2)*lane*.31:n.y;
-    return {...n,voice,index:kammerGlyphIndex(n.key,frame.steps[voice],layoutStep),
-      x:n.x+(lx-n.x)*spread,y:n.y+(ly-n.y)*spread,size:n.size+(Math.min(n.size,lane*.44)-n.size)*spread};
+    const voice=band(n.key);
+    return {...separateArchivePlacement(n,w,h,layoutStep),voice,index:kammerGlyphIndex(n.key,frame.steps[voice],layoutStep)};
   }).sort((a,b)=>a.key-b.key);
 }
 

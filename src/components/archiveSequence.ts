@@ -1,11 +1,26 @@
 import type { PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchivePlacement } from './archiveViewMorph';
 import { soundMorphologyRoot } from './archiveMorphology';
-import { soundVoiceForKey, type SoundFrameCursor } from './soundEmbodiment';
+import { DEFAULT_SOUND_SEPARATION, soundLaneCenter, soundVoiceForKey, type SoundFrameCursor } from './soundEmbodiment';
 
 export const SEPARATION_STEPS=24;
 export function sequenceBand(key:number):number{return key===-100?3:soundVoiceForKey(key);}
 export function separationFrame(value:number):number{return Math.round(Math.max(0,Math.min(1,value))*SEPARATION_STEPS);}
+export const NEUTRAL_SEPARATION_STEP=separationFrame(DEFAULT_SOUND_SEPARATION);
+
+export function separateArchivePlacement<T extends {key:number;x:number;y:number;size:number}>(n:T,w:number,h:number,step:number):T {
+  const k=Math.max(0,Math.min(SEPARATION_STEPS,step));
+  if(k===NEUTRAL_SEPARATION_STEP)return n;
+  if(k<NEUTRAL_SEPARATION_STEP){
+    const p=k/NEUTRAL_SEPARATION_STEP,spacing=.65+.35*p;
+    return {...n,x:w/2+(n.x-w/2)*spacing,y:h/2+(n.y-h/2)*spacing,size:n.size*(.82+.18*p)};
+  }
+  const p=(k-NEUTRAL_SEPARATION_STEP)/(SEPARATION_STEPS-NEUTRAL_SEPARATION_STEP);
+  const lane=soundLaneCenter(sequenceBand(n.key),w,h),vertical=h>=w;
+  const x=vertical?n.x:lane.x+(n.x-w/2)/Math.max(1,w/2)*lane.span*.31;
+  const y=vertical?lane.y+(n.y-h/2)/Math.max(1,h/2)*lane.span*.31:n.y;
+  return {...n,x:n.x+(x-n.x)*p,y:n.y+(y-n.y)*p,size:n.size+(Math.min(n.size,lane.span*.44)-n.size)*p};
+}
 
 const wrap=(i:number,n:number)=>((i%n)+n)%n;
 type HeldBand={frame:number;layout:number;forms:ArchivePlacement[]};

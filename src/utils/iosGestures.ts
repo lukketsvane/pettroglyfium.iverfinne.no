@@ -44,6 +44,10 @@ export const IOS_GESTURE_THRESHOLDS = {
   bottomCornerXMargin: 0.24,
 } as const;
 
+export function adjustSoundSeparation(value:number,deltaNormY:number):number {
+  return Math.max(0,Math.min(1,value+deltaNormY*2.6));
+}
+
 export function isBottomCornerPoint(
   clientX: number,
   clientY: number,
@@ -144,6 +148,7 @@ export class IosStageGestureController {
 
   // Multi-finger pan & pinch state
   private prevPinchDist = 0;
+  private startPinchDist = 0;
   private prevMidX = 0;
   private prevMidY = 0;
   private multiMode: 'none' | 'pinch' | 'pan-h' | 'pan-v' = 'none';
@@ -209,6 +214,7 @@ export class IosStageGestureController {
         touches[1].x - touches[0].x,
         touches[1].y - touches[0].y
       );
+      this.startPinchDist = this.prevPinchDist;
       this.prevMidX = mid.x;
       this.prevMidY = mid.y;
       this.startX = mid.x;
@@ -266,7 +272,7 @@ export class IosStageGestureController {
       const wasUnlocked = this.multiMode === 'none';
 
       const ratio = this.prevPinchDist > 8 ? dist / this.prevPinchDist : 1;
-      const deltaRatio = Math.abs(ratio - 1);
+      const initialRatio = this.startPinchDist > 8 ? dist / this.startPinchDist : 1;
 
       if (this.multiMode === 'none') {
         const absTotalX = Math.abs(totalDx);
@@ -275,9 +281,9 @@ export class IosStageGestureController {
 
         // Distinguish parallel 2-finger pan from deliberate pinch zoom
         if (
-          this.prevPinchDist > 12 &&
-          deltaRatio >= IOS_GESTURE_THRESHOLDS.pinchMinDeltaRatio &&
-          totalDist < IOS_GESTURE_THRESHOLDS.multiPanStartPx * 1.4
+          this.startPinchDist > 12 &&
+          Math.abs(initialRatio - 1) >= IOS_GESTURE_THRESHOLDS.pinchMinDeltaRatio &&
+          Math.abs(dist-this.startPinchDist) > Math.max(4,totalDist*1.5)
         ) {
           this.multiMode = 'pinch';
         } else if (
@@ -296,8 +302,9 @@ export class IosStageGestureController {
       if (this.multiMode === 'pinch') {
         this.moved = true;
         this.clearLongPress();
-        if (deltaRatio > 0.004) {
-          this.callbacks.onAction({ type: 'pinch-zoom', scaleFactor: ratio });
+        const scaleFactor=wasUnlocked?initialRatio:ratio;
+        if (Math.abs(scaleFactor-1) > 0.004) {
+          this.callbacks.onAction({ type: 'pinch-zoom', scaleFactor });
         }
       } else if (this.multiMode === 'pan-h') {
         this.moved = true;
@@ -310,8 +317,8 @@ export class IosStageGestureController {
         this.moved = true;
         this.clearLongPress();
         // Dragging up separates the sonic structures
-        const deltaNormY = -stepDy / height;
-        if (Math.abs(deltaNormY) > 0.001) {
+        const deltaNormY = -(wasUnlocked ? totalDy : stepDy) / height;
+        if (deltaNormY !== 0) {
           this.callbacks.onAction({ type: 'pan2-vertical', deltaNormY });
         }
       }

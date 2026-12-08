@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   IosStageGestureController,
+  adjustSoundSeparation,
   classifyDoubleTapZone,
   classifyOneFingerSwipe,
   isBottomCornerPoint,
@@ -179,5 +180,40 @@ test('scratch releases on first lifted finger without starting another gesture',
   ctrl.handleTouchEnd(1,200);
   ctrl.handleTouchEnd(0,220);
   assert.deepEqual(actions.map(a=>a.type),['pan2-horizontal','pan2-horizontal-end']);
+  ctrl.dispose();
+});
+
+
+test('vertical drag retains initial movement, tiny increments and direction despite finger spacing drift',()=>{
+  const actions:IosGestureAction[]=[];
+  const ctrl=new IosStageGestureController({onAction:a=>actions.push(a),getRect:()=>IPHONE_RECT});
+  const points=(dy:number,span=80)=>[{id:1,x:180-span/2,y:420+dy},{id:2,x:180+span/2,y:420+dy}];
+  ctrl.handleTouchStart(points(0),100);
+  ctrl.handleTouchMove(points(-5));
+  ctrl.handleTouchMove(points(-11,85));
+  ctrl.handleTouchMove(points(-11.5,85));
+  ctrl.handleTouchMove(points(-100,84));
+  ctrl.handleTouchMove(points(-40,84));
+  ctrl.handleTouchEnd(0,300);
+  assert.ok(actions.length>=4);
+  assert.ok(actions.every(a=>a.type==='pan2-vertical'));
+  const moves=actions.filter(a=>a.type==='pan2-vertical');
+  assert.ok(Math.abs(moves.reduce((s,a)=>s+a.deltaNormY,0)-40/844)<1e-9);
+  assert.ok(moves.at(-1)!.deltaNormY<0);
+  assert.ok(adjustSoundSeparation(.22,100/844)>.5);
+  assert.equal(adjustSoundSeparation(.22,-100/844),0);
+  ctrl.dispose();
+});
+
+test('gradual pinch retains cumulative finger distance and does not become vertical separation',()=>{
+  const actions:IosGestureAction[]=[];
+  const ctrl=new IosStageGestureController({onAction:a=>actions.push(a),getRect:()=>IPHONE_RECT});
+  const points=(span:number)=>[{id:1,x:180-span/2,y:420},{id:2,x:180+span/2,y:420}];
+  ctrl.handleTouchStart(points(80),100);
+  for(const span of [82,84,86,90,100,120])ctrl.handleTouchMove(points(span));
+  ctrl.handleTouchEnd(0,300);
+  assert.ok(actions.length>0&&actions.every(a=>a.type==='pinch-zoom'));
+  const factor=actions.filter(a=>a.type==='pinch-zoom').reduce((s,a)=>s*a.scaleFactor,1);
+  assert.ok(Math.abs(factor-1.5)<1e-9);
   ctrl.dispose();
 });

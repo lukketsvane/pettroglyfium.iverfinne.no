@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ArchiveSequence, sequenceBand, separationFrame } from './archiveSequence';
+import { ArchiveSequence, sequenceBand, separationFrame, separateArchivePlacement, NEUTRAL_SEPARATION_STEP, SEPARATION_STEPS } from './archiveSequence';
 import type { BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchivePlacement } from './archiveViewMorph';
 
@@ -41,4 +41,21 @@ test('an explicit new separation frame advances the original sequence once, then
   const b=stage.frame(archive,'live',c,separationFrame(.25),false,()=>[node(1,40,.2)]);
   assert.notEqual(a[0].glyph,b[0].glyph);assert.equal(b[0].x,40);
   assert.deepEqual(stage.frame(archive,'live',c,separationFrame(.25),false,()=>[node(1,90,1)]),b);
+});
+
+
+test('manual and adaptive proposals use the same responsive separation layout, including a single body',()=>{
+  const stage=new ArchiveSequence(),c=cursor([0,0,0,0,0]);
+  const proposal=[node(-100,195,0),node(1,80,0),node(4,300,0)];
+  const frame=(step:number)=>stage.frame(archive,'manual',c,step,false,()=>proposal.map(n=>separateArchivePlacement(n,390,844,step)));
+  const a=frame(NEUTRAL_SEPARATION_STEP),b=frame(NEUTRAL_SEPARATION_STEP-1),d=frame(SEPARATION_STEPS);
+  for(let i=0;i<a.length;i++){
+    assert.notEqual(a[i].glyph,b[i].glyph);
+    assert.notEqual(b[i].glyph,d[i].glyph);
+    assert.notEqual(a[i].y,b[i].y);
+    assert.notEqual(a[i].y,d[i].y);
+  }
+  const single={...node(-100,195,0),y:422};
+  assert.notEqual(separateArchivePlacement(single,390,844,0).size,single.size);
+  assert.notEqual(separateArchivePlacement(single,390,844,SEPARATION_STEPS).y,single.y);
 });

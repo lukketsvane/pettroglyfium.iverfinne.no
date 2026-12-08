@@ -17,6 +17,7 @@ import { VJ_SCENES } from './components/vjScenes';
 import { clamp } from './audio/dspMath';
 import {
   IosStageGestureController,
+  adjustSoundSeparation,
   isBottomCornerPoint,
   type IosGestureAction,
   type TouchPointSample,
@@ -450,7 +451,7 @@ export default function App() {
           engineRef.current?.endScratch();
           break;
         case 'pan2-vertical':
-          setSoundSeparation(s=>clamp(s+action.deltaNormY*1.65,0,1));
+          setSoundSeparation(s=>adjustSoundSeparation(s,action.deltaNormY));
           break;
         case 'pinch-zoom':
           setGestureScale((s) => clamp(s * action.scaleFactor, 0.55, 1.95));

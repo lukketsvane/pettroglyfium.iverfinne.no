@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { KAMMER_CUES,KAMMER_FRAMES,KAMMER_WALKS,makeKammerFrame,getKammerEvent,kammerGlyphIndex } from './kammerkonsertScore';
 import { KAMMER_ANALYSIS } from '../audio/kammerkonsertAnalysis';
+import { IosStageGestureController,adjustSoundSeparation } from '../utils/iosGestures';
+import { NEUTRAL_SEPARATION_STEP,separationFrame,SEPARATION_STEPS } from './archiveSequence';
 
 test('the full measured recording has its own multi-form score',()=>{
   assert.equal(KAMMER_ANALYSIS.eventCount,1988);
@@ -49,4 +51,36 @@ test('separation is a discrete archive step, not continuous animation',()=>{
   const a=makeKammerFrame(259,390,844,5),b=makeKammerFrame(259,390,844,6);
   assert.ok(a.some((n,i)=>n.y!==b[i].y));
   for(let i=0;i<a.length;i++)assert.notEqual(a[i].index,b[i].index);
+});
+
+
+test('two-finger pan changes the actual opening, quiet and climax arrangements in both directions',()=>{
+  if(typeof globalThis.window==='undefined')(globalThis as unknown as {window:typeof globalThis}).window=globalThis;
+  for(const [w,h] of [[390,844],[844,390]]){
+    for(const t of [0,70,220,339]){
+      const original=makeKammerFrame(t,w,h,NEUTRAL_SEPARATION_STEP);
+      let value=.22;
+      const ctrl=new IosStageGestureController({getRect:()=>({left:0,top:0,width:w,height:h}),onAction:a=>{if(a.type==='pan2-vertical')value=adjustSoundSeparation(value,a.deltaNormY);else assert.fail(a.type);}});
+      const pts=(dy:number)=>[{id:1,x:w/2-30,y:h/2+dy},{id:2,x:w/2+30,y:h/2+dy}];
+      ctrl.handleTouchStart(pts(0),100);
+      ctrl.handleTouchMove(pts(5));
+      ctrl.handleTouchMove(pts(35));
+      ctrl.handleTouchEnd(0,200);
+      const compact=makeKammerFrame(t,w,h,separationFrame(value));
+      assert.ok(compact.some((p,i)=>Math.abs(p.x-original[i].x)+Math.abs(p.y-original[i].y)>1));
+      ctrl.handleTouchStart(pts(0),400);
+      ctrl.handleTouchMove(pts(-h*.5));
+      ctrl.handleTouchEnd(0,500);
+      assert.equal(separationFrame(value),SEPARATION_STEPS);
+      const open=makeKammerFrame(t,w,h,separationFrame(value));
+      assert.ok(open.some((p,i)=>Math.abs(p.x-original[i].x)+Math.abs(p.y-original[i].y)>10));
+      assert.equal(open.length,original.length);
+      for(let step=0;step<SEPARATION_STEPS;step++){
+        const a=makeKammerFrame(t,w,h,step),b=makeKammerFrame(t,w,h,step+1);
+        assert.ok(a.some((p,i)=>Math.abs(p.x-b[i].x)+Math.abs(p.y-b[i].y)+Math.abs(p.size-b[i].size)>1e-6),'dead step '+step+' at '+t);
+        for(let i=0;i<a.length;i++)assert.notEqual(a[i].index,b[i].index);
+      }
+      ctrl.dispose();
+    }
+  }
 });
