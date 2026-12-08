@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ARCHIVE_COLLECTIONS } from '../audio/petroglyphLib';
 import { COMPOSITION_MODES, PRELOADED_TRACKS } from '../audio/tracks';
-import { CONFLUENCE_CUES, CONFLUENCE_TRACK_ID, getConfluenceCue } from './confluenceScore';
+import { CONFLUENCE_CUES, CONFLUENCE_DURATION, CONFLUENCE_TRACK_ID, getConfluenceCue, getConfluenceShot } from './confluenceScore';
 import { uprightRotation } from './vjScenes';
 
 test('Confluence cues are ordered, span the song and use real scenes and collections', () => {
@@ -17,7 +17,12 @@ test('Confluence cues are ordered, span the song and use real scenes and collect
     assert.ok(cue.at < track.durationSec);
     assert.ok(scenes.has(cue.composition), `unknown scene ${cue.composition}`);
     assert.ok(collections.has(cue.collection), `unknown collection ${cue.collection}`);
+    if (cue.blackout) continue;
+    assert.ok((cue.energy ?? 1) >= 0.4 && (cue.energy ?? 1) <= 1.6, `energy ${cue.label}`);
+    assert.ok((cue.zoom ?? 1) >= 0.8 && (cue.zoom ?? 1) <= 1.6, `zoom ${cue.label}`);
+    assert.ok((cue.span ?? 0) >= 0 && (cue.span ?? 0) <= 0.8, `span ${cue.label}`);
   }
+  assert.equal(track.durationSec, CONFLUENCE_DURATION);
   assert.ok(CONFLUENCE_CUES.at(-1)?.blackout);
 });
 
@@ -25,8 +30,25 @@ test('getConfluenceCue picks the cue active at a given time', () => {
   assert.equal(getConfluenceCue(0).label, CONFLUENCE_CUES[0].label);
   assert.equal(getConfluenceCue(-5).label, CONFLUENCE_CUES[0].label);
   assert.equal(getConfluenceCue(160.6).blackout, true);
-  assert.equal(getConfluenceCue(161.6).composition, 'tunnel_mandala');
+  assert.equal(getConfluenceCue(162.5).composition, 'tunnel_mandala');
   assert.equal(getConfluenceCue(10_000), CONFLUENCE_CUES.at(-1));
+});
+
+test('getConfluenceShot directs fades, drops, camera moves and energy', () => {
+  assert.equal(getConfluenceShot(0).black, 1);
+  assert.equal(getConfluenceShot(4).black, 0);
+  const fading = getConfluenceShot(11.5).black;
+  assert.ok(fading > 0 && fading < 1);
+  assert.equal(getConfluenceShot(13).black, 1);
+  const drop = getConfluenceShot(67.43);
+  assert.ok(Math.abs(drop.flash - 0.32) < 1e-9);
+  assert.ok(drop.zoom > 1.5);
+  assert.ok(getConfluenceShot(68.5).flash < 0.01);
+  assert.ok(getConfluenceShot(85.9).zoom > getConfluenceShot(84).zoom * 1.4);
+  assert.ok(getConfluenceShot(103).panY > getConfluenceShot(110).panY);
+  assert.equal(getConfluenceShot(100).energy, 1.2);
+  assert.equal(getConfluenceShot(220).energy, 0.7);
+  assert.equal(getConfluenceShot(549).black, 1);
 });
 
 test('uprightRotation keeps glyphs upright with at most a slight tilt', () => {

@@ -18,7 +18,7 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
-import { CONFLUENCE_TRACK_ID, getConfluenceCue } from './confluenceScore';
+import { CONFLUENCE_TRACK_ID, getConfluenceCue, getConfluenceShot } from './confluenceScore';
 import type { ArchivePlacement, ArchiveSceneOverlay } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
@@ -1159,7 +1159,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       st.smoothStereoSpread += (r.stereoSpread - st.smoothStereoSpread) * (1 - Math.exp(-dt * 8));
       st.smoothBassPitch += (r.bassPitch - st.smoothBassPitch) * (1 - Math.exp(-dt * 10));
 
-      const react = st.smoothReactivity;
       const sub = tel.bandEnergies.sub;
       const low = tel.bandEnergies.low;
       const mid = tel.bandEnergies.mid;
@@ -1184,6 +1183,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const currentCollection =
         confluenceCue && (chosenCollection ?? 'all') === 'all' ? confluenceCue.collection : chosenCollection;
       const adaptiveAuto=!counterweightAuto&&!fraktalAuto&&!kammerAuto&&!confluenceCue&&compMode==='auto';
+      const confluenceShot = confluenceCue && (playing || trackTime > 0.2) ? getConfluenceShot(trackTime) : null;
+      const react = st.smoothReactivity * (confluenceShot?.energy ?? 1);
       const adaptiveDirective = adaptiveDirector.step(r, dt, playing, react, activeTrack.id);
 
       // Sync invisible live audio-adaptation attributes onto canvas (~5 Hz, zero React re-renders)
@@ -1204,6 +1205,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           canvas.dataset.counterweightShape = cwCue.shape;
           canvas.dataset.counterweightCueIndex = String(cwEvent.cue);
         }
+        if (confluenceCue) canvas.dataset.confluenceCue = confluenceCue.label;
       }
 
       const totalDur = Math.max(30, getTrackDuration() || activeTrack.durationSec);
@@ -1290,7 +1292,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           st.lastOnsetTime = timeSec;
           st.lineageStep = (st.lineageStep + 1) % 16;
           const kickStride = r.dropImpact > 0.45 ? 4 : r.kickHit > 0.78 ? 2 : 1;
-          st.kickWalkF += kickStride * clamp(cutDensityRef.current, 0.5, 2.0);
+          st.kickWalkF += kickStride * clamp(cutDensityRef.current, 0.5, 2.0) * (confluenceShot?.energy ?? 1);
           if (archive) {
             st.glyphIndex = archive.stepIndex(st.glyphIndex, kickStride, activeTrack.complexityTarget);
           }
@@ -3309,7 +3311,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
       }
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
-      const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95);
+      const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95)*(confluenceShot?.zoom??1);
       liveVoices.read(r,dt,playing,activeTrack.id);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=(fraktalAuto&&getFraktalCue(trackTime).shape==='void')||confluenceBlackout;
@@ -3336,6 +3338,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
         forms=captured.map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
       }else if(silence)sequence.clear();
+      if(confluenceShot&&(confluenceShot.panX||confluenceShot.panY)){
+        const dx=confluenceShot.panX*w,dy=confluenceShot.panY*h;
+        forms=forms.map(f=>({...f,x:f.x+dx,y:f.y+dy}));
+      }
       const byKey = new Map<number, ArchivePlacement>(forms.map((f) => [f.key, f]));
       const onScreen = (n: ArchivePlacement) =>
         n.size >= 0.35 &&
@@ -3455,6 +3461,17 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           ctx.fillText(badge.text, bx, by);
         }
         ctx.restore();
+      }
+
+      if (confluenceShot) {
+        if (confluenceShot.flash > 0.004) {
+          ctx.fillStyle = `rgba(255,255,255,${confluenceShot.flash.toFixed(3)})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+        if (confluenceShot.black > 0.004) {
+          ctx.fillStyle = `rgba(0,0,0,${confluenceShot.black.toFixed(3)})`;
+          ctx.fillRect(0, 0, w, h);
+        }
       }
 
       // 6. Subtle red recording dot in top-right ONLY while actively recording video
