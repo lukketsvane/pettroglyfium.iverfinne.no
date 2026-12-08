@@ -40,12 +40,6 @@ interface Pose {
   collection: V4CollectionId;
 }
 
-interface Pair {
-  from: Pose;
-  to: Pose;
-  delay: number;
-}
-
 export interface CounterweightEventFrame {
   at: number;
   steps: number[];
@@ -112,10 +106,6 @@ export const COUNTERWEIGHT_CUES: readonly CounterweightCue[] = [
 ];
 
 const clamp = (x: number, a = 0, b = 1) => Math.max(a, Math.min(b, x));
-const ease = (x: number) => {
-  const p = clamp(x);
-  return p * p * p * (p * (6 * p - 15) + 10);
-};
 const TAU = 2 * Math.PI;
 
 function cueIndex(t: number): number {
@@ -144,18 +134,10 @@ for (let i = 0; i < rawBytes.length; i += 4) {
   eventMap.set(ms, (eventMap.get(ms) ?? 0) | rawBytes[i + 2]);
 }
 
-// Always ensure cue start/end points exist cleanly in the event timeline
+// Always ensure cue start timestamps exist cleanly in the event timeline (crisp plate cuts — zero sliding/spreading!)
 for (const c of COUNTERWEIGHT_CUES) {
   const startMs = Math.round(c.at * 1000);
   eventMap.set(startMs, eventMap.get(startMs) ?? 0);
-  if (c.blend > 0) {
-    // Insert smooth 30ms choreography ticks during intentional chapter morphs so transitions glide like 35mm cinema!
-    const endMs = Math.round(Math.min(COUNTERWEIGHT_ANALYSIS.duration, c.at + c.blend) * 1000);
-    for (let ms = startMs; ms <= endMs; ms += 32) {
-      if (!eventMap.has(ms)) eventMap.set(ms, 0);
-    }
-    eventMap.set(endMs, eventMap.get(endMs) ?? 0);
-  }
 }
 eventMap.set(Math.round(COUNTERWEIGHT_ANALYSIS.duration * 1000), 0);
 
@@ -164,11 +146,6 @@ export const COUNTERWEIGHT_FRAMES: CounterweightEventFrame[] = [];
 for (const [ms, mask] of Array.from(eventMap).sort((a, b) => a[0] - b[0])) {
   const at = ms / 1000;
   const ci = cueIndex(at);
-  const c = COUNTERWEIGHT_CUES[ci];
-  const progress =
-    ci === 0 || c.blend === 0 || ms >= Math.round((c.at + c.blend) * 1000)
-      ? 1
-      : clamp((at - c.at) / c.blend);
   // Advance ONLY the musical stem(s) that actually fired on this exact 20ms onset!
   for (let b = 0; b < 5; b++) {
     if (mask & (1 << b)) stepCounters[b]++;
@@ -177,7 +154,7 @@ for (const [ms, mask] of Array.from(eventMap).sort((a, b) => a[0] - b[0])) {
     at,
     steps: stepCounters.slice(),
     cue: ci,
-    progress,
+    progress: 1,
     mask,
   });
 }
@@ -590,89 +567,22 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
   return nodes;
 }
 
-function nearestPose(n: Pose, list: Pose[]): Pose | undefined {
-  let best: Pose | undefined;
-  let cost = Infinity;
-  for (const p of list) {
-    const v = (n.x - p.x) ** 2 + (n.y - p.y) ** 2 + 0.15 * (n.size - p.size) ** 2;
-    if (v < cost) {
-      cost = v;
-      best = p;
-    }
-  }
-  return best;
-}
-
 let cachedW = 0;
 let cachedH = 0;
 let cachedLayouts: Pose[][] = [];
-let cachedPairs: Pair[][] = [];
 
 function prepareChoreography(w: number, h: number): void {
   if (w === cachedW && h === cachedH && cachedLayouts.length) return;
   cachedW = w;
   cachedH = h;
   cachedLayouts = [];
-  cachedPairs = [];
 
-  let nextId = 0;
-  for (const cue of COUNTERWEIGHT_CUES) {
-    const prev = cachedLayouts.at(-1) ?? [];
-    const next = buildLayout(cue, w, h);
-    const links: Pair[] = [];
-
-    const candidates: Array<{ i: number; j: number; cost: number }> = [];
-    for (let i = 0; i < prev.length; i++) {
-      for (let j = 0; j < next.length; j++) {
-        const a = prev[i];
-        const b = next[j];
-        candidates.push({
-          i,
-          j,
-          cost: (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + 0.15 * (a.size - b.size) ** 2,
-        });
-      }
-    }
-    candidates.sort((a, b) => a.cost - b.cost || a.i - b.i || a.j - b.j);
-
-    const usedA = new Set<number>();
-    const usedB = new Set<number>();
-    for (const { i, j } of candidates) {
-      if (usedA.has(i) || usedB.has(j)) continue;
-      const a = prev[i];
-      const b = next[j];
-      b.key = a.key;
-      links.push({ from: a, to: b, delay: (a.key % 7) * 0.018 });
-      usedA.add(i);
-      usedB.add(j);
-      if (usedA.size === Math.min(prev.length, next.length)) break;
-    }
-
+  for (let ci = 0; ci < COUNTERWEIGHT_CUES.length; ci++) {
+    const next = buildLayout(COUNTERWEIGHT_CUES[ci], w, h);
     for (let j = 0; j < next.length; j++) {
-      if (usedB.has(j)) continue;
-      const b = next[j];
-      const a = nearestPose(b, prev);
-      b.key = nextId++;
-      links.push({
-        from: { ...b, x: a?.x ?? w * 0.5, y: a?.y ?? h * 0.5, size: 0, rot: 0 },
-        to: b,
-        delay: (b.key % 7) * 0.025,
-      });
+      next[j].key = ci * 64 + j;
     }
-
-    for (let i = 0; i < prev.length; i++) {
-      if (usedA.has(i)) continue;
-      const a = prev[i];
-      const b = nearestPose(a, next);
-      links.push({
-        from: a,
-        to: { ...a, x: b?.x ?? w * 0.5, y: b?.y ?? h * 0.5, size: 0, rot: 0 },
-        delay: (a.key % 7) * 0.02,
-      });
-    }
-
-    cachedLayouts.push(next.sort((a, b) => a.key - b.key));
-    cachedPairs.push(links);
+    cachedLayouts.push(next);
   }
 }
 
@@ -697,69 +607,21 @@ export function makeCounterweightFrame(
 ): CounterweightForm[] {
   prepareChoreography(w, h);
   const frame = getCounterweightEvent(t);
-  let nodes: Pose[];
-  if (frame.progress >= 1) {
-    nodes = cachedLayouts[frame.cue];
-  } else {
-    nodes = [];
-    for (const { from: a, to: b, delay } of cachedPairs[frame.cue]) {
-      const p = ease((frame.progress - delay) / (1 - delay));
-      // Entering forms appear cleanly at full architectural size on their staggered beat (no balloon inflation)
-      if (a.size === 0) {
-        if (p < 0.42) continue;
-        const rp = ease((p - 0.42) / 0.58);
-        nodes.push({
-          ...b,
-          x: a.x + (b.x - a.x) * rp,
-          y: a.y + (b.y - a.y) * rp,
-          size: b.size,
-          rot: 0,
-          flip: b.flip,
-          shade: 255,
-        });
-        continue;
-      }
-      // Departing forms hold full architectural size until their staggered exit beat (no tiny shrinking specks)
-      if (b.size === 0) {
-        if (p >= 0.52) continue;
-        const lp = ease(p / 0.52);
-        nodes.push({
-          ...a,
-          x: a.x + (b.x - a.x) * lp * 0.35,
-          y: a.y + (b.y - a.y) * lp * 0.35,
-          size: a.size,
-          rot: 0,
-          flip: a.flip,
-          shade: 255,
-        });
-        continue;
-      }
-      nodes.push({
-        ...b,
-        x: a.x + (b.x - a.x) * p,
-        y: a.y + (b.y - a.y) * p,
-        size: a.size + (b.size - a.size) * p,
-        rot: 0,
-        flip: p < 0.5 ? a.flip : b.flip,
-        shade: 255,
-      });
-    }
-  }
+  // Direct stationary architectural plates — ZERO sliding, ZERO spreading apart, ZERO resizing!
+  const nodes = cachedLayouts[frame.cue] ?? [];
 
-  return nodes
-    .map((n) => {
-      const separated = separateArchivePlacement(n, w, h, layoutStep);
-      return {
-        ...n,
-        x: separated.x,
-        y: separated.y,
-        size: separated.size,
-        rot: 0 as const,
-        shade: 255 as const,
-        index: counterweightGlyphIndex(n.collection, n.key, frame.steps[n.voice], layoutStep),
-      };
-    })
-    .sort((a, b) => a.key - b.key);
+  return nodes.map((n) => {
+    const separated = separateArchivePlacement(n, w, h, layoutStep);
+    return {
+      ...n,
+      x: separated.x,
+      y: separated.y,
+      size: separated.size,
+      rot: 0 as const,
+      shade: 255 as const,
+      index: counterweightGlyphIndex(n.collection, n.key, frame.steps[n.voice], layoutStep),
+    };
+  });
 }
 
 export function counterweightPlacements(

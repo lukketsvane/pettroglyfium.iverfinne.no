@@ -72,24 +72,22 @@ describe('counterweightScore', () => {
     }
   });
 
-  it('preserves strict upright orientation during smooth chapter blends and razor-sharp smash cuts', () => {
-    // Mid-blend timestamps
-    for (const t of [4.1, 34.4, 57.4, 74.5, 151.0, 235.1]) {
-      const ev = getCounterweightEvent(t);
-      assert.ok(ev.progress > 0 && ev.progress < 1, `expected active blend at ${t}s`);
-      const forms = makeCounterweightFrame(t, 1440, 900);
-      assert.ok(forms.length > 0);
-      for (const f of forms) {
-        assert.equal(f.rot, 0, `mid-blend rot must stay strictly 0 at ${t}s`);
-        assert.equal(f.shade, 255);
+  it('transitions via crisp stationary architectural cuts with zero sliding, spreading, or resizing', () => {
+    // Every cue cuts directly to its exact stationary positions at cue.at and never drifts/spreads afterward
+    for (const cue of COUNTERWEIGHT_CUES) {
+      if (cue.shape === 'void') continue;
+      const atStart = makeCounterweightFrame(cue.at + 0.01, 1440, 900);
+      const later = makeCounterweightFrame(cue.at + 0.5, 1440, 900);
+      const ev = getCounterweightEvent(cue.at + 0.01);
+      assert.equal(ev.progress, 1, `cue "${cue.label}" must snap directly without sliding blend`);
+      assert.equal(atStart.length, later.length, `cue "${cue.label}" must keep stable plate count`);
+      for (let i = 0; i < atStart.length; i++) {
+        assert.equal(atStart[i].x, later[i].x, `x must not slide/spread in cue "${cue.label}"`);
+        assert.equal(atStart[i].y, later[i].y, `y must not slide/spread in cue "${cue.label}"`);
+        assert.equal(atStart[i].size, later[i].size, `size must not animate in cue "${cue.label}"`);
+        assert.equal(atStart[i].rot, 0);
+        assert.equal(atStart[i].shade, 255);
       }
-    }
-
-    // Instant smash cuts (blend === 0) reach progress === 1 immediately
-    for (const t of [28.0, 104.0, 193.0, 242.0]) {
-      const ev = getCounterweightEvent(t);
-      assert.equal(ev.progress, 1, `smash-cut at ${t}s should snap cleanly`);
-      assert.ok(makeCounterweightFrame(t, 1440, 900).length > 0);
     }
   });
 
