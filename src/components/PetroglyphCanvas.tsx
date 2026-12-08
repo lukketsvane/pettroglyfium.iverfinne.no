@@ -18,7 +18,18 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
-import { CONFLUENCE_TRACK_ID, getConfluenceCue, getConfluenceShot } from './confluenceScore';
+import { COLLECTION_BLIND_SCENES, CONFLUENCE_TRACK_ID, getConfluenceCue, getConfluenceShot } from './confluenceScore';
+
+const SQUARE_STAGE =
+  typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);
+const SQUARE_STAGE_STYLE: React.CSSProperties = {
+  inset: 'auto',
+  top: '50%',
+  left: '50%',
+  width: 'min(100vw, 100vh)',
+  height: 'min(100vw, 100vh)',
+  transform: 'translate(-50%, -50%)',
+};
 import type { ArchivePlacement, ArchiveSceneOverlay } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
@@ -682,6 +693,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     smoothStereoSpread: 0.22,
     smoothBassPitch: 0.35,
     autoSceneOffset: 0,
+    confluenceCueAt: -1,
+    confluenceKicks: 0,
+    confluenceBlinkUntil: 0,
     lastAutoCutTime: 0,
     strands: buildMineralStrands(92),
     ghostSlots: buildGhostChorusSlots(),
@@ -1185,6 +1199,11 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const adaptiveAuto=!counterweightAuto&&!fraktalAuto&&!kammerAuto&&!confluenceCue&&compMode==='auto';
       const confluenceShot = confluenceCue && (playing || trackTime > 0.2) ? getConfluenceShot(trackTime) : null;
       const react = st.smoothReactivity * (confluenceShot?.energy ?? 1);
+      const confluenceSplit = confluenceShot && confluenceCue?.split ? confluenceCue.split : null;
+      if (confluenceCue && st.confluenceCueAt !== confluenceCue.at) {
+        st.confluenceCueAt = confluenceCue.at;
+        st.confluenceKicks = 0;
+      }
       const adaptiveDirective = adaptiveDirector.step(r, dt, playing, react, activeTrack.id);
 
       // Sync invisible live audio-adaptation attributes onto canvas (~5 Hz, zero React re-renders)
@@ -1221,7 +1240,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const activeLookId: PetroglyphLookId =
         manualLook !== null
           ? manualLook
-          : counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto || confluenceCue
+          : confluenceCue
+          ? confluenceCue.look ?? 'void'
+          : counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto
           ? 'void'
           : playing || trackTime > 0.2
           ? sceneCue.look
@@ -1293,6 +1314,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           st.lineageStep = (st.lineageStep + 1) % 16;
           const kickStride = r.dropImpact > 0.45 ? 4 : r.kickHit > 0.78 ? 2 : 1;
           st.kickWalkF += kickStride * clamp(cutDensityRef.current, 0.5, 2.0) * (confluenceShot?.energy ?? 1);
+          if (confluenceCue) {
+            st.confluenceKicks += 1;
+            if (confluenceCue.strobe) st.confluenceBlinkUntil = timeSec + 0.07;
+          }
           if (archive) {
             st.glyphIndex = archive.stepIndex(st.glyphIndex, kickStride, activeTrack.complexityTarget);
           }
@@ -1404,6 +1429,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       captured=[];
       activeOverlays = { edges: [], badges: [] };
       captureScale=dpr;
+      let splitIndex = 0;
+      let splitCount = 0;
 
       // Backdrop & composited carvings are rendered once right before drawing final `forms`.
 
@@ -1470,6 +1497,16 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           });
         };
 
+        const nnWalkBase = nnWalkState;
+        const runScene = (
+          activeComp: PetroglyphSceneComposition,
+          currentCollection: ArchiveCollectionId,
+          w: number,
+          h: number
+        ) => {
+        const minDim = Math.min(w, h);
+        const nnWalkState: NnWalkMotionState = { ...nnWalkBase, activeCollection: currentCollection };
+        const first = captured.length;
         if(counterweightAuto||fraktalAuto||kammerAuto||confluenceBlackout) {
         } else if (activeComp === 'adaptive_ensemble') {
           drawAdaptiveEnsembleScene(
@@ -3301,6 +3338,28 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             );
           }
         }
+        if (confluenceCue && currentCollection !== 'all' && COLLECTION_BLIND_SCENES.has(activeComp)) {
+          for (let i = first; i < captured.length; i++) {
+            const n = captured[i];
+            captured[i] = {
+              ...n,
+              glyph: archive.getGlyph(archive.resolveInCollection(n.glyph.archiveIndex ?? i, currentCollection)),
+            };
+          }
+        }
+        };
+        if (confluenceSplit) {
+          const rightCollection =
+            (chosenCollection ?? 'all') === 'all' ? confluenceSplit.collection : currentCollection;
+          if (confluenceSplit.solo !== 'right') runScene(activeComp, currentCollection, w / 2, h);
+          splitIndex = captured.length;
+          if (!confluenceSplit.mirror && confluenceSplit.solo !== 'left') {
+            runScene(confluenceSplit.composition ?? activeComp, rightCollection, w / 2, h);
+          }
+          activeOverlays = { edges: [], badges: [] };
+        } else {
+          runScene(activeComp, currentCollection, w, h);
+        }
         ctx.restore(); // End stereo binaural parallax layer
       }
 
@@ -3311,7 +3370,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
       }
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
-      const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95)*(confluenceShot?.zoom??1);
+      const jumpSteps=confluenceShot?confluenceCue?.jump:undefined;
+      const jumpZoom=jumpSteps?jumpSteps[Math.floor(st.confluenceKicks/(confluenceCue?.jumpEvery??2))%jumpSteps.length]:1;
+      const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95)*(confluenceShot?.zoom??1)*jumpZoom;
       liveVoices.read(r,dt,playing,activeTrack.id);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=(fraktalAuto&&getFraktalCue(trackTime).shape==='void')||confluenceBlackout;
@@ -3336,9 +3397,21 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(archive&&!silence){
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
-        forms=captured.map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+        if(confluenceSplit){
+          const half=w/2,dx=(confluenceShot?.panX??0)*half,dy=(confluenceShot?.panY??0)*h;
+          const panel=(list:ArchivePlacement[],offset:number,sign:number)=>list.map(n=>{
+            const f=cameraPlacement(separateArchivePlacement(n,half,h,layout),half,h,zoom);
+            return {...f,x:f.x+offset+dx*sign,y:f.y+dy};
+          });
+          const left=panel(captured.slice(0,splitIndex),0,1);
+          const right=confluenceSplit.mirror
+            ? left.map(f=>({...f,key:f.key+100000,x:w-f.x,rot:-f.rot,flip:!f.flip}))
+            : panel(captured.slice(splitIndex),half,-1);
+          splitCount=left.length;
+          forms=[...left,...right];
+        }else forms=captured.map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
       }else if(silence)sequence.clear();
-      if(confluenceShot&&(confluenceShot.panX||confluenceShot.panY)){
+      if(!confluenceSplit&&confluenceShot&&(confluenceShot.panX||confluenceShot.panY)){
         const dx=confluenceShot.panX*w,dy=confluenceShot.panY*h;
         forms=forms.map(f=>({...f,x:f.x+dx,y:f.y+dy}));
       }
@@ -3422,8 +3495,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
 
       // 2. Render pure archive carvings (hollow contour or solid/composited print)
-      for (const n of forms) {
-        if (!onScreen(n)) continue;
+      const drawForm = (n: ArchivePlacement) => {
         const shade = n.shade ?? 255;
         if (n.hollow) {
           drawHollowCompositedGlyph(
@@ -3443,6 +3515,24 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         } else {
           drawLookCompositedGlyph(n.glyph, n.x, n.y, n.size, n.rot, n.flip, look, shade);
         }
+      };
+      if (confluenceSplit) {
+        const half = w / 2;
+        const gap = Math.max(2, w * 0.006);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, half - gap / 2, h);
+        ctx.clip();
+        for (let i = 0; i < splitCount; i++) if (onScreen(forms[i])) drawForm(forms[i]);
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(half + gap / 2, 0, half - gap / 2, h);
+        ctx.clip();
+        for (let i = splitCount; i < forms.length; i++) if (onScreen(forms[i])) drawForm(forms[i]);
+        ctx.restore();
+      } else {
+        for (const n of forms) if (onScreen(n)) drawForm(n);
       }
 
       // 3. Render hub node badges on top
@@ -3465,12 +3555,23 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       if (confluenceShot) {
         if (confluenceShot.flash > 0.004) {
-          ctx.fillStyle = `rgba(255,255,255,${confluenceShot.flash.toFixed(3)})`;
+          ctx.fillStyle = `rgba(${look.isLightPaper ? '0,0,0' : '255,255,255'},${confluenceShot.flash.toFixed(3)})`;
           ctx.fillRect(0, 0, w, h);
         }
-        if (confluenceShot.black > 0.004) {
-          ctx.fillStyle = `rgba(0,0,0,${confluenceShot.black.toFixed(3)})`;
+        const black = timeSec < st.confluenceBlinkUntil ? 1 : confluenceShot.black;
+        if (black > 0.004) {
+          ctx.fillStyle = `rgba(0,0,0,${black.toFixed(3)})`;
           ctx.fillRect(0, 0, w, h);
+        }
+        if (confluenceShot.iris < 0.999) {
+          const cx = confluenceShot.irisX * w;
+          const cy = confluenceShot.irisY * h;
+          const reach = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
+          ctx.fillStyle = '#000000';
+          ctx.beginPath();
+          ctx.rect(0, 0, w, h);
+          ctx.arc(cx, cy, Math.max(0, confluenceShot.iris * reach), 0, Math.PI * 2, true);
+          ctx.fill('evenodd');
         }
       }
 
@@ -3519,6 +3620,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       data-look={renderedLook}
       data-composition={renderedComp}
       className="ios-touch-stage fixed inset-0 block h-full w-full cursor-pointer select-none"
+      style={SQUARE_STAGE ? SQUARE_STAGE_STYLE : undefined}
       aria-label={`Petroglyph visualizer stage displaying ${PETROGLYPH_LOOKS[renderedLook].label} in ${renderedComp} composition (${activeCollection} collection)`}
     />
   );

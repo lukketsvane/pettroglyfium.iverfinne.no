@@ -20,7 +20,12 @@ test('Confluence cues are ordered, span the song and use real scenes and collect
     if (cue.blackout) continue;
     assert.ok((cue.energy ?? 1) >= 0.4 && (cue.energy ?? 1) <= 1.6, `energy ${cue.label}`);
     assert.ok((cue.zoom ?? 1) >= 0.8 && (cue.zoom ?? 1) <= 1.6, `zoom ${cue.label}`);
-    assert.ok((cue.span ?? 0) >= 0 && (cue.span ?? 0) <= 0.8, `span ${cue.label}`);
+    assert.ok((cue.span ?? 0) >= 0 && (cue.span ?? 0) <= 0.9, `span ${cue.label}`);
+    if (cue.split) {
+      assert.ok(collections.has(cue.split.collection), `split collection ${cue.label}`);
+      if (cue.split.composition) assert.ok(scenes.has(cue.split.composition), `split scene ${cue.label}`);
+    }
+    for (const z of cue.jump ?? []) assert.ok(z >= 0.8 && z <= 2, `jump ${cue.label}`);
   }
   assert.equal(track.durationSec, CONFLUENCE_DURATION);
   assert.ok(CONFLUENCE_CUES.at(-1)?.blackout);
@@ -34,21 +39,38 @@ test('getConfluenceCue picks the cue active at a given time', () => {
   assert.equal(getConfluenceCue(10_000), CONFLUENCE_CUES.at(-1));
 });
 
-test('getConfluenceShot directs fades, drops, camera moves and energy', () => {
-  assert.equal(getConfluenceShot(0).black, 1);
+test('getConfluenceShot directs fades, irises, drops, camera moves and energy', () => {
+  assert.equal(getConfluenceShot(0).iris, 0);
+  assert.equal(getConfluenceShot(1).irisX, 0.25);
+  assert.equal(getConfluenceShot(4).iris, 1);
   assert.equal(getConfluenceShot(4).black, 0);
   const fading = getConfluenceShot(11.5).black;
   assert.ok(fading > 0 && fading < 1);
   assert.equal(getConfluenceShot(13).black, 1);
   const drop = getConfluenceShot(67.43);
-  assert.ok(Math.abs(drop.flash - 0.32) < 1e-9);
+  assert.ok(Math.abs(drop.flash - 0.4) < 1e-9);
   assert.ok(drop.zoom > 1.5);
   assert.ok(getConfluenceShot(68.5).flash < 0.01);
   assert.ok(getConfluenceShot(85.9).zoom > getConfluenceShot(84).zoom * 1.4);
   assert.ok(getConfluenceShot(103).panY > getConfluenceShot(110).panY);
+  assert.ok(getConfluenceShot(44).panX > getConfluenceShot(36).panX);
   assert.equal(getConfluenceShot(100).energy, 1.2);
   assert.equal(getConfluenceShot(220).energy, 0.7);
+  const closing = getConfluenceShot(545);
+  assert.ok(closing.iris > 0 && closing.iris < 1);
+  assert.equal(closing.irisX, 0.75);
   assert.equal(getConfluenceShot(549).black, 1);
+});
+
+test('Confluence programme splits, mirrors and turns to paper where the music asks for it', () => {
+  assert.equal(getConfluenceCue(1).split?.solo, 'left');
+  assert.equal(getConfluenceCue(20).split?.solo, 'right');
+  assert.ok(getConfluenceCue(40).split && !getConfluenceCue(70).split);
+  assert.equal(getConfluenceCue(230).look, 'paper');
+  assert.equal(getConfluenceCue(290).look, undefined);
+  assert.equal(getConfluenceCue(443).split?.mirror, true);
+  assert.ok(getConfluenceCue(483).strobe);
+  assert.ok(CONFLUENCE_CUES.filter((c) => c.jump).length >= 15);
 });
 
 test('uprightRotation keeps glyphs upright with at most a slight tilt', () => {
