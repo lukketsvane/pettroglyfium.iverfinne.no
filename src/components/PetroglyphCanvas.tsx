@@ -10,7 +10,9 @@ import type {
 } from '../types/mastering';
 import { PETROGLYPH_LOOKS, type PetroglyphLookSpec } from '../audio/tracks';
 import {
+  NN_WALK_FAMILIES,
   loadPetroglyphArchive,
+  type ArchiveCollectionId,
   type BuiltGlyph,
   type PetroglyphArchive,
 } from '../audio/petroglyphLib';
@@ -30,12 +32,18 @@ import {
   drawTunnelMandala,
 } from './nordicArchetypes';
 import {
+  drawNnCeremonialTapestryScene,
   drawNnContactSheetScene,
+  drawNnCrossCorpusScene,
   drawNnEchoTrailScene,
+  drawNnGlobalAtlasScene,
   drawNnKaleidoscopeScene,
   drawNnMonolithScene,
+  drawNnMosaicBodyScene,
   drawNnQuadFamiliesScene,
+  drawNnSacredClustersScene,
   drawNnTotemPillarScene,
+  drawNnTwinVortexScene,
   type NnWalkMotionState,
 } from './nnWalkScenes';
 
@@ -44,6 +52,7 @@ interface PetroglyphCanvasProps {
   scoredTrack?: boolean;
   lookOverride: PetroglyphLookId | null;
   composition: PetroglyphComposition;
+  activeCollection?: ArchiveCollectionId;
   params: MasteringParams;
   bypassed: boolean;
   isPlaying: boolean;
@@ -555,6 +564,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   scoredTrack = false,
   lookOverride,
   composition,
+  activeCollection = 'all',
   params,
   bypassed,
   isPlaying,
@@ -578,6 +588,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const archiveRef = useRef<PetroglyphArchive | null>(null);
   const [archiveCount, setArchiveCount] = useState<number>(0);
+  const [v4Count, setV4Count] = useState<number>(0);
   const [renderedLook, setRenderedLook] = useState<PetroglyphLookId>(
     lookOverride ?? track.defaultLook
   );
@@ -590,6 +601,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     scoredTrack,
     lookOverride,
     composition,
+    activeCollection,
     params,
     bypassed,
     isPlaying,
@@ -608,6 +620,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     scoredTrack,
     lookOverride,
     composition,
+    activeCollection,
     params,
     bypassed,
     isPlaying,
@@ -683,7 +696,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     if (gestureSeedBump <= 0) return;
     const st = stateRef.current;
     st.lineageStep = (st.lineageStep + 1) % 10;
-    st.familyIndex = (st.familyIndex + 1) % 5;
+    st.familyIndex = (st.familyIndex + 1) % NN_WALK_FAMILIES.length;
     st.kickWalkF += 24;
     st.melodyWalkF += 32;
     const archive = archiveRef.current;
@@ -704,6 +717,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         const seedIdx = Math.floor(propsRef.current.track.glyphRegionStart * archive.count);
         stateRef.current.glyphIndex = archive.stepIndex(seedIdx, 2, 0.74);
         setArchiveCount(archive.count);
+        setV4Count(archive.hasV4Collections ? Math.max(0, archive.count - archive.baseCount) : 0);
       })
       .catch(() => {});
     return () => {
@@ -787,7 +801,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         strokeBoost?: number;
       }
     ) => {
-      if (alpha <= 0.01 || size <= 3) return;
+      if (alpha <= 0.01 || size <= 2) return;
       const bounds=getGlyphBounds(glyph);
       if(bounds){
         const matrix=ctx.getTransform();
@@ -796,8 +810,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         const k=size/100;
         const bx=(bounds[0]-50)*k*(opts.flipX?-1:1),by=(bounds[1]-50)*k*(opts.flipY?-1:1);
         const px=cx+bx*Math.cos(rot)-by*Math.sin(rot),py=cy+bx*Math.sin(rot)+by*Math.cos(rot);
-        const rgb=(opts.customInkRgb??look.ink).split(',').map(Number);
-        const shade=Math.max(0,Math.min(255,Math.round((rgb[0]+rgb[1]+rgb[2])/3*alpha)));
+        // 100% pure white visibility everywhere on obsidian black
+        const shade=255;
         emit({key:captured.length,glyph,x:(matrix.a*px+matrix.c*py+matrix.e)/captureScale,y:(matrix.b*px+matrix.d*py+matrix.f)/captureScale,size:bounds[2]*k,rot:rotation+Math.atan2(matrix.b,matrix.a),flip,shade});
       }
     };
@@ -825,6 +839,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         activeComp === 'nn_contact_sheet' ||
         activeComp === 'nn_totem_pillar' ||
         activeComp === 'nn_quad_families' ||
+        activeComp === 'nn_mosaic_body' ||
+        activeComp === 'nn_sacred_clusters' ||
+        activeComp === 'nn_twin_vortex' ||
+        activeComp === 'nn_ceremonial_tapestry' ||
+        activeComp === 'nn_cross_corpus' ||
+        activeComp === 'nn_global_atlas' ||
         activeComp === 'fractal_spiral' ||
         activeComp === 'tunnel_mandala' ||
         activeComp === 'radial_ring' ||
@@ -1044,6 +1064,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         scoredTrack: useScore,
         lookOverride: manualLook,
         composition: compMode,
+        activeCollection: currentCollection,
         params: mParams,
         bypassed: isBypassed,
         isPlaying: playing,
@@ -1178,9 +1199,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             st.xrayReveal = 1.0;
           }
 
-          // Shift morphological family across Humans -> Animals -> Boats -> Symbols -> Hybrids on drops or 16 kicks
+          // Shift morphological family across all 7 v4 families on drops or 16 kicks
           if (r.dropImpact > 0.52 || (r.kickCount > 0 && r.kickCount % 16 === 0)) {
-            st.familyIndex = (st.familyIndex + 1) % 5;
+            st.familyIndex = (st.familyIndex + 1) % NN_WALK_FAMILIES.length;
           }
 
           // Phrase-locked auto-choreography: advance chapter cleanly on drops or 32-beat phrases
@@ -1270,6 +1291,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         stereoPan: st.smoothStereoPan,
         stereoSpread: st.smoothStereoSpread,
         bassPitch: st.smoothBassPitch,
+        activeCollection: currentCollection,
       };
 
       const look = PETROGLYPH_LOOKS[activeLookId];
@@ -1373,7 +1395,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
         if(adaptiveAuto||fraktalAuto||kammerAuto) {
         } else if (isVjScene(activeComp)) {
-          drawVjScene(ctx, activeComp, w, h, archive, 0, 0, st.familyIndex, effectiveUserScale,emit);
+          drawVjScene(ctx, activeComp, w, h, archive, 0, 0, st.familyIndex, effectiveUserScale, emit, currentCollection);
         } else if (
           activeComp === 'nn_monolith' ||
           activeComp === 'ritual_halo' ||
@@ -1436,6 +1458,72 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           );
         } else if (activeComp === 'nn_quad_families') {
           drawNnQuadFamiliesScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_mosaic_body') {
+          drawNnMosaicBodyScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_sacred_clusters') {
+          drawNnSacredClustersScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_twin_vortex') {
+          drawNnTwinVortexScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_ceremonial_tapestry') {
+          drawNnCeremonialTapestryScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_cross_corpus') {
+          drawNnCrossCorpusScene(
+            w,
+            h,
+            minDim,
+            archive,
+            nnWalkState,
+            effectiveUserScale,
+            drawSolidArchival,
+            drawHollowArchival
+          );
+        } else if (activeComp === 'nn_global_atlas') {
+          drawNnGlobalAtlasScene(
             w,
             h,
             minDim,
@@ -3125,24 +3213,29 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const silence=fraktalAuto&&getFraktalCue(trackTime).shape==='void';
       let forms:ArchivePlacement[]=[];
       if(archive&&kammerAuto){
-        forms=kammerPlacements(archive,trackTime,w,h,layout).map(n=>cameraPlacement(n,w,h,zoom));
+        forms=kammerPlacements(archive,trackTime,w,h,layout).map((n,idx)=>{
+          const mapped=currentCollection!=='all'&&typeof archive.resolveInCollection==='function'
+            ? {...n,glyph:archive.getGlyph(archive.resolveInCollection(n.glyph.archiveIndex??idx,currentCollection))}
+            : n;
+          return cameraPlacement(mapped,w,h,zoom);
+        });
       }else if(archive&&!silence){
-        const scope=(fraktalAuto?'fraktal':adaptiveAuto?'adaptive':activeComp)+':'+activeTrack.id+':'+w+':'+h;
+        const scope=(fraktalAuto?'fraktal':adaptiveAuto?'adaptive':activeComp)+':'+currentCollection+':'+activeTrack.id+':'+w+':'+h;
         forms=sequence.frame(archive,scope,cursors,layout,fraktalAuto,at=>{
           let proposal:ArchivePlacement[];
           if(!fraktalAuto){
-            proposal=adaptiveAuto?makeSoundBodies(archive,captured,structure,voices,w,h,0,1,react,false):captured;
+            proposal=adaptiveAuto?makeSoundBodies(archive,captured,structure,voices,w,h,0,1,react,false,currentCollection):captured;
           }else{
             const scored:ArchivePlacement[]=[];
             drawFraktalScore(ctx,w,h,archive,at,1,react,n=>scored.push(n));
-            proposal=makeSoundBodies(archive,scored,measuredSoundStructure(at),measuredSoundVoices(at),w,h,0,1,react,true);
+            proposal=makeSoundBodies(archive,scored,measuredSoundStructure(at),measuredSoundVoices(at),w,h,0,1,react,true,currentCollection);
           }
           return proposal.map(n=>separateArchivePlacement(n,w,h,layout));
-        }).map(n=>cameraPlacement(n,w,h,zoom));
+        },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(silence)sequence.clear();
       for(const n of forms){
         if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
-        drawGlyph(ctx,n.glyph,n.x,n.y,n.size,n.rot,n.flip,n.shade);
+        drawGlyph(ctx,n.glyph,n.x,n.y,n.size,n.rot,n.flip,255);
       }
 
       // 6. Subtle red recording dot in top-right ONLY while actively recording video
@@ -3184,10 +3277,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       data-testid="petroglyph-canvas"
       data-archive-loaded={archiveCount > 0 ? 'true' : 'false'}
       data-carving-count={archiveCount}
+      data-v4-loaded={v4Count > 0 ? 'true' : 'false'}
+      data-v4-count={v4Count}
+      data-active-collection={activeCollection}
       data-look={renderedLook}
       data-composition={renderedComp}
       className="ios-touch-stage fixed inset-0 block h-full w-full cursor-pointer select-none"
-      aria-label={`Petroglyph visualizer stage displaying ${PETROGLYPH_LOOKS[renderedLook].label} in ${renderedComp} composition`}
+      aria-label={`Petroglyph visualizer stage displaying ${PETROGLYPH_LOOKS[renderedLook].label} in ${renderedComp} composition (${activeCollection} collection)`}
     />
   );
 };

@@ -1,7 +1,15 @@
-import type { BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
+import type {
+  ArchiveCollectionId,
+  BuiltGlyph,
+  NnWalkFamily,
+  PetroglyphArchive,
+  V4CollectionId,
+} from '../audio/petroglyphLib';
 import { NN_WALK_FAMILIES } from '../audio/petroglyphLib';
 import type { LiveTelemetry } from '../types/mastering';
 import { clamp } from '../audio/dspMath';
+
+const PURE_WHITE = '255,255,255';
 
 export interface NnWalkMotionState {
   rhythm: LiveTelemetry['rhythm'];
@@ -28,7 +36,7 @@ export interface NnWalkMotionState {
   snareFlip: boolean;
   /** Musical hollow X-ray outline reveal (0..1) triggered on crisp snare cracks & drops */
   xrayReveal: number;
-  /** Active morphological family anchor index (0..4: humans -> animals -> boats -> symbols -> hybrids) */
+  /** Active morphological family anchor index (0..6 across all 7 v4 families) */
   familyIndex: number;
   /** Smooth stereo pan (-1..+1) for subtle spatial parallax */
   stereoPan: number;
@@ -36,6 +44,8 @@ export interface NnWalkMotionState {
   stereoSpread: number;
   /** Smoothed bass pitch centroid (0..1) steering relief depth strata */
   bassPitch: number;
+  /** Active v4 collection filter ('all' uses all 7 v4 families + base archive) */
+  activeCollection?: ArchiveCollectionId;
 }
 
 export type DrawSolidGlyphFn = (
@@ -62,19 +72,298 @@ export type DrawHollowGlyphFn = (
   flipX?: boolean
 ) => void;
 
-function pickFamilyAnchor(archive: PetroglyphArchive, familyIndex: number): number {
+function pickActiveFamily(familyIndex: number): NnWalkFamily {
   const len = NN_WALK_FAMILIES.length;
-  const family = NN_WALK_FAMILIES[((familyIndex % len) + len) % len];
-  return archive.getFamilyStart(family);
+  return NN_WALK_FAMILIES[((familyIndex % len) + len) % len];
 }
 
-/**
- * Signature NN-Walk Scene 1: OBSIDIAN RELIEF MONOLITH (Zero Fake Drift!)
- * - Hero advances ONLY on real Kick onsets + vocal/melody movement — freezes dead still when rhythm stops!
- * - 6 linocut-cutout relief plates behind the hero shift strictly with Bass pitch & Stereo pan.
- * - Bilateral Rorschach twin shadows open symmetrically ONLY while vocals/stereo width sound.
- * - Snare cracks & drops momentarily reveal the hollow rock-engraving X-ray inside (ZERO scale pulse!).
- */
+function pickFamilyGlyph(
+  archive: PetroglyphArchive,
+  family: NnWalkFamily,
+  walkPos: number,
+  activeCollection: ArchiveCollectionId = 'all'
+): BuiltGlyph {
+  if (activeCollection !== 'all' && typeof archive.getCollectionGlyph === 'function') {
+    return archive.getCollectionGlyph(activeCollection, walkPos);
+  }
+  if (typeof archive.getFamilyWalkGlyph === 'function' && archive.hasV4Collections) {
+    return archive.getFamilyWalkGlyph(family, walkPos);
+  }
+  return archive.getWalkGlyph(archive.getFamilyStart(family) + walkPos);
+}
+
+function pickCollectionGlyph(
+  archive: PetroglyphArchive,
+  collection: V4CollectionId,
+  walkPos: number,
+  activeCollection: ArchiveCollectionId = 'all'
+): BuiltGlyph {
+  const target: ArchiveCollectionId = activeCollection !== 'all' ? activeCollection : collection;
+  if (typeof archive.getCollectionGlyph === 'function') {
+    return archive.getCollectionGlyph(target, walkPos);
+  }
+  const fallbackFamily: NnWalkFamily =
+    collection === 'ships'
+      ? 'boats'
+      : collection === 'entire_corpus_highlight'
+      ? 'highlight'
+      : collection === 'cross_corpus_matches'
+      ? 'hybrids'
+      : collection;
+  return archive.getWalkGlyph(archive.getFamilyStart(fallbackFamily) + walkPos);
+}
+
+function pickCrossCorpusPairSafe(
+  archive: PetroglyphArchive,
+  pairIndex: number,
+  activeCollection: ArchiveCollectionId = 'all'
+): [BuiltGlyph, BuiltGlyph] {
+  if (
+    activeCollection === 'all' ||
+    activeCollection === 'cross_corpus_matches'
+  ) {
+    if (typeof archive.getCrossCorpusPair === 'function') {
+      return archive.getCrossCorpusPair(pairIndex);
+    }
+  }
+  return [
+    pickCollectionGlyph(archive, 'humans', pairIndex * 2, activeCollection),
+    pickCollectionGlyph(archive, 'new_global', pairIndex * 2 + 1, activeCollection),
+  ];
+}
+
+const glyphSubstantialCache = new WeakMap<BuiltGlyph, boolean>();
+
+function isSubstantialGlyph(glyph: BuiltGlyph): boolean {
+  const cached = glyphSubstantialCache.get(glyph);
+  if (cached !== undefined) return cached;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let totalPts = 0;
+  for (const c of glyph.contours) {
+    totalPts += c.length / 2;
+    for (let i = 0; i < c.length; i += 2) {
+      const x = c[i];
+      const y = c[i + 1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    glyphSubstantialCache.set(glyph, false);
+    return false;
+  }
+  const bw = Math.max(1, maxX - minX);
+  const bh = Math.max(1, maxY - minY);
+  const ratio = Math.min(bw, bh) / Math.max(bw, bh);
+  // Reject razor-thin needles/fragments so hero friezes, rosettes, and tapestries stay bold & legible
+  const ok = totalPts >= 14 && ratio >= 0.24 && Math.max(bw, bh) >= 34;
+  glyphSubstantialCache.set(glyph, ok);
+  return ok;
+}
+
+function pickBoldCollectionGlyph(
+  archive: PetroglyphArchive,
+  collection: V4CollectionId,
+  walkPos: number,
+  activeCollection: ArchiveCollectionId = 'all'
+): BuiltGlyph {
+  const first = pickCollectionGlyph(archive, collection, walkPos, activeCollection);
+  if (isSubstantialGlyph(first)) return first;
+  for (let probe = 1; probe <= 14; probe++) {
+    const cand = pickCollectionGlyph(archive, collection, walkPos + probe * 3, activeCollection);
+    if (isSubstantialGlyph(cand)) return cand;
+  }
+  return first;
+}
+
+// ============================================================================
+// Pure deterministic contour point-in-polygon sampler for Macro-Glyph Mosaic
+// ============================================================================
+
+interface MosaicCell {
+  /** Offset from hero center normalized by hero max dimension (-0.5..+0.5) */
+  u: number;
+  v: number;
+  /** Normalized bounding-box coordinates (0..1) for anatomical family mapping */
+  nx: number;
+  ny: number;
+  row: number;
+  col: number;
+}
+
+const mosaicCache = new WeakMap<BuiltGlyph, MosaicCell[]>();
+
+function isPointInsideContours(contours: number[][], px: number, py: number): boolean {
+  let inside = false;
+  for (let c = 0; c < contours.length; c++) {
+    const pts = contours[c];
+    const n = pts.length;
+    if (n < 6) continue;
+    let x1 = pts[n - 2];
+    let y1 = pts[n - 1];
+    for (let i = 0; i < n; i += 2) {
+      const x2 = pts[i];
+      const y2 = pts[i + 1];
+      if ((y1 > py) !== (y2 > py)) {
+        const xIntersect = x1 + ((py - y1) * (x2 - x1)) / (y2 - y1);
+        if (px < xIntersect) inside = !inside;
+      }
+      x1 = x2;
+      y1 = y2;
+    }
+  }
+  return inside;
+}
+
+function distSqToContours(contours: number[][], px: number, py: number): number {
+  let best = Infinity;
+  for (let c = 0; c < contours.length; c++) {
+    const pts = contours[c];
+    const n = pts.length;
+    if (n < 4) continue;
+    let x1 = pts[n - 2];
+    let y1 = pts[n - 1];
+    for (let i = 0; i < n; i += 2) {
+      const x2 = pts[i];
+      const y2 = pts[i + 1];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+      let t = 0;
+      if (lenSq > 1e-6) {
+        t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+      }
+      const cx = x1 + dx * t - px;
+      const cy = y1 + dy * t - py;
+      const dSq = cx * cx + cy * cy;
+      if (dSq < best) best = dSq;
+      x1 = x2;
+      y1 = y2;
+    }
+  }
+  return best;
+}
+
+function getMosaicCells(glyph: BuiltGlyph): MosaicCell[] {
+  const cached = mosaicCache.get(glyph);
+  if (cached) return cached;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const contour of glyph.contours) {
+    for (let i = 0; i < contour.length; i += 2) {
+      const x = contour[i];
+      const y = contour[i + 1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+
+  if (!Number.isFinite(minX)) {
+    const empty: MosaicCell[] = [];
+    mosaicCache.set(glyph, empty);
+    return empty;
+  }
+
+  const bw = Math.max(1, maxX - minX);
+  const bh = Math.max(1, maxY - minY);
+  const maxDim = Math.max(bw, bh);
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+
+  const gridN = 20;
+  const step = maxDim / gridN;
+  const cols = Math.max(1, Math.round(bw / step));
+  const rows = Math.max(1, Math.round(bh / step));
+  const strokeTolSq = (step * 0.36) * (step * 0.36);
+
+  const cells: MosaicCell[] = [];
+  for (let row = 0; row < rows; row++) {
+    const gy = minY + (row + 0.5) * (bh / rows);
+    for (let col = 0; col < cols; col++) {
+      const gx = minX + (col + 0.5) * (bw / cols);
+      const hit =
+        isPointInsideContours(glyph.contours, gx, gy) ||
+        distSqToContours(glyph.contours, gx, gy) <= strokeTolSq;
+      if (hit) {
+        cells.push({
+          u: (gx - cx) / maxDim,
+          v: (gy - cy) / maxDim,
+          nx: (gx - minX) / bw,
+          ny: (gy - minY) / bh,
+          row,
+          col,
+        });
+      }
+    }
+  }
+
+  mosaicCache.set(glyph, cells);
+  return cells;
+}
+
+function getGlyphAspect(glyph: BuiltGlyph): { bw: number; bh: number; ratio: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of glyph.contours) {
+    for (let i = 0; i < c.length; i += 2) {
+      if (c[i] < minX) minX = c[i];
+      if (c[i] > maxX) maxX = c[i];
+      if (c[i + 1] < minY) minY = c[i + 1];
+      if (c[i + 1] > maxY) maxY = c[i + 1];
+    }
+  }
+  const bw = Number.isFinite(minX) ? Math.max(1, maxX - minX) : 1;
+  const bh = Number.isFinite(minY) ? Math.max(1, maxY - minY) : 1;
+  return { bw, bh, ratio: Math.min(bw, bh) / Math.max(bw, bh) };
+}
+
+function pickRichMacroGlyph(
+  archive: PetroglyphArchive,
+  basePos: number,
+  activeCollection: ArchiveCollectionId
+): { glyph: BuiltGlyph; cells: MosaicCell[] } {
+  const collection: V4CollectionId =
+    activeCollection !== 'all' ? activeCollection : 'humans';
+  let bestGlyph = pickCollectionGlyph(archive, collection, basePos, activeCollection);
+  let bestCells = getMosaicCells(bestGlyph);
+  let bestScore = -1;
+
+  for (let probe = 0; probe <= 42; probe++) {
+    const cand = pickCollectionGlyph(archive, collection, basePos + probe * 3, activeCollection);
+    const cells = getMosaicCells(cand);
+    const { ratio } = getGlyphAspect(cand);
+    // Prefer broad, expressive, full-bodied silhouettes (like outstretched dancers) with 75..195 cells
+    if (cells.length >= 75 && cells.length <= 195 && ratio >= 0.58) {
+      return { glyph: cand, cells };
+    }
+    const score =
+      (cells.length >= 60 && cells.length <= 230 ? 100 : cells.length * 0.5) +
+      ratio * 90;
+    if (score > bestScore && cells.length <= 250) {
+      bestScore = score;
+      bestGlyph = cand;
+      bestCells = cells;
+    }
+  }
+  return { glyph: bestGlyph, cells: bestCells };
+}
+
+// ============================================================================
+// Signature NN-Walk Scene 1: OBSIDIAN RELIEF MONOLITH (100% Pure White)
+// ============================================================================
+
 export function drawNnMonolithScene(
   w: number,
   h: number,
@@ -89,138 +378,83 @@ export function drawNnMonolithScene(
     rhythm: r,
     reactivity,
     kickWalk,
-    bassWalk,
     melodyWalk,
     snareWalk,
-    grooveClock,
+    hatWalk,
     snareFlip,
     xrayReveal,
     familyIndex,
     stereoPan,
-    stereoSpread,
-    bassPitch,
+    activeCollection = 'all',
   } = walk;
 
-  const anchor = pickFamilyAnchor(archive, familyIndex);
-  // Kick & melody drive the primary stop-motion sequence — stops completely when both stop!
-  const headPos = anchor + kickWalk + melodyWalk * 0.72;
+  const activeFamily = pickActiveFamily(familyIndex);
+  const headPos = kickWalk + melodyWalk * 0.72;
 
   const cx = w * 0.5;
   const cy = h * 0.5;
-  // Strictly architectural scale — ZERO pulsing!
-  const heroSize = minDim * 0.78 * userScale;
+  const isWide = w > h * 1.15;
+  const heroSize = minDim * (isWide ? 0.62 : 0.68) * userScale;
 
-  // 1. Bilateral vocal/stereo twin echoes — open ONLY when vocals or stereo spread are present
-  const splitDrive = clamp(
-    (r.vocalEnv * 0.68 + stereoSpread * 0.45 * r.audioActivity + r.bassEnv * 0.22) *
-      clamp(reactivity, 0.5, 1.8),
-    0,
-    1.0
+  // Cleanly separated bilateral flanking companions (100% pure white, zero muddy overlap!)
+  const flankOffset = isWide
+    ? Math.min(w * 0.34, minDim * 0.52)
+    : minDim * 0.36;
+  const flankSize = minDim * 0.19 * userScale;
+  const flankGlyph = pickFamilyGlyph(
+    archive,
+    activeFamily === 'animals' ? 'humans' : 'animals',
+    melodyWalk + snareWalk * 0.45,
+    activeCollection
   );
-  if (splitDrive > 0.04) {
-    const splitOffset = minDim * (0.04 + splitDrive * 0.22) * userScale;
-    const twinGlyph = archive.getWalkGlyph(
-      archive.getFamilyStart('animals') + melodyWalk + snareWalk * 0.35
-    );
-    const twinSize = heroSize * 0.76;
-    const twinLum = Math.round(clamp(76 + r.vocalEnv * 92 + r.melodyHit * 48, 76, 192));
-    const twinRgb = `${twinLum},${twinLum + 2},${twinLum + 4}`;
-    const twinYDrift = (r.melodyCentroid - 0.5) * minDim * 0.055 * splitDrive;
+  const flankY = cy + (r.melodyCentroid - 0.5) * minDim * 0.04;
 
-    drawSolid(
-      twinGlyph,
-      cx - splitOffset,
-      cy + twinYDrift,
-      twinSize,
-      -0.05 * splitDrive,
-      clamp(0.24 + splitDrive * 0.52, 0.2, 0.76),
-      twinRgb,
-      0.78,
-      false,
-      true
-    );
-    drawSolid(
-      twinGlyph,
-      cx + splitOffset,
-      cy - twinYDrift,
-      twinSize,
-      0.05 * splitDrive,
-      clamp(0.24 + splitDrive * 0.52, 0.2, 0.76),
-      twinRgb,
-      0.78,
-      true,
-      true
-    );
+  drawSolid(
+    flankGlyph,
+    cx - flankOffset,
+    isWide ? flankY : h * 0.16,
+    flankSize,
+    0,
+    1.0,
+    PURE_WHITE,
+    1.0,
+    false,
+    false
+  );
+  drawSolid(
+    flankGlyph,
+    cx + flankOffset,
+    isWide ? cy - (flankY - cy) : h * 0.16,
+    flankSize,
+    0,
+    1.0,
+    PURE_WHITE,
+    1.0,
+    true,
+    false
+  );
+
+  if (!isWide) {
+    const lowerGlyph = pickFamilyGlyph(archive, 'symbols', hatWalk + snareWalk * 0.3, activeCollection);
+    drawSolid(lowerGlyph, cx - flankOffset, h * 0.84, flankSize * 0.88, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(lowerGlyph, cx + flankOffset, h * 0.84, flankSize * 0.88, 0, 1.0, PURE_WHITE, 1.0, true, false);
   }
 
-  // 2. Six crisp linocut-cutout relief plates steered by Bass energy, Bass pitch & Stereo pan
-  const bassDepth = clamp((0.28 + r.bassEnv * 0.72 + r.kickHit * 0.35) * clamp(reactivity, 0.5, 1.8), 0.25, 1.45);
-  const trailDx =
-    (stereoPan * 0.062 + Math.sin(grooveClock * 0.55) * 0.022 * r.audioActivity) * minDim * bassDepth;
-  const trailDy =
-    ((0.46 - bassPitch) * 0.068 + (r.melodyCentroid - 0.5) * 0.024) * minDim * bassDepth;
-
-  const echoOffsets = [15, 12, 9, 6, 4, 2];
-  const echoGreys = [
-    '64,66,70',
-    '86,89,94',
-    '110,114,120',
-    '138,142,148',
-    '170,174,180',
-    '206,210,216',
-  ];
-  const echoAlphas = [0.42, 0.52, 0.62, 0.72, 0.82, 0.92];
-
-  for (let i = 0; i < echoOffsets.length; i++) {
-    const depth = echoOffsets.length - i; // 6 .. 1
-    const echoGlyph = archive.getWalkGlyph(headPos - echoOffsets[i] - Math.floor(bassWalk * 0.15));
-    const ex = cx - trailDx * depth * 0.46;
-    const ey = cy - trailDy * depth * 0.42;
-    const echoSize = heroSize * (1 - depth * 0.028);
-    const echoRot = (stereoPan * 0.018 - depth * 0.008) * (snareFlip ? -1 : 1);
-
-    drawSolid(
-      echoGlyph,
-      ex,
-      ey,
-      echoSize,
-      echoRot,
-      echoAlphas[i],
-      echoGreys[i],
-      0.8,
-      snareFlip,
-      true
-    );
-  }
-
-  // 3. Blazing #FFFFFF foreground carving — hollow X-ray engraving on crisp snare/drop peaks!
-  const heroGlyph = archive.getWalkGlyph(headPos);
+  // Blazing #FFFFFF monumental foreground carving
+  const heroGlyph = pickFamilyGlyph(archive, activeFamily, headPos, activeCollection);
   const gentleTilt = stereoPan * 0.04 * clamp(reactivity, 0.5, 1.6);
 
   if (xrayReveal > 0.36) {
-    drawHollow(heroGlyph, cx, cy, heroSize, gentleTilt, 1.0, '255,255,255', snareFlip);
+    drawHollow(heroGlyph, cx, cy, heroSize, gentleTilt, 1.0, PURE_WHITE, snareFlip);
   } else {
-    drawSolid(
-      heroGlyph,
-      cx,
-      cy,
-      heroSize,
-      gentleTilt,
-      1.0,
-      '255,255,255',
-      1.08,
-      snareFlip,
-      true
-    );
+    drawSolid(heroGlyph, cx, cy, heroSize, gentleTilt, 1.0, PURE_WHITE, 1.08, snareFlip, false);
   }
 }
 
-/**
- * Signature NN-Walk Scene 2: SACRED LIVING MANDALA (100% Audio-Locked, Zero Fake Spin!)
- * - Outer ring rotates ONLY with Kick/Snare & morphs strictly on Hi-Hat ticks (freezes when hi-hats stop!).
- * - Inner ring rotates ONLY with Melody/Bass & morphs strictly on Kick/Bass onsets.
- * - Center keystone carving locks to Vocals + Kick and flashes hollow X-ray on snare/drops.
- */
+// ============================================================================
+// Signature NN-Walk Scene 2: SACRED LIVING MANDALA (100% Pure White)
+// ============================================================================
+
 export function drawNnKaleidoscopeScene(
   w: number,
   h: number,
@@ -246,126 +480,71 @@ export function drawNnKaleidoscopeScene(
     xrayReveal,
     familyIndex,
     stereoPan,
+    activeCollection = 'all',
   } = walk;
 
-  const cx = w * 0.5 + stereoPan * minDim * 0.022 * reactivity;
+  const cx = w * 0.5 + stereoPan * minDim * 0.02 * reactivity;
   const cy = h * 0.5;
 
   const foldCount = Math.floor(r.kickCount / 16) % 2 === 0 ? 8 : 6;
-  // ZERO timeSec drift — rotation stops dead still when rhythm & melody stop!
   const outerRot = kickSpin * 0.26 + snareSnap * 0.22;
   const innerRot = -melodyPhase * 0.22 - bassWalk * 0.045;
-  const waveAngle = melodyPhase * 1.15 + snareSnap * 0.5;
 
-  const outerR = minDim * 0.365 * userScale;
+  const outerR = minDim * 0.385 * userScale;
   const midR = minDim * 0.235 * userScale;
-  const outerSize = minDim * (foldCount === 8 ? 0.185 : 0.215) * userScale;
-  const innerSize = minDim * (foldCount === 8 ? 0.145 : 0.165) * userScale;
-  const centerSize = minDim * 0.275 * userScale;
+  const outerSize = minDim * (foldCount === 8 ? 0.14 : 0.165) * userScale;
+  const innerSize = minDim * (foldCount === 8 ? 0.115 : 0.13) * userScale;
+  const centerSize = minDim * 0.23 * userScale;
 
-  // 1. Outer sacred ring: Boats & Symbols driven ONLY by Hi-Hats & Snare
-  const outerAnchor = archive.getFamilyStart(familyIndex % 2 === 0 ? 'boats' : 'symbols');
-  const outerWalkBase = outerAnchor + hatWalk + snareWalk * 0.5;
-  const outerGlyphA = archive.getWalkGlyph(outerWalkBase);
-  const outerGlyphB = archive.getWalkGlyph(outerWalkBase - 3);
+  // 1. Outer sacred ring (100% pure white, crisp spacing, zero shadow clutter)
+  const outerFamily: NnWalkFamily = familyIndex % 2 === 0 ? 'boats' : 'symbols';
+  const outerGlyph = pickFamilyGlyph(archive, outerFamily, hatWalk + snareWalk * 0.5, activeCollection);
 
   for (let k = 0; k < foldCount; k++) {
     const a = (k / foldCount) * Math.PI * 2 + outerRot;
     const gx = cx + Math.cos(a) * outerR;
     const gy = cy + Math.sin(a) * outerR;
-
-    const wave = 0.5 + 0.5 * Math.cos(a - waveAngle);
-    const lum = Math.round(clamp(124 + wave * 82 + r.hatHit * 75 + r.hatEnv * 36, 124, 255));
-    const rgb = `${lum},${lum},${lum}`;
     const flip = (k % 2 === 1) !== snareFlip;
 
-    drawSolid(
-      outerGlyphB,
-      cx + Math.cos(a - 0.07) * (outerR * 1.07),
-      cy + Math.sin(a - 0.07) * (outerR * 1.07),
-      outerSize * 0.88,
-      a + Math.PI * 0.5,
-      0.42,
-      '100,104,110',
-      0.75,
-      flip,
-      true
-    );
-
     if (r.hatHit > 0.55 && (k + r.hatCount) % 2 === 0) {
-      drawHollow(outerGlyphA, gx, gy, outerSize, a + Math.PI * 0.5, 0.98, '255,255,255', flip);
+      drawHollow(outerGlyph, gx, gy, outerSize, a + Math.PI * 0.5, 1.0, PURE_WHITE, flip);
     } else {
-      drawSolid(
-        outerGlyphA,
-        gx,
-        gy,
-        outerSize,
-        a + Math.PI * 0.5,
-        0.95,
-        rgb,
-        0.92,
-        flip,
-        true
-      );
+      drawSolid(outerGlyph, gx, gy, outerSize, a + Math.PI * 0.5, 1.0, PURE_WHITE, 1.0, flip, false);
     }
   }
 
-  // 2. Inner ring: Animals & Humans driven ONLY by Kick & Bass
-  const innerAnchor = archive.getFamilyStart(familyIndex % 2 === 0 ? 'animals' : 'humans');
-  const innerWalkBase = innerAnchor + kickWalk + bassWalk * 0.45;
-  const innerGlyph = archive.getWalkGlyph(innerWalkBase);
+  // 2. Inner ring
+  const innerFamily: NnWalkFamily = familyIndex % 2 === 0 ? 'animals' : 'humans';
+  const innerGlyph = pickFamilyGlyph(archive, innerFamily, kickWalk + bassWalk * 0.45, activeCollection);
 
   for (let k = 0; k < foldCount; k++) {
     const a = (k / foldCount) * Math.PI * 2 + innerRot + Math.PI / foldCount;
     const gx = cx + Math.cos(a) * midR;
     const gy = cy + Math.sin(a) * midR;
-    const wave = 0.5 + 0.5 * Math.cos(a + waveAngle * 1.15);
-    const lum = Math.round(clamp(158 + wave * 68 + r.kickHit * 58 + r.vocalEnv * 38, 158, 255));
     const flip = (k % 2 === 0) !== snareFlip;
 
-    drawSolid(
-      innerGlyph,
-      gx,
-      gy,
-      innerSize,
-      a + Math.PI * 0.5,
-      0.98,
-      `${lum},${lum},${lum}`,
-      0.96,
-      flip,
-      true
-    );
+    drawSolid(innerGlyph, gx, gy, innerSize, a + Math.PI * 0.5, 1.0, PURE_WHITE, 1.0, flip, false);
   }
 
   // 3. Blazing central #FFFFFF keystone carving
-  const centerGlyph = archive.getWalkGlyph(
-    pickFamilyAnchor(archive, familyIndex) + kickWalk + melodyWalk * 0.6
+  const centerGlyph = pickFamilyGlyph(
+    archive,
+    pickActiveFamily(familyIndex),
+    kickWalk + melodyWalk * 0.6,
+    activeCollection
   );
   const centerRot = snareSnap * 0.28 + stereoPan * 0.08;
   if (xrayReveal > 0.38) {
-    drawHollow(centerGlyph, cx, cy, centerSize, centerRot, 1.0, '255,255,255', snareFlip);
+    drawHollow(centerGlyph, cx, cy, centerSize, centerRot, 1.0, PURE_WHITE, snareFlip);
   } else {
-    drawSolid(
-      centerGlyph,
-      cx,
-      cy,
-      centerSize,
-      centerRot,
-      1.0,
-      '255,255,255',
-      1.1,
-      snareFlip,
-      true
-    );
+    drawSolid(centerGlyph, cx, cy, centerSize, centerRot, 1.0, PURE_WHITE, 1.1, snareFlip, false);
   }
 }
 
-/**
- * Signature NN-Walk Scene 3: INFINITE SERPENT RIBBON (21-Frame Audio-Locked Spine)
- * - 21 consecutive carvings step forward ONLY when Kick/Melody sound — freezes dead still when rhythm stops!
- * - Ribbon geometry glides strictly with grooveClock & bassPitch.
- * - Luminous #FFFFFF crest travels down the spine ONLY while rhythmActivity > 0.05!
- */
+// ============================================================================
+// Signature NN-Walk Scene 3: INFINITE SERPENT RIBBON (100% Pure White)
+// ============================================================================
+
 export function drawNnEchoTrailScene(
   w: number,
   h: number,
@@ -387,77 +566,54 @@ export function drawNnEchoTrailScene(
     familyIndex,
     stereoPan,
     bassPitch,
+    activeCollection = 'all',
   } = walk;
 
-  const anchor = pickFamilyAnchor(archive, familyIndex);
-  const headPos = anchor + kickWalk + melodyWalk * 0.9;
+  const activeFamily = pickActiveFamily(familyIndex);
+  const headPos = kickWalk + melodyWalk * 0.9;
 
-  const steps = 21;
+  const steps = 15;
   const isPortrait = h >= w;
-  const wavePos = r.barPhase; // Freezes automatically when rhythm stops!
-  const waveStrength = r.rhythmActivity;
 
   for (let i = steps - 1; i >= 0; i--) {
     const t = i / (steps - 1);
-    const persp = Math.pow(1 - t, 1.42);
-    const frameGlyph = archive.getWalkGlyph(headPos - i);
+    const persp = Math.pow(1 - t, 1.25);
+    const frameGlyph = pickFamilyGlyph(archive, activeFamily, headPos - i * 2, activeCollection);
 
-    const ribbonA = t * Math.PI * 2.35 + grooveClock * 0.55 + (bassPitch - 0.4) * 1.1;
-    const ribbonB = t * Math.PI * 1.45 - grooveClock * 0.38;
+    const ribbonA = t * Math.PI * 2.2 + grooveClock * 0.55 + (bassPitch - 0.4) * 0.9;
+    const ribbonB = t * Math.PI * 1.4 - grooveClock * 0.38;
 
     const px = isPortrait
-      ? w * (0.5 + Math.sin(ribbonA) * (0.28 - t * 0.08)) +
-        stereoPan * minDim * 0.036 * (1 - t) * reactivity
-      : w * (0.14 + t * 0.72) + Math.cos(ribbonB) * minDim * 0.045;
+      ? w * (0.5 + Math.sin(ribbonA) * (0.28 - t * 0.06)) +
+        stereoPan * minDim * 0.03 * (1 - t) * reactivity
+      : w * (0.12 + t * 0.76) + Math.cos(ribbonB) * minDim * 0.03;
     const py = isPortrait
-      ? h * (0.80 - t * 0.66) + Math.cos(ribbonB) * minDim * 0.03
-      : h * (0.52 + Math.sin(ribbonA) * (0.28 - t * 0.06)) +
-        stereoPan * minDim * 0.028 * (1 - t) * reactivity;
+      ? h * (0.85 - t * 0.72) + Math.cos(ribbonB) * minDim * 0.02
+      : h * (0.5 + Math.sin(ribbonA) * (0.28 - t * 0.05)) +
+        stereoPan * minDim * 0.025 * (1 - t) * reactivity;
 
     const sz =
       i === 0
-        ? minDim * 0.54 * userScale
-        : minDim * (0.085 + persp * 0.34) * userScale;
+        ? minDim * 0.28 * userScale
+        : minDim * (0.068 + persp * 0.16) * userScale;
 
-    const distToWave = Math.min(Math.abs(t - wavePos), 1 - Math.abs(t - wavePos));
-    const waveLit = Math.exp(-(distToWave * distToWave) / 0.015) * waveStrength;
-    const isFront = i === 0;
-
-    const lum = isFront
-      ? 255
-      : Math.round(clamp(104 + persp * 94 + waveLit * 88 + r.vocalEnv * 28, 104, 255));
-    const alpha = isFront ? 1.0 : clamp(0.44 + persp * 0.48 + waveLit * 0.16, 0.44, 0.99);
     const rot = Math.cos(ribbonA) * 0.14 + stereoPan * 0.03;
     const flip = snareFlip && i % 2 === 1;
 
-    if (isFront && xrayReveal > 0.38) {
-      drawHollow(frameGlyph, px, py, sz, rot, 1.0, '255,255,255', flip);
-    } else if (waveLit > 0.62 && r.hatHit > 0.52 && !isFront) {
-      drawHollow(frameGlyph, px, py, sz, rot, alpha, '255,255,255', flip);
+    if (i === 0 && xrayReveal > 0.38) {
+      drawHollow(frameGlyph, px, py, sz, rot, 1.0, PURE_WHITE, flip);
+    } else if (i > 0 && r.hatHit > 0.62 && (i + r.hatCount) % 4 === 0) {
+      drawHollow(frameGlyph, px, py, sz, rot, 1.0, PURE_WHITE, flip);
     } else {
-      drawSolid(
-        frameGlyph,
-        px,
-        py,
-        sz,
-        rot,
-        alpha,
-        `${lum},${lum},${lum}`,
-        isFront ? 1.08 : 0.85,
-        flip,
-        true
-      );
+      drawSolid(frameGlyph, px, py, sz, rot, 1.0, PURE_WHITE, 1.0, flip, false);
     }
   }
 }
 
-/**
- * Signature NN-Walk Scene 4: LIVING ARCHIVAL SPECIMEN WALL (Kick-Stepped Matrix)
- * - 15 (portrait 3x5) or 18 (landscape 6x3) consecutive real archival carvings on pure #000000.
- * - Blazing #FFFFFF spotlight cell jumps strictly on every Kick onset (`r.kickCount % total`)!
- * - Diagonal melodic luminance wave moves ONLY with `melodyPhase` + `melodyCentroid`!
- * - Hi-Hat ticks snap individual cells into crisp hollow X-ray engravings!
- */
+// ============================================================================
+// Signature NN-Walk Scene 4: LIVING ARCHIVAL SPECIMEN WALL (100% Pure White)
+// ============================================================================
+
 export function drawNnContactSheetScene(
   w: number,
   h: number,
@@ -473,11 +629,11 @@ export function drawNnContactSheetScene(
     reactivity,
     kickWalk,
     melodyWalk,
-    melodyPhase,
     snareFlip,
     xrayReveal,
     familyIndex,
     stereoPan,
+    activeCollection = 'all',
   } = walk;
 
   const isPortrait = h >= w;
@@ -485,44 +641,29 @@ export function drawNnContactSheetScene(
   const rows = isPortrait ? 5 : 3;
   const total = cols * rows;
 
-  const anchor = pickFamilyAnchor(archive, familyIndex);
-  const headPos = anchor + kickWalk + melodyWalk * 0.75;
+  const activeFamily = pickActiveFamily(familyIndex);
+  const headPos = kickWalk + melodyWalk * 0.75;
 
-  const padX = w * (isPortrait ? 0.11 : 0.08);
-  const padY = h * (isPortrait ? 0.095 : 0.12);
+  const padX = w * (isPortrait ? 0.1 : 0.075);
+  const padY = h * (isPortrait ? 0.09 : 0.11);
   const usableW = w - padX * 2;
   const usableH = h - padY * 2;
   const cellW = usableW / cols;
   const cellH = usableH / rows;
-  const glyphSize = Math.min(cellW, cellH) * 0.82 * clamp(userScale, 0.72, 1.32);
+  const glyphSize = Math.min(cellW, cellH) * 0.78 * clamp(userScale, 0.72, 1.25);
 
-  // Advances strictly on real kick drum hits (holds still when kicks stop!)
   const activeCell = r.kickCount % total;
-  const sweepPhase = melodyPhase * 1.45 + r.melodyCentroid * 3.2;
 
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const idx = row * cols + col;
-      const frameGlyph = archive.getWalkGlyph(headPos - idx * 2);
+      const frameGlyph = pickFamilyGlyph(archive, activeFamily, headPos - idx * 2, activeCollection);
 
       const cx =
-        padX + (col + 0.5) * cellW + stereoPan * minDim * 0.014 * (row % 2 === 0 ? 1 : -1) * reactivity;
+        padX + (col + 0.5) * cellW + stereoPan * minDim * 0.012 * (row % 2 === 0 ? 1 : -1) * reactivity;
       const cy = padY + (row + 0.5) * cellH;
 
-      const diagWave = 0.5 + 0.5 * Math.sin(col * 0.85 + row * 0.65 - sweepPhase);
       const isBeatCell = idx === activeCell;
-      const isNeighbor = Math.abs(idx - activeCell) === 1;
-
-      const lum = isBeatCell
-        ? 255
-        : Math.round(
-            clamp(
-              112 + diagWave * 74 * (0.35 + r.audioActivity * 0.65) + (isNeighbor ? 34 : 0) + r.vocalEnv * 44 * reactivity,
-              112,
-              250
-            )
-          );
-      const alpha = isBeatCell ? 1.0 : clamp(0.54 + diagWave * 0.34 + (isNeighbor ? 0.12 : 0), 0.54, 0.98);
       const flip = snareFlip && (row + col) % 2 === 1;
 
       const showHollow =
@@ -530,17 +671,17 @@ export function drawNnContactSheetScene(
         (!isBeatCell && r.hatHit > 0.52 && (idx + r.hatCount) % 5 === 0);
 
       if (showHollow) {
-        drawHollow(frameGlyph, cx, cy, glyphSize, 0, alpha, '255,255,255', flip);
+        drawHollow(frameGlyph, cx, cy, glyphSize, 0, 1.0, PURE_WHITE, flip);
       } else {
         drawSolid(
           frameGlyph,
           cx,
           cy,
-          glyphSize,
+          glyphSize * (isBeatCell ? 1.06 : 0.96),
           0,
-          alpha,
-          `${lum},${lum},${lum}`,
-          isBeatCell ? 1.06 : 0.86,
+          1.0,
+          PURE_WHITE,
+          1.0,
           flip,
           false
         );
@@ -549,12 +690,10 @@ export function drawNnContactSheetScene(
   }
 }
 
-/**
- * Signature NN-Walk Scene 5: ENDLESS ANCESTRAL TOTEM COLUMN (Kick & Bass Climb)
- * - 9 interlocking real archival carvings climb vertically ONLY when Kick & Bass play!
- * - The instant rhythm stops, the column locks frozen in vertical monument stillness.
- * - Snare flips alternating tiers; drops reveal hollow X-ray engraving on the central heart figure.
- */
+// ============================================================================
+// Signature NN-Walk Scene 5: ENDLESS ANCESTRAL TOTEM COLUMN (100% Pure White)
+// ============================================================================
+
 export function drawNnTotemPillarScene(
   w: number,
   h: number,
@@ -578,82 +717,61 @@ export function drawNnTotemPillarScene(
     xrayReveal,
     familyIndex,
     stereoPan,
+    activeCollection = 'all',
   } = walk;
 
-  const anchor = pickFamilyAnchor(archive, familyIndex);
-  const headPos = anchor + kickWalk + melodyWalk * 0.55;
-  // Strictly driven by Kick & Bass — stops climbing the instant rhythm stops!
-  const climbOffset = (kickWalk * 0.08 + bassWalk * 0.12) % 1;
+  const activeFamily = pickActiveFamily(familyIndex);
+  const headPos = kickWalk + melodyWalk * 0.55;
+  const climbOffset = ((kickWalk * 0.08 + bassWalk * 0.12) % 1 + 1) % 1;
 
   const isWide = w > h * 1.08;
-  const columns = isWide
+  const columns: Array<{
+    x: number;
+    scale: number;
+    family: NnWalkFamily;
+    walkShift: number;
+    dir: number;
+  }> = isWide
     ? [
-        { x: w * 0.22, scale: 0.72, walkShift: archive.getFamilyStart('boats') - anchor + snareWalk, dir: -1, baseLum: 158 },
-        { x: w * 0.5, scale: 1.0, walkShift: 0, dir: 1, baseLum: 255 },
-        { x: w * 0.78, scale: 0.72, walkShift: archive.getFamilyStart('symbols') - anchor + hatWalk, dir: -1, baseLum: 158 },
+        { x: w * 0.22, scale: 0.78, family: 'boats', walkShift: snareWalk, dir: -1 },
+        { x: w * 0.5, scale: 1.0, family: activeFamily, walkShift: headPos, dir: 1 },
+        { x: w * 0.78, scale: 0.78, family: 'symbols', walkShift: hatWalk, dir: -1 },
       ]
-    : [{ x: w * 0.5, scale: 1.0, walkShift: 0, dir: 1, baseLum: 255 }];
+    : [{ x: w * 0.5, scale: 1.0, family: activeFamily, walkShift: headPos, dir: 1 }];
 
-  const tiers = 9;
-  const spacing = h / (tiers - 2);
+  const tiers = 7;
+  const spacing = h / (tiers - 1);
 
   for (let c = 0; c < columns.length; c++) {
     const col = columns[c];
     const isCenter = col.scale === 1.0;
-    const glyphSize = Math.min(w * (isWide ? 0.26 : 0.48), spacing * 1.24) * col.scale * userScale;
+    const glyphSize = Math.min(w * (isWide ? 0.22 : 0.42), spacing * 0.82) * col.scale * userScale;
 
     for (let i = 0; i < tiers; i++) {
       const flow = col.dir > 0 ? climbOffset : 1 - climbOffset;
-      const y = (i - 1 + flow) * spacing;
-      const distCenter = Math.abs(y - h * 0.5) / (h * 0.5);
-      const centerFocus = Math.exp(-(distCenter * distCenter) * 1.4);
+      const y = (i - 0.5 + flow) * spacing;
+      if (y < -glyphSize || y > h + glyphSize) continue;
 
-      const frameGlyph = archive.getWalkGlyph(headPos + col.walkShift - i * 2);
+      const frameGlyph = pickFamilyGlyph(archive, col.family, col.walkShift - i * 2, activeCollection);
       const swayX =
         Math.sin(i * 0.9 + grooveClock * 0.8) * minDim * 0.012 * r.audioActivity +
-        stereoPan * minDim * 0.025 * reactivity;
+        stereoPan * minDim * 0.02 * reactivity;
       const flip = (i % 2 === 1) !== snareFlip;
 
-      const lum = Math.round(
-        clamp(
-          col.baseLum * (0.48 + centerFocus * 0.52) +
-            (isCenter ? r.kickHit * 42 + r.vocalEnv * 36 : r.hatHit * 65 + r.snareHit * 50),
-          94,
-          255
-        )
-      );
-      const alpha = clamp(0.44 + centerFocus * 0.56, 0.44, 1.0);
-
-      if (isCenter && centerFocus > 0.72 && xrayReveal > 0.36) {
-        drawHollow(frameGlyph, col.x + swayX, y, glyphSize, 0, alpha, '255,255,255', flip);
+      const distCenter = Math.abs(y - h * 0.5) / (h * 0.5);
+      if (isCenter && distCenter < 0.25 && xrayReveal > 0.36) {
+        drawHollow(frameGlyph, col.x + swayX, y, glyphSize, 0, 1.0, PURE_WHITE, flip);
       } else {
-        drawSolid(
-          frameGlyph,
-          col.x + swayX,
-          y,
-          glyphSize,
-          0,
-          alpha,
-          `${lum},${lum},${lum}`,
-          isCenter ? 1.04 : 0.84,
-          flip,
-          true
-        );
+        drawSolid(frameGlyph, col.x + swayX, y, glyphSize, 0, 1.0, PURE_WHITE, 1.0, flip, false);
       }
     }
   }
 }
 
-/**
- * Signature NN-Walk Scene 6: 4-FAMILY PURE INSTRUMENT QUARTET
- * Each of the 4 quadrants is EXCLUSIVELY locked to its own real musical instrument —
- * if an instrument stops playing, its quadrant freezes completely still while the active
- * instruments dance in crisp stop-motion right beside it!
- * - Top-Left:     Humans  -> Kick & Bass ONLY
- * - Top-Right:    Animals -> Vocals & Melody ONLY
- * - Bottom-Left:  Boats   -> Snare & Clap ONLY (+ crisp polarity flip & X-ray flash)
- * - Bottom-Right: Symbols -> Hi-Hats & Air ONLY (+ crisp hollow tick shimmer)
- */
+// ============================================================================
+// Signature NN-Walk Scene 6: 4-FAMILY PURE INSTRUMENT QUARTET (100% Pure White)
+// ============================================================================
+
 export function drawNnQuadFamiliesScene(
   w: number,
   h: number,
@@ -674,131 +792,756 @@ export function drawNnQuadFamiliesScene(
     hatWalk,
     snareFlip,
     stereoPan,
+    activeCollection = 'all',
   } = walk;
 
   const isPortrait = h >= w;
-  const dx = isPortrait ? w * 0.25 : Math.min(w * 0.24, minDim * 0.34);
-  const dy = isPortrait ? Math.min(h * 0.22, minDim * 0.34) : h * 0.25;
+  const dx = isPortrait ? w * 0.25 : Math.min(w * 0.24, minDim * 0.36);
+  const dy = isPortrait ? Math.min(h * 0.22, minDim * 0.36) : h * 0.25;
   const cx = w * 0.5 + stereoPan * minDim * 0.018 * reactivity;
   const cy = h * 0.5;
 
-  const cellSize = minDim * (isPortrait ? 0.36 : 0.38) * userScale;
+  const cellSize = minDim * (isPortrait ? 0.34 : 0.35) * userScale;
 
-  const panels = [
+  const panels: Array<{
+    x: number;
+    y: number;
+    family: NnWalkFamily;
+    walkPos: number;
+    flashHollow: boolean;
+    flip: boolean;
+  }> = [
     {
       x: cx - dx,
       y: cy - dy,
-      walkPos: archive.getFamilyStart('humans') + kickWalk + bassWalk * 0.35,
-      energy: clamp(r.kickHit * 0.85 + r.bassEnv * 0.6, 0, 1),
+      family: 'humans',
+      walkPos: kickWalk + bassWalk * 0.35,
       flashHollow: r.dropImpact > 0.5,
       flip: false,
-      echoDx: -minDim * 0.018,
-      echoDy: -minDim * 0.012,
     },
     {
       x: cx + dx,
       y: cy - dy,
-      walkPos: archive.getFamilyStart('animals') + melodyWalk,
-      energy: clamp(r.vocalEnv * 0.85 + r.melodyHit * 0.75, 0, 1),
+      family: 'animals',
+      walkPos: melodyWalk,
       flashHollow: false,
       flip: false,
-      echoDx: minDim * 0.018,
-      echoDy: -minDim * 0.012,
     },
     {
       x: cx - dx,
       y: cy + dy,
-      walkPos: archive.getFamilyStart('boats') + snareWalk,
-      energy: clamp(r.snareHit * 0.95 + r.snareEnv * 0.55, 0, 1),
+      family: 'boats',
+      walkPos: snareWalk,
       flashHollow: r.snareHit > 0.62,
       flip: snareFlip,
-      echoDx: -minDim * 0.018,
-      echoDy: minDim * 0.012,
     },
     {
       x: cx + dx,
       y: cy + dy,
-      walkPos: archive.getFamilyStart('symbols') + hatWalk,
-      energy: clamp(r.hatHit * 0.95 + r.hatEnv * 0.6, 0, 1),
+      family: 'symbols',
+      walkPos: hatWalk,
       flashHollow: r.hatHit > 0.65,
       flip: false,
-      echoDx: minDim * 0.018,
-      echoDy: minDim * 0.012,
     },
   ];
 
-  // Quiet hollow ghost of the currently loudest instrument hovering behind the center void
-  let loudestIdx = 0;
-  for (let i = 1; i < panels.length; i++) {
-    if (panels[i].energy > panels[loudestIdx].energy) loudestIdx = i;
-  }
-  const spotPanel = panels[loudestIdx];
-  if (spotPanel.energy > 0.14) {
-    const spotGlyph = archive.getWalkGlyph(spotPanel.walkPos - 4);
-    drawHollow(
-      spotGlyph,
-      cx,
-      cy,
-      minDim * 0.44 * userScale,
-      stereoPan * 0.04,
-      clamp(0.14 + spotPanel.energy * 0.24, 0.14, 0.38),
-      '162,166,172',
-      spotPanel.flip
-    );
-  }
-
   for (let i = 0; i < panels.length; i++) {
     const p = panels[i];
-    const gFar = archive.getWalkGlyph(p.walkPos - 7);
-    const gPrev = archive.getWalkGlyph(p.walkPos - 3);
-    const gCurr = archive.getWalkGlyph(p.walkPos);
-
-    // 2 stepped linocut relief echoes expand slightly only when this instrument is active
-    const spread = 0.72 + p.energy * 0.68;
-    drawSolid(
-      gFar,
-      p.x + p.echoDx * 2.0 * spread,
-      p.y + p.echoDy * 2.0 * spread,
-      cellSize * 0.9,
-      0,
-      0.26 + p.energy * 0.18,
-      '88,92,98',
-      0.72,
-      p.flip,
-      true
-    );
-    drawSolid(
-      gPrev,
-      p.x + p.echoDx * spread,
-      p.y + p.echoDy * spread,
-      cellSize * 0.95,
-      0,
-      0.46 + p.energy * 0.24,
-      '136,140,146',
-      0.78,
-      p.flip,
-      true
-    );
-
-    // Rests in crisp silver when silent; blazes pure #FFFFFF the instant its instrument strikes!
-    const lum = Math.round(clamp(198 + p.energy * 57 * clamp(reactivity, 0.5, 1.5), 198, 255));
-    const alpha = clamp(0.86 + p.energy * 0.14, 0.86, 1.0);
+    const gCurr = pickFamilyGlyph(archive, p.family, p.walkPos, activeCollection);
 
     if (p.flashHollow) {
-      drawHollow(gCurr, p.x, p.y, cellSize, 0, 1.0, '255,255,255', p.flip);
+      drawHollow(gCurr, p.x, p.y, cellSize, 0, 1.0, PURE_WHITE, p.flip);
     } else {
-      drawSolid(
-        gCurr,
-        p.x,
-        p.y,
-        cellSize,
-        0,
-        alpha,
-        `${lum},${lum},${lum}`,
-        1.0,
-        p.flip,
-        true
-      );
+      drawSolid(gCurr, p.x, p.y, cellSize, 0, 1.0, PURE_WHITE, 1.0, p.flip, false);
+    }
+  }
+}
+
+// ============================================================================
+// Inspiration Plate 1: MACRO-GLYPH MOSAIC + TOP/BOTTOM 5-COLLECTION FRIEZE
+// Monumental petroglyph silhouette composed of miniature crisp #FFFFFF v4
+// carvings grouped by collection, framed by 5-icon top & bottom friezes.
+// ============================================================================
+
+export function drawNnMosaicBodyScene(
+  w: number,
+  h: number,
+  minDim: number,
+  archive: PetroglyphArchive,
+  walk: NnWalkMotionState,
+  userScale: number,
+  drawSolid: DrawSolidGlyphFn,
+  _drawHollow: DrawHollowGlyphFn
+): void {
+  const {
+    kickWalk,
+    bassWalk,
+    melodyWalk,
+    snareWalk,
+    hatWalk,
+    snareFlip,
+    activeCollection = 'all',
+  } = walk;
+
+  const isPortrait = h >= w;
+
+  // 1. Top & Bottom horizontal 5-collection iconic friezes
+  const friezeCollections: V4CollectionId[] = [
+    'animals',
+    'ships',
+    'symbols',
+    'humans',
+    'new_global',
+  ];
+  const friezeWalks = [melodyWalk, snareWalk, hatWalk, kickWalk, bassWalk];
+  const friezeSpanW = isPortrait ? w * 0.78 : Math.min(w * 0.62, minDim * 0.96);
+  const friezeSize = Math.min(friezeSpanW / 6.2, h * (isPortrait ? 0.088 : 0.115)) * clamp(userScale, 0.75, 1.25);
+  const topY = h * (isPortrait ? 0.075 : 0.095);
+  const botY = h * (isPortrait ? 0.925 : 0.905);
+
+  for (let i = 0; i < friezeCollections.length; i++) {
+    const fx = w * 0.5 + ((i / (friezeCollections.length - 1)) - 0.5) * friezeSpanW;
+    const gTop = pickBoldCollectionGlyph(archive, friezeCollections[i], friezeWalks[i] + i * 7 + 4, activeCollection);
+    const gBot = pickBoldCollectionGlyph(archive, friezeCollections[i], friezeWalks[i] + i * 7 + 4, activeCollection);
+
+    drawSolid(gTop, fx, topY, friezeSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(gBot, fx, botY, friezeSize, 0, 1.0, PURE_WHITE, 1.0, snareFlip && i === 3, false);
+  }
+
+  // 2. Center monumental macro silhouette built out of crisp miniature v4 carvings
+  const { cells } = pickRichMacroGlyph(archive, Math.floor(kickWalk * 0.5) + 18, activeCollection);
+  const macroHeight = h * (isPortrait ? 0.67 : 0.67);
+  const macroWidth = w * (isPortrait ? 0.90 : 0.80);
+  const macroDim = Math.min(macroWidth, macroHeight) * clamp(userScale, 0.78, 1.28);
+  const cx = w * 0.5;
+  const cy = h * 0.505;
+  const cellSize = (macroDim / 20) * 0.92;
+
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    const px = cx + cell.u * macroDim;
+    const py = cy + cell.v * macroDim;
+
+    // Anatomical collection zoning inspired by Plate 1:
+    // - Head & raised left extremity -> symbols (rings & sun-wheels)
+    // - Upper torso & right raised arm -> animals (quadrupeds)
+    // - Lower torso left -> new_global / highlight hybrids
+    // - Lower right & legs -> humans (dancers/figures)
+    let zoneCollection: V4CollectionId;
+    let zoneCursor: number;
+    if (cell.ny < 0.25 || (cell.nx < 0.26 && cell.ny < 0.56)) {
+      zoneCollection = 'symbols';
+      zoneCursor = hatWalk + i;
+    } else if (cell.ny < 0.52) {
+      zoneCollection = 'animals';
+      zoneCursor = melodyWalk + i;
+    } else if (cell.nx < 0.54 && cell.ny < 0.8) {
+      zoneCollection = 'new_global';
+      zoneCursor = bassWalk + i;
+    } else {
+      zoneCollection = 'humans';
+      zoneCursor = kickWalk + i;
+    }
+
+    const miniGlyph = pickBoldCollectionGlyph(archive, zoneCollection, zoneCursor, activeCollection);
+    const flip = snareFlip && (cell.row + cell.col) % 2 === 1;
+    drawSolid(miniGlyph, px, py, cellSize, 0, 1.0, PURE_WHITE, 1.0, flip, false);
+  }
+}
+
+// ============================================================================
+// Inspiration Plate 2: 7-CLUSTER SACRED ROSETTE CONSTELLATION
+// 7 distinct mandala rosettes representing ALL 7 v4 collections arranged in a
+// balanced 1-2-1-2-1 portrait / 2-3-2 landscape constellation, 100% #FFFFFF.
+// ============================================================================
+
+export function drawNnSacredClustersScene(
+  w: number,
+  h: number,
+  minDim: number,
+  archive: PetroglyphArchive,
+  walk: NnWalkMotionState,
+  userScale: number,
+  drawSolid: DrawSolidGlyphFn,
+  _drawHollow: DrawHollowGlyphFn
+): void {
+  const {
+    kickWalk,
+    bassWalk,
+    melodyWalk,
+    snareWalk,
+    hatWalk,
+    kickSpin,
+    snareSnap,
+    melodyPhase,
+    snareFlip,
+    activeCollection = 'all',
+  } = walk;
+
+  const isPortrait = h >= w;
+  const clusterRadius = isPortrait
+    ? Math.min(w * 0.205, h * 0.092) * clamp(userScale, 0.78, 1.18)
+    : Math.min(w * 0.112, h * 0.162) * clamp(userScale, 0.78, 1.18);
+
+  const specs: Array<{
+    x: number;
+    y: number;
+    heroCol: V4CollectionId;
+    ringCol: V4CollectionId;
+    outerCol?: V4CollectionId;
+    innerCount: number;
+    outerCount: number;
+    walkPos: number;
+    spin: number;
+    radialOrient: boolean;
+  }> = isPortrait
+    ? [
+        // 1 - 2 - 1 - 2 - 1 vertical sacred constellation
+        {
+          x: w * 0.5,
+          y: h * 0.125,
+          heroCol: 'humans',
+          ringCol: 'humans',
+          outerCol: 'humans',
+          innerCount: 8,
+          outerCount: 6,
+          walkPos: kickWalk,
+          spin: kickSpin * 0.18,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.27,
+          y: h * 0.315,
+          heroCol: 'animals',
+          ringCol: 'animals',
+          outerCol: 'symbols',
+          innerCount: 8,
+          outerCount: 4,
+          walkPos: melodyWalk,
+          spin: -melodyPhase * 0.16,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.73,
+          y: h * 0.315,
+          heroCol: 'ships',
+          ringCol: 'ships',
+          outerCol: 'humans',
+          innerCount: 8,
+          outerCount: 6,
+          walkPos: snareWalk,
+          spin: snareSnap * 0.18,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.5,
+          y: h * 0.505,
+          heroCol: 'entire_corpus_highlight',
+          ringCol: 'humans',
+          outerCol: 'symbols',
+          innerCount: 6,
+          outerCount: 4,
+          walkPos: bassWalk,
+          spin: kickSpin * 0.14,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.27,
+          y: h * 0.695,
+          heroCol: 'symbols',
+          ringCol: 'symbols',
+          outerCol: 'humans',
+          innerCount: 4,
+          outerCount: 4,
+          walkPos: hatWalk,
+          spin: -snareSnap * 0.12,
+          radialOrient: false,
+        },
+        {
+          x: w * 0.73,
+          y: h * 0.695,
+          heroCol: 'new_global',
+          ringCol: 'new_global',
+          outerCol: 'symbols',
+          innerCount: 4,
+          outerCount: 4,
+          walkPos: kickWalk + melodyWalk * 0.5,
+          spin: melodyPhase * 0.12,
+          radialOrient: false,
+        },
+        {
+          x: w * 0.5,
+          y: h * 0.885,
+          heroCol: 'cross_corpus_matches',
+          ringCol: 'cross_corpus_matches',
+          outerCol: 'humans',
+          innerCount: 4,
+          outerCount: 6,
+          walkPos: snareWalk + hatWalk * 0.5,
+          spin: -kickSpin * 0.15,
+          radialOrient: true,
+        },
+      ]
+    : [
+        // 2 - 3 - 2 balanced desktop constellation
+        {
+          x: w * 0.32,
+          y: h * 0.22,
+          heroCol: 'humans',
+          ringCol: 'humans',
+          outerCol: 'humans',
+          innerCount: 8,
+          outerCount: 6,
+          walkPos: kickWalk,
+          spin: kickSpin * 0.18,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.68,
+          y: h * 0.22,
+          heroCol: 'ships',
+          ringCol: 'ships',
+          outerCol: 'humans',
+          innerCount: 8,
+          outerCount: 6,
+          walkPos: snareWalk,
+          spin: snareSnap * 0.18,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.18,
+          y: h * 0.5,
+          heroCol: 'animals',
+          ringCol: 'animals',
+          outerCol: 'symbols',
+          innerCount: 8,
+          outerCount: 4,
+          walkPos: melodyWalk,
+          spin: -melodyPhase * 0.16,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.5,
+          y: h * 0.5,
+          heroCol: 'entire_corpus_highlight',
+          ringCol: 'humans',
+          outerCol: 'symbols',
+          innerCount: 8,
+          outerCount: 4,
+          walkPos: bassWalk,
+          spin: kickSpin * 0.14,
+          radialOrient: true,
+        },
+        {
+          x: w * 0.82,
+          y: h * 0.5,
+          heroCol: 'symbols',
+          ringCol: 'symbols',
+          outerCol: 'humans',
+          innerCount: 4,
+          outerCount: 4,
+          walkPos: hatWalk,
+          spin: -snareSnap * 0.12,
+          radialOrient: false,
+        },
+        {
+          x: w * 0.32,
+          y: h * 0.78,
+          heroCol: 'new_global',
+          ringCol: 'new_global',
+          outerCol: 'symbols',
+          innerCount: 4,
+          outerCount: 4,
+          walkPos: kickWalk + melodyWalk * 0.5,
+          spin: melodyPhase * 0.12,
+          radialOrient: false,
+        },
+        {
+          x: w * 0.68,
+          y: h * 0.78,
+          heroCol: 'cross_corpus_matches',
+          ringCol: 'cross_corpus_matches',
+          outerCol: 'humans',
+          innerCount: 4,
+          outerCount: 6,
+          walkPos: snareWalk + hatWalk * 0.5,
+          spin: -kickSpin * 0.15,
+          radialOrient: true,
+        },
+      ];
+
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    const heroSize = clusterRadius * 0.72;
+    const innerR = clusterRadius * 0.74;
+    const outerR = clusterRadius * 1.14;
+    const innerSize = clusterRadius * (sp.innerCount >= 8 ? 0.34 : 0.42);
+    const outerSize = clusterRadius * 0.25;
+
+    // Central hero carving
+    const heroGlyph = pickBoldCollectionGlyph(archive, sp.heroCol, sp.walkPos + i * 11, activeCollection);
+    drawSolid(heroGlyph, sp.x, sp.y, heroSize, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i % 2 === 1, false);
+
+    // Inner ring of companions
+    for (let k = 0; k < sp.innerCount; k++) {
+      const a = (k / sp.innerCount) * Math.PI * 2 - Math.PI * 0.5 + sp.spin;
+      const rx = sp.x + Math.cos(a) * innerR;
+      const ry = sp.y + Math.sin(a) * innerR;
+      const g = pickBoldCollectionGlyph(archive, sp.ringCol, sp.walkPos + k * 3 + 1, activeCollection);
+      const rot = sp.radialOrient ? a + Math.PI * 0.5 : 0;
+      drawSolid(g, rx, ry, innerSize, rot, 1.0, PURE_WHITE, 1.0, false, false);
+    }
+
+    // Outer staggered accent ring
+    if (sp.outerCol && sp.outerCount > 0) {
+      const phaseOffset = Math.PI / sp.outerCount;
+      for (let k = 0; k < sp.outerCount; k++) {
+        const a = (k / sp.outerCount) * Math.PI * 2 - Math.PI * 0.5 + phaseOffset - sp.spin * 0.65;
+        const rx = sp.x + Math.cos(a) * outerR;
+        const ry = sp.y + Math.sin(a) * outerR;
+        if (rx < outerSize * 0.55 || rx > w - outerSize * 0.55 || ry < outerSize * 0.55 || ry > h - outerSize * 0.55) {
+          continue;
+        }
+        const g = pickBoldCollectionGlyph(archive, sp.outerCol, sp.walkPos + k * 5 + 17, activeCollection);
+        const rot = sp.radialOrient ? a + Math.PI * 0.5 : 0;
+        drawSolid(g, rx, ry, outerSize, rot, 1.0, PURE_WHITE, 1.0, false, false);
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Inspiration Plate 3: TWIN COUNTER-ROTATING LOGARITHMIC VORTICES + FRIEZE
+// Two opposing multi-arm v4 spirals separated by a crisp 7-figure procession.
+// ============================================================================
+
+export function drawNnTwinVortexScene(
+  w: number,
+  h: number,
+  minDim: number,
+  archive: PetroglyphArchive,
+  walk: NnWalkMotionState,
+  userScale: number,
+  drawSolid: DrawSolidGlyphFn,
+  _drawHollow: DrawHollowGlyphFn
+): void {
+  const {
+    kickWalk,
+    bassWalk,
+    melodyWalk,
+    snareWalk,
+    hatWalk,
+    kickSpin,
+    melodyPhase,
+    snareFlip,
+    activeCollection = 'all',
+  } = walk;
+
+  const isWide = w > h * 1.25;
+  const armCollections: V4CollectionId[] = [
+    'symbols',
+    'animals',
+    'ships',
+    'new_global',
+    'humans',
+    'entire_corpus_highlight',
+  ];
+  const armWalks = [hatWalk, melodyWalk, snareWalk, bassWalk, kickWalk, kickWalk + melodyWalk * 0.5];
+
+  // 1. Central 7-figure divider frieze (horizontal on portrait/square, vertical on wide desktop)
+  const friezeCount = 7;
+  const friezeSize = (isWide ? Math.min(h * 0.11, w * 0.09) : Math.min(w * 0.125, h * 0.072)) * clamp(userScale, 0.78, 1.22);
+  for (let i = 0; i < friezeCount; i++) {
+    const t = i / (friezeCount - 1);
+    const fx = isWide ? w * 0.5 : w * (0.095 + t * 0.81);
+    const fy = isWide ? h * (0.1 + t * 0.8) : h * 0.5;
+    const g = pickBoldCollectionGlyph(archive, 'humans', kickWalk + i * 7 + 5, activeCollection);
+    drawSolid(g, fx, fy, friezeSize, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i % 2 === 1, false);
+  }
+
+  // 2. Twin counter-rotating logarithmic spirals
+  const maxR = isWide
+    ? Math.min(w * 0.215, h * 0.44) * clamp(userScale, 0.8, 1.15)
+    : Math.min(w * 0.44, h * 0.205) * clamp(userScale, 0.8, 1.15);
+
+  const vortices = isWide
+    ? [
+        { cx: w * 0.235, cy: h * 0.5, dir: 1, baseAngle: kickSpin * 0.24 },
+        { cx: w * 0.765, cy: h * 0.5, dir: -1, baseAngle: Math.PI - melodyPhase * 0.24 },
+      ]
+    : [
+        { cx: w * 0.5, cy: h * 0.235, dir: 1, baseAngle: kickSpin * 0.24 },
+        { cx: w * 0.5, cy: h * 0.765, dir: -1, baseAngle: Math.PI - melodyPhase * 0.24 },
+      ];
+
+  const arms = armCollections.length;
+  const stepsPerArm = 11;
+
+  for (let v = 0; v < vortices.length; v++) {
+    const vx = vortices[v].cx;
+    const vy = vortices[v].cy;
+    const dir = vortices[v].dir;
+    const baseAngle = vortices[v].baseAngle;
+
+    for (let arm = 0; arm < arms; arm++) {
+      const col = armCollections[arm];
+      const armOffset = (arm / arms) * Math.PI * 2;
+      const walkBase = armWalks[arm];
+
+      for (let s = 0; s < stepsPerArm; s++) {
+        const u = s / (stepsPerArm - 1); // 0..1 from inner core to outer rim
+        // Smooth logarithmic spiral expansion
+        const radius = maxR * (0.09 + 0.88 * Math.pow(u, 1.48));
+        const theta = baseAngle + armOffset + dir * u * Math.PI * 1.45;
+        const gx = vx + Math.cos(theta) * radius;
+        const gy = vy + Math.sin(theta) * radius;
+
+        // Size scales gently with radius so neighboring spiral arms stay crisp and separated
+        const sz = maxR * (0.055 + 0.165 * Math.pow(u, 1.08));
+        const g = pickBoldCollectionGlyph(archive, col, walkBase + s * 3 + v * 13, activeCollection);
+        const rot = theta + (dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+
+        drawSolid(g, gx, gy, sz, rot, 1.0, PURE_WHITE, 1.0, false, false);
+      }
+    }
+  }
+}
+
+// ============================================================================
+// Inspiration Plate 4: BILATERAL CEREMONIAL TAPESTRY + SPECIMEN BORDERS
+// Left & right vertical specimen borders framing a central ceremonial spine
+// and symmetrically mirrored pairs of bold #FFFFFF figures.
+// ============================================================================
+
+export function drawNnCeremonialTapestryScene(
+  w: number,
+  h: number,
+  minDim: number,
+  archive: PetroglyphArchive,
+  walk: NnWalkMotionState,
+  userScale: number,
+  drawSolid: DrawSolidGlyphFn,
+  _drawHollow: DrawHollowGlyphFn
+): void {
+  const {
+    kickWalk,
+    bassWalk,
+    melodyWalk,
+    snareWalk,
+    hatWalk,
+    snareFlip,
+    activeCollection = 'all',
+  } = walk;
+
+  const isWide = w > h * 1.15;
+  const cx = w * 0.5;
+
+  // 1. Left & Right vertical specimen border columns (exact bilateral mirror)
+  const borderRows = isWide ? 16 : 22;
+  const borderPadY = h * 0.032;
+  const borderStepY = (h - borderPadY * 2) / (borderRows - 1);
+  const borderX = Math.max(w * 0.048, borderStepY * 0.75);
+  const borderGlyphSize = Math.min(borderStepY * 0.72, w * 0.058) * clamp(userScale, 0.78, 1.2);
+
+  for (let i = 0; i < borderRows; i++) {
+    const by = borderPadY + i * borderStepY;
+    const g = pickBoldCollectionGlyph(archive, 'entire_corpus_highlight', hatWalk + i * 3, activeCollection);
+    drawSolid(g, borderX, by, borderGlyphSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(g, w - borderX, by, borderGlyphSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
+  }
+
+  // 2. Central vertical ceremonial spine (ship -> animal -> sun-ring -> hybrid -> concentric ring -> emblem)
+  const spineSlots: Array<{ y: number; size: number; col: V4CollectionId; offset: number }> = [
+    { y: 0.06, size: 0.16, col: 'ships', offset: snareWalk + 2 },
+    { y: 0.135, size: 0.062, col: 'symbols', offset: hatWalk + 5 },
+    { y: 0.215, size: 0.155, col: 'animals', offset: melodyWalk + 4 },
+    { y: 0.30, size: 0.072, col: 'humans', offset: kickWalk + 9 },
+    { y: 0.39, size: 0.165, col: 'symbols', offset: hatWalk + 8 },
+    { y: 0.47, size: 0.074, col: 'symbols', offset: hatWalk + 14 },
+    { y: 0.555, size: 0.16, col: 'new_global', offset: bassWalk + 3 },
+    { y: 0.645, size: 0.068, col: 'symbols', offset: hatWalk + 20 },
+    { y: 0.73, size: 0.165, col: 'symbols', offset: hatWalk + 28 },
+    { y: 0.825, size: 0.062, col: 'animals', offset: melodyWalk + 13 },
+    { y: 0.905, size: 0.15, col: 'cross_corpus_matches', offset: kickWalk + snareWalk },
+  ];
+
+  const tapestryScale = Math.min(w * (isWide ? 0.60 : 0.86), h * 0.96) * clamp(userScale, 0.8, 1.18);
+  for (let i = 0; i < spineSlots.length; i++) {
+    const sl = spineSlots[i];
+    const g = pickBoldCollectionGlyph(archive, sl.col, sl.offset + i * 5, activeCollection);
+    drawSolid(g, cx, sl.y * h, tapestryScale * sl.size, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i === 6, false);
+  }
+
+  // 3. Mirrored bilateral flanking pairs weaving gracefully down both sides of the spine
+  const flankPairs: Array<{
+    y: number;
+    dx: number;
+    size: number;
+    col: V4CollectionId;
+    offset: number;
+    companionDx?: number;
+    companionSize?: number;
+  }> = [
+    { y: 0.075, dx: 0.23, size: 0.135, col: 'humans', offset: kickWalk + 4, companionDx: 0.13, companionSize: 0.056 },
+    { y: 0.155, dx: 0.30, size: 0.125, col: 'humans', offset: kickWalk + 10, companionDx: 0.18, companionSize: 0.056 },
+    { y: 0.235, dx: 0.34, size: 0.13, col: 'humans', offset: kickWalk + 16 },
+    { y: 0.335, dx: 0.24, size: 0.138, col: 'humans', offset: melodyWalk + 6, companionDx: 0.15, companionSize: 0.054 },
+    { y: 0.445, dx: 0.27, size: 0.13, col: 'animals', offset: melodyWalk + 12, companionDx: 0.145, companionSize: 0.052 },
+    { y: 0.545, dx: 0.32, size: 0.145, col: 'humans', offset: kickWalk + 22, companionDx: 0.195, companionSize: 0.054 },
+    { y: 0.665, dx: 0.24, size: 0.132, col: 'humans', offset: bassWalk + 11 },
+    { y: 0.775, dx: 0.29, size: 0.132, col: 'humans', offset: snareWalk + 8, companionDx: 0.15, companionSize: 0.056 },
+    { y: 0.895, dx: 0.24, size: 0.142, col: 'humans', offset: kickWalk + 28, companionDx: 0.135, companionSize: 0.054 },
+  ];
+
+  const usableHalfW = (w - borderX * 2) * 0.5;
+  for (let i = 0; i < flankPairs.length; i++) {
+    const fp = flankPairs[i];
+    const distX = Math.min(usableHalfW * 0.78, fp.dx * (isWide ? w * 0.72 : w));
+    const fy = fp.y * h;
+    const fSize = Math.min(tapestryScale * fp.size, usableHalfW * 0.46);
+    const g = pickBoldCollectionGlyph(archive, fp.col, fp.offset, activeCollection);
+
+    drawSolid(g, cx - distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(g, cx + distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
+
+    if (fp.companionDx && fp.companionSize) {
+      const cDist = Math.min(usableHalfW * 0.52, fp.companionDx * (isWide ? w * 0.72 : w));
+      const cSize = tapestryScale * fp.companionSize;
+      const cg = pickBoldCollectionGlyph(archive, 'symbols', hatWalk + i * 7 + 4, activeCollection);
+      drawSolid(cg, cx - cDist, fy + h * 0.025, cSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+      drawSolid(cg, cx + cDist, fy + h * 0.025, cSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
+    }
+  }
+}
+
+// ============================================================================
+// v4 Showcase 5: CROSS-CORPUS MATCHED TWINS (40 verified paired silhouettes)
+// ============================================================================
+
+export function drawNnCrossCorpusScene(
+  w: number,
+  h: number,
+  minDim: number,
+  archive: PetroglyphArchive,
+  walk: NnWalkMotionState,
+  userScale: number,
+  drawSolid: DrawSolidGlyphFn,
+  drawHollow: DrawHollowGlyphFn
+): void {
+  const {
+    kickWalk,
+    melodyWalk,
+    snareFlip,
+    xrayReveal,
+    activeCollection = 'all',
+  } = walk;
+
+  const isPortrait = h >= w;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const basePair = Math.floor(kickWalk * 0.5 + melodyWalk * 0.25);
+
+  // Center monumental matched twin pair
+  const [heroL, heroR] = pickCrossCorpusPairSafe(archive, basePair, activeCollection);
+  const heroSize = minDim * (isPortrait ? 0.38 : 0.42) * clamp(userScale, 0.78, 1.2);
+  const heroGap = Math.min(w * 0.23, heroSize * 0.62);
+
+  if (xrayReveal > 0.42) {
+    drawHollow(heroL, cx - heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, snareFlip);
+    drawHollow(heroR, cx + heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, snareFlip);
+  } else {
+    drawSolid(heroL, cx - heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, 1.08, snareFlip, false);
+    drawSolid(heroR, cx + heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, 1.08, snareFlip, false);
+  }
+
+  // Surrounding neighboring matched pairs (above & below on portrait, flanking columns on desktop)
+  const satOffsets = [-2, -1, 1, 2];
+  const satSize = minDim * (isPortrait ? 0.145 : 0.16) * clamp(userScale, 0.78, 1.18);
+
+  for (let i = 0; i < satOffsets.length; i++) {
+    const off = satOffsets[i];
+    const [pairL, pairR] = pickCrossCorpusPairSafe(archive, basePair + off, activeCollection);
+    if (isPortrait) {
+      const py = off < 0 ? h * (off === -2 ? 0.11 : 0.24) : h * (off === 1 ? 0.76 : 0.89);
+      const gap = w * 0.21;
+      drawSolid(pairL, cx - gap, py, satSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+      drawSolid(pairR, cx + gap, py, satSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    } else {
+      const side = off < 0 ? -1 : 1;
+      const row = Math.abs(off) === 1 ? -1 : 1;
+      const px = cx + side * w * 0.36;
+      const py = cy + row * h * 0.26;
+      const gap = satSize * 0.62;
+      drawSolid(pairL, px - gap, py, satSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+      drawSolid(pairR, px + gap, py, satSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    }
+  }
+}
+
+// ============================================================================
+// v4 Showcase 6: UNIFIED 7-COLLECTION GLOBAL ATLAS (100% Pure White)
+// ============================================================================
+
+export function drawNnGlobalAtlasScene(
+  w: number,
+  h: number,
+  minDim: number,
+  archive: PetroglyphArchive,
+  walk: NnWalkMotionState,
+  userScale: number,
+  drawSolid: DrawSolidGlyphFn,
+  drawHollow: DrawHollowGlyphFn
+): void {
+  const {
+    kickWalk,
+    bassWalk,
+    melodyWalk,
+    snareWalk,
+    hatWalk,
+    kickSpin,
+    snareFlip,
+    xrayReveal,
+    activeCollection = 'all',
+  } = walk;
+
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  // Monumental center hero from new_global
+  const centerGlyph = pickCollectionGlyph(archive, 'new_global', kickWalk + bassWalk * 0.5, activeCollection);
+  const centerSize = minDim * 0.28 * clamp(userScale, 0.78, 1.2);
+  if (xrayReveal > 0.42) {
+    drawHollow(centerGlyph, cx, cy, centerSize, 0, 1.0, PURE_WHITE, snareFlip);
+  } else {
+    drawSolid(centerGlyph, cx, cy, centerSize, 0, 1.0, PURE_WHITE, 1.08, snareFlip, false);
+  }
+
+  // 6 orbiting collection sectors around new_global representing all other v4 collections
+  const sectors: Array<{ col: V4CollectionId; walkPos: number }> = [
+    { col: 'humans', walkPos: kickWalk },
+    { col: 'animals', walkPos: melodyWalk },
+    { col: 'ships', walkPos: snareWalk },
+    { col: 'symbols', walkPos: hatWalk },
+    { col: 'entire_corpus_highlight', walkPos: bassWalk },
+    { col: 'cross_corpus_matches', walkPos: kickWalk + snareWalk },
+  ];
+
+  const innerR = minDim * 0.295 * clamp(userScale, 0.78, 1.15);
+  const outerR = minDim * 0.43 * clamp(userScale, 0.78, 1.15);
+  const innerSize = minDim * 0.135 * clamp(userScale, 0.78, 1.15);
+  const outerSize = minDim * 0.085 * clamp(userScale, 0.78, 1.15);
+
+  for (let i = 0; i < sectors.length; i++) {
+    const a = (i / sectors.length) * Math.PI * 2 - Math.PI * 0.5 + kickSpin * 0.15;
+    const sec = sectors[i];
+    const gMain = pickCollectionGlyph(archive, sec.col, sec.walkPos, activeCollection);
+    drawSolid(gMain, cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR, innerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+
+    // 2 outer sequence satellites flanking each collection sector
+    for (const delta of [-0.2, 0.2]) {
+      const sa = a + delta;
+      const gSat = pickCollectionGlyph(archive, sec.col, sec.walkPos + (delta > 0 ? 4 : -4), activeCollection);
+      drawSolid(gSat, cx + Math.cos(sa) * outerR, cy + Math.sin(sa) * outerR, outerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
     }
   }
 }

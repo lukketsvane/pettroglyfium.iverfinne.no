@@ -11,6 +11,10 @@ import {
   SUITE_TRACK,
 } from './audio/tracks';
 import { MasteringAudioEngine } from './audio/masteringEngine';
+import {
+  ARCHIVE_COLLECTIONS,
+  type ArchiveCollectionId,
+} from './audio/petroglyphLib';
 import { PetroglyphCanvas } from './components/PetroglyphCanvas';
 import { DEFAULT_SOUND_SEPARATION } from './components/soundEmbodiment';
 import { VJ_SCENES } from './components/vjScenes';
@@ -30,7 +34,12 @@ interface SavedStagePrefs {
   soundSeparation?: number;
   reactivityScale?: number;
   masterVolume?: number;
+  activeCollection?: ArchiveCollectionId;
 }
+
+const VALID_COLLECTIONS = new Set<ArchiveCollectionId>(
+  ARCHIVE_COLLECTIONS.map((c) => c.id)
+);
 
 function loadSavedStagePrefs(): SavedStagePrefs {
   if (typeof window === 'undefined') return {};
@@ -55,6 +64,11 @@ function loadSavedStagePrefs(): SavedStagePrefs {
         typeof parsed.masterVolume === 'number'
           ? clamp(parsed.masterVolume, 0, 1)
           : undefined,
+      activeCollection:
+        typeof parsed.activeCollection === 'string' &&
+        VALID_COLLECTIONS.has(parsed.activeCollection as ArchiveCollectionId)
+          ? (parsed.activeCollection as ArchiveCollectionId)
+          : undefined,
     };
   } catch {
     return {};
@@ -63,6 +77,12 @@ function loadSavedStagePrefs(): SavedStagePrefs {
 
 /** Curated 100% archival Obsidian-Chalk compositions navigated seamlessly via vertical swipe or arrows */
 const SWIPE_COMPOSITIONS: PetroglyphSceneComposition[] = [
+  'nn_mosaic_body',
+  'nn_sacred_clusters',
+  'nn_twin_vortex',
+  'nn_ceremonial_tapestry',
+  'nn_cross_corpus',
+  'nn_global_atlas',
   ...VJ_SCENES.map(({ id }) => id),
   'nn_monolith',
   'nn_kaleidoscope',
@@ -126,6 +146,9 @@ export default function App() {
   );
   const [masterVolume, setMasterVolume] = useState<number>(
     initialPrefsRef.current.masterVolume ?? 0.92
+  );
+  const [activeCollection, setActiveCollection] = useState<ArchiveCollectionId>(
+    initialPrefsRef.current.activeCollection ?? 'all'
   );
   const [gestureSeedBump, setGestureSeedBump] = useState<number>(0);
   const [lastGesture, setLastGesture] = useState<string>('none');
@@ -194,12 +217,13 @@ export default function App() {
           soundSeparation: Number(soundSeparation.toFixed(3)),
           reactivityScale: Number(reactivityScale.toFixed(3)),
           masterVolume: Number(masterVolume.toFixed(3)),
+          activeCollection,
         })
       );
     } catch {
       // Ignore storage quota / private mode restrictions
     }
-  }, [gestureScale, soundSeparation, reactivityScale, masterVolume]);
+  }, [gestureScale, soundSeparation, reactivityScale, masterVolume, activeCollection]);
 
   // Prevent native iOS Safari gesturestart/gesturechange pinch hijack over the full-bleed stage
   useEffect(() => {
@@ -370,6 +394,16 @@ export default function App() {
     const next = COMPOSITION_MODES[(idx + 1) % COMPOSITION_MODES.length].id;
     setComposition(next);
   }, [composition]);
+
+  const handleCycleCollection = useCallback((delta: 1 | -1 = 1) => {
+    setActiveCollection((prev) => {
+      const idx = ARCHIVE_COLLECTIONS.findIndex((c) => c.id === prev);
+      const baseIdx = idx >= 0 ? idx : 0;
+      const nextIdx =
+        (baseIdx + delta + ARCHIVE_COLLECTIONS.length) % ARCHIVE_COLLECTIONS.length;
+      return ARCHIVE_COLLECTIONS[nextIdx].id;
+    });
+  }, []);
 
   const handleToggleRecord = useCallback(async () => {
     if (isRecording) {
@@ -647,9 +681,26 @@ export default function App() {
       } else if (e.key === '0') {
         setLookOverride(null);
         setComposition('auto');
+        setActiveCollection('all');
         setGestureScale(1.0);
         setSoundSeparation(DEFAULT_SOUND_SEPARATION);
         setReactivityScale(1.15);
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        handleCycleCollection(e.shiftKey ? -1 : 1);
+      } else if (e.key >= '1' && e.key <= '7') {
+        e.preventDefault();
+        const v4Keys: ArchiveCollectionId[] = [
+          'new_global',
+          'entire_corpus_highlight',
+          'animals',
+          'ships',
+          'humans',
+          'symbols',
+          'cross_corpus_matches',
+        ];
+        const picked = v4Keys[Number(e.key) - 1];
+        if (picked) setActiveCollection(picked);
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         handleCycleLook();
@@ -700,6 +751,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    handleCycleCollection,
     handleCycleComposition,
     handleCycleLook,
     handleStepComposition,
@@ -735,6 +787,7 @@ export default function App() {
       data-playlist-index={playlistIndex}
       data-active-look={renderedLook}
       data-active-composition={renderedComp}
+      data-active-collection={activeCollection}
       data-composition-mode={composition}
       data-gesture-zoom={gestureScale.toFixed(2)}
       data-sound-separation={soundSeparation.toFixed(2)}
@@ -765,6 +818,7 @@ export default function App() {
         scoredTrack={!isCustomPlaylist}
         lookOverride={lookOverride}
         composition={composition}
+        activeCollection={activeCollection}
         params={SUITE_TRACK.signatureParams}
         bypassed={false}
         isPlaying={isPlaying}

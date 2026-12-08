@@ -59,3 +59,28 @@ test('manual and adaptive proposals use the same responsive separation layout, i
   assert.notEqual(separateArchivePlacement(single,390,844,0).size,single.size);
   assert.notEqual(separateArchivePlacement(single,390,844,SEPARATION_STEPS).y,single.y);
 });
+
+test('activeCollection clamps ArchiveSequence glyph indices inside the selected slice',()=>{
+  const slicedArchive={
+    count:glyphs.length,
+    getGlyph:(i:number)=>glyphs[i],
+    resolveInCollection:(raw:number)=>8+(((raw%4)+4)%4),
+  } as unknown as PetroglyphArchive;
+  const stage=new ArchiveSequence();
+  for(const frameStep of [0,1,2,3,4,5]){
+    const out=stage.frame(
+      slicedArchive,
+      'collection-scope',
+      cursor([frameStep,frameStep,frameStep,frameStep,frameStep]),
+      NEUTRAL_SEPARATION_STEP,
+      false,
+      ()=>[node(1,100,0),node(-100,200,0)],
+      'ships'
+    );
+    assert.equal(out.length,2);
+    for(const item of out){
+      assert.ok((item.glyph.archiveIndex??-1)>=8 && (item.glyph.archiveIndex??-1)<12);
+    }
+  }
+});
+

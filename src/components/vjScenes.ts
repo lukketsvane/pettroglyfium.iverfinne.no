@@ -1,4 +1,4 @@
-import type { BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
+import { NN_WALK_FAMILIES, type ArchiveCollectionId, type BuiltGlyph, type PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchiveEmitter } from './archiveViewMorph';
 
 export const VJ_SCENES = [
@@ -57,8 +57,8 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
   const d=Math.min(w,h),cx=w/2,cy=h/2,tau=Math.PI*2;
   const s=d*zoom;
   const nodes:{x:number;y:number;size:number;offset:number;pool:string;rotation:number;flip:boolean;shade:number}[]=[];
-  const add=(x:number,y:number,size:number,offset=0,pool='rich',rotation=0,flip=false,shade=255)=>{
-    nodes.push({x,y,size,offset,pool,rotation,flip,shade});
+  const add=(x:number,y:number,size:number,offset=0,pool='rich',rotation=0,flip=false,_shade=255)=>{
+    nodes.push({x,y,size,offset,pool,rotation,flip,shade:255});
   };
   const orbit=(radius:number,a:number)=>[cx+Math.cos(a)*radius,cy+Math.sin(a)*radius];
   if(mode==='vj_orbit'){
@@ -68,7 +68,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
       const turn=clock*[.045,-.025,.013][k]-Math.PI/2+(k%2)*Math.PI/n;
       for(let j=0;j<n;j++){
         const a=turn+tau*j/n,[x,y]=orbit(r,a);
-        add(x,y,s*[.11,.085,.054][k],11+k*37+j*3,'rich',k===0?0:a+Math.PI/2,false,[235,190,145][k]);
+        add(x,y,s*[.11,.085,.054][k],11+k*37+j*3,'rich',k===0?0:a+Math.PI/2,false,255);
       }
     }
   }else if(mode==='vj_triskelion'){
@@ -78,11 +78,11 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
       add(x,y,s*.34,0,'tall',a+Math.PI/2);
       for(let k=0;k<4;k++){
         const b=a+(k-1.5)*.37,[px,py]=orbit(s*.37,b);
-        add(px,py,s*.12,19+k*17,'rich',b+Math.PI/2,false,245);
+        add(px,py,s*.12,19+k*17,'rich',b+Math.PI/2,false,255);
       }
       for(let k=0;k<6;k++){
         const b=a+(k-2.5)*.29,[px,py]=orbit(s*.49,b);
-        add(px,py,s*.075,90+k*7,'rich',b+Math.PI/2,false,175);
+        add(px,py,s*.075,90+k*7,'rich',b+Math.PI/2,false,255);
       }
     }
   }else if(mode==='vj_mirror'){
@@ -94,8 +94,8 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
         const x=Math.cos(a)*r*(w/Math.max(w,h)),y=Math.sin(a)*r;
         const sz=s*.29*q;
         for(const vertical of [-1,1]){
-          add(cx+x,cy+vertical*y,sz,depth*53+j*9,'rich',vertical*(a-Math.PI/2),false,Math.max(120,255-depth*17));
-          add(cx-x,cy+vertical*y,sz,depth*53+j*9,'rich',-vertical*(a-Math.PI/2),true,Math.max(120,255-depth*17));
+          add(cx+x,cy+vertical*y,sz,depth*53+j*9,'rich',vertical*(a-Math.PI/2),false,255);
+          add(cx-x,cy+vertical*y,sz,depth*53+j*9,'rich',-vertical*(a-Math.PI/2),true,255);
         }
       }
     }
@@ -108,7 +108,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
       for(let j=0;j<n;j++){
         const x=cx+((j+.5)/n-.5)*w*.91*zoom;
         const sz=Math.min(s*.28*Math.pow(.66,depth),w*.83/n);
-        add(x,y,sz,depth*17+j*2,'rich',0,false,Math.max(135,255-depth*17));
+        add(x,y,sz,depth*17+j*2,'rich',0,false,255);
       }
     }
   }else if(mode==='vj_spiral'){
@@ -117,7 +117,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
       const q=j/(n-1),y=h*(.88-.80*Math.pow(q,.81));
       const x=cx+Math.sin(q*8*Math.PI+clock*.08)*w*.29*(1-q)*zoom;
       const size=s*(.27*Math.pow(1-q,2.4)+.024);
-      add(x,y,size,j*3,j===0?'tall':'rich',0,false,Math.max(145,255-j*4));
+      add(x,y,size,j*3,j===0?'tall':'rich',0,false,255);
     }
   }else if(mode==='vj_network'){
     add(cx,cy,s*.20,0,'tall');
@@ -131,7 +131,7 @@ export function makeVjLayout(mode: VjSceneId, w: number, h: number, clock: numbe
         for(let j=0;j<n;j++){
           const a=axis+((j+.5)/n-.5)*(tau/branches)*.86;
           const [x,y]=orbit(r,a);
-          add(x,y,s*[.095,.067,.047,.028][depth],arm*79+depth*13+j*2,'rich',a+Math.PI/2,false,[255,220,180,150][depth]);
+          add(x,y,s*[.095,.067,.047,.028][depth],arm*79+depth*13+j*2,'rich',a+Math.PI/2,false,255);
         }
       }
     }
@@ -218,11 +218,12 @@ export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: n
   ctx.restore();
 }
 
-export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: number, h: number, archive: PetroglyphArchive, clock: number, walk: number, familyIndex: number, zoom: number, emit?: ArchiveEmitter) {
+export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: number, h: number, archive: PetroglyphArchive, clock: number, walk: number, familyIndex: number, zoom: number, emit?: ArchiveEmitter, activeCollection: ArchiveCollectionId = 'all') {
   const {nodes} = makeVjLayout(mode,w,h,clock,zoom);
   const poolIndex = (pool: Uint32Array, offset: number) => pool.length ? pool[((offset%pool.length)+pool.length)%pool.length] : 0;
-  const family = ['humans','animals','boats','symbols','hybrids'] as const;
-  const anchor = archive.getFamilyStart(family[((familyIndex%5)+5)%5]);
+  const familyLen = NN_WALK_FAMILIES.length;
+  const activeFamily = NN_WALK_FAMILIES[((familyIndex % familyLen) + familyLen) % familyLen];
+  const anchor = archive.getFamilyStart(activeFamily);
   const cursor = Math.floor(walk/4);
   const rich = archive.allRich;
   const tall = archive.tallFigures;
@@ -232,15 +233,25 @@ export function drawVjScene(ctx: CanvasRenderingContext2D, mode: VjSceneId, w: n
     return lo;
   };
   const richStart=nearest(rich,anchor),tallStart=nearest(tall,anchor);
+  const hasV4Walk = typeof archive.getFamilyWalkGlyph === 'function' && typeof archive.getCollectionGlyph === 'function';
   ctx.save();
   for(const [key,n] of nodes.entries()){
     if(n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h||n.size<2)continue;
-    const pool=n.pool==='tall'?tall:rich;
-    const start=n.pool==='tall'?tallStart:richStart;
-    const index=n.pool==='humans'||n.pool==='boats'||n.pool==='animals'
-      ? ((archive.getFamilyStart(n.pool)+cursor+n.offset)%archive.count+archive.count)%archive.count
-      : poolIndex(pool,start+cursor+n.offset);
-    const glyph=archive.getGlyph(index);
+    let glyph: BuiltGlyph;
+    if (activeCollection !== 'all' && hasV4Walk) {
+      glyph = archive.getCollectionGlyph(activeCollection, cursor + n.offset);
+    } else if (hasV4Walk && archive.hasV4Collections && (n.pool === 'humans' || n.pool === 'boats' || n.pool === 'animals')) {
+      glyph = archive.getFamilyWalkGlyph(n.pool, cursor + n.offset);
+    } else if (hasV4Walk && archive.hasV4Collections && (activeFamily === 'new_global' || activeFamily === 'highlight' || activeFamily === 'hybrids')) {
+      glyph = archive.getFamilyWalkGlyph(activeFamily, cursor + n.offset);
+    } else {
+      const pool=n.pool==='tall'?tall:rich;
+      const start=n.pool==='tall'?tallStart:richStart;
+      const index=n.pool==='humans'||n.pool==='boats'||n.pool==='animals'
+        ? ((archive.getFamilyStart(n.pool)+cursor+n.offset)%archive.count+archive.count)%archive.count
+        : poolIndex(pool,start+cursor+n.offset);
+      glyph=archive.getGlyph(index);
+    }
     if(emit)emit({key,glyph,x:n.x,y:n.y,size:n.size,rot:n.rotation,flip:n.flip,shade:n.shade});
     else drawGlyph(ctx,glyph,n.x,n.y,n.size,n.rotation,n.flip,n.shade);
   }

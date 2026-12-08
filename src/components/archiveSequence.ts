@@ -1,4 +1,4 @@
-import type { PetroglyphArchive } from '../audio/petroglyphLib';
+import type { ArchiveCollectionId, PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchivePlacement } from './archiveViewMorph';
 import { soundMorphologyRoot } from './archiveMorphology';
 import { DEFAULT_SOUND_SEPARATION, soundLaneCenter, soundVoiceForKey, type SoundFrameCursor } from './soundEmbodiment';
@@ -32,12 +32,16 @@ export class ArchiveSequence {
   private layout=-1;
   private revision=0;
 
-  frame(archive:PetroglyphArchive,scope:string,cursors:SoundFrameCursor[],layout:number,scored:boolean,proposal:(at:number)=>ArchivePlacement[]):ArchivePlacement[]{
+  frame(archive:PetroglyphArchive,scope:string,cursors:SoundFrameCursor[],layout:number,scored:boolean,proposal:(at:number)=>ArchivePlacement[],collection:ArchiveCollectionId='all'):ArchivePlacement[]{
     if(this.scope!==scope){
       this.scope=scope;this.held.clear();this.slots.clear();this.layout=layout;this.revision=0;
     }else if(layout!==this.layout){
       this.layout=layout;this.revision++;
     }
+    const resolve=(rawIdx:number)=>
+      collection!=='all'&&typeof archive.resolveInCollection==='function'
+        ? archive.resolveInCollection(rawIdx,collection)
+        : wrap(rawIdx,archive.count);
     const snapshots=new Map<number,ArchivePlacement[]>();
     const result:ArchivePlacement[]=[];
     for(let band=0;band<cursors.length;band++){
@@ -53,12 +57,12 @@ export class ArchiveSequence {
         if(sequenceBand(n.key)!==band)continue;
         let slot=this.slots.get(n.key);
         if(!slot){
-          const origin=n.glyph.archiveIndex??soundMorphologyRoot(archive,band);
+          const origin=resolve(n.glyph.archiveIndex??soundMorphologyRoot(archive,band));
           slot={origin,startFrame:cursor.frame,placement:n,index:origin};
         }
         const index=scored
-          ? wrap((n.glyph.archiveIndex??soundMorphologyRoot(archive,band))+cursor.frame+layout,archive.count)
-          : wrap(slot.origin+cursor.frame-slot.startFrame+this.revision,archive.count);
+          ? resolve((n.glyph.archiveIndex??soundMorphologyRoot(archive,band))+cursor.frame+layout)
+          : resolve(slot.origin+cursor.frame-slot.startFrame+this.revision);
         let selected={...n,glyph:archive.getGlyph(index)};
         if(!scored&&this.slots.has(n.key)&&index===slot.index)selected=slot.placement;
         slot={...slot,index,placement:selected};

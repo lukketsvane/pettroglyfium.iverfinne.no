@@ -1,15 +1,33 @@
-import type { PetroglyphArchive } from '../audio/petroglyphLib';
+import type { ArchiveCollectionId, PetroglyphArchive, V4CollectionId } from '../audio/petroglyphLib';
 import { smooth, type SoundStructure } from '../audio/audioStructure';
 import { soundMorphologyRoot, relatedArchiveGlyph } from './archiveMorphology';
 import { soundLaneCenter, soundVoiceForKey, type SoundVoice } from './soundEmbodiment';
 import type { ArchivePlacement } from './archiveViewMorph';
+
+const VOICE_V4_COLLECTIONS: readonly V4CollectionId[] = [
+  'humans',
+  'animals',
+  'ships',
+  'new_global',
+  'symbols',
+];
 
 const hash=(key:number)=>((Math.imul(key+104729,2654435761)>>>0)/4294967296);
 const ensembleIndices=new WeakMap<PetroglyphArchive,number[]>();
 function ensembleIndex(archive:PetroglyphArchive,i:number):number {
   let indices=ensembleIndices.get(archive);
   if(!indices){indices=[];ensembleIndices.set(archive,indices);}
-  if(indices[i]===undefined){const root=soundMorphologyRoot(archive,i%5);indices[i]=i>=5?relatedArchiveGlyph(archive,root,i):root;}
+  if(indices[i]===undefined){
+    if(archive.hasV4Collections&&typeof archive.getCollectionSlice==='function'){
+      const slice=archive.getCollectionSlice(VOICE_V4_COLLECTIONS[i%VOICE_V4_COLLECTIONS.length]);
+      if(slice&&slice.count>0){
+        indices[i]=slice.start+((i*17)%slice.count);
+        return indices[i];
+      }
+    }
+    const root=soundMorphologyRoot(archive,i%5);
+    indices[i]=i>=5?relatedArchiveGlyph(archive,root,i):root;
+  }
   return indices[i];
 }
 
@@ -18,10 +36,14 @@ export function soundBodyBudget(s:SoundStructure,scored:boolean):number {
   return organized*(scored?28:10)*(.60+.40*s.level);
 }
 
-export function makeSoundBodies(archive:PetroglyphArchive,proposal:ArchivePlacement[],s:SoundStructure,voices:SoundVoice[],w:number,h:number,separation:number,zoom:number,react:number,scored:boolean):ArchivePlacement[] {
+export function makeSoundBodies(archive:PetroglyphArchive,proposal:ArchivePlacement[],s:SoundStructure,voices:SoundVoice[],w:number,h:number,separation:number,zoom:number,react:number,scored:boolean,activeCollection:ArchiveCollectionId='all'):ArchivePlacement[] {
   if(scored&&!proposal.length)return [];
   const d=Math.min(w,h),cx=w/2,cy=h/2,budget=soundBodyBudget(s,scored),organized=smooth((s.complexity-.12)/.78);
-  const root=archive.getGlyph(soundMorphologyRoot(archive,3));
+  const root=activeCollection!=='all'&&typeof archive.getCollectionGlyph==='function'
+    ? archive.getCollectionGlyph(activeCollection,0)
+    : archive.hasV4Collections&&typeof archive.getCollectionGlyph==='function'
+    ? archive.getCollectionGlyph('entire_corpus_highlight',0)
+    : archive.getGlyph(soundMorphologyRoot(archive,3));
   const available=scored?smooth(Math.max(...proposal.map(n=>n.size))/(d*.17*zoom)):1;
   const primarySize=d*(.46-.31*organized)*zoom*available;
   const primary:ArchivePlacement={key:-100,glyph:root,x:cx,y:cy,size:primarySize,rot:0,flip:false,shade:255};
@@ -33,7 +55,9 @@ export function makeSoundBodies(archive:PetroglyphArchive,proposal:ArchivePlacem
     ? proposal.slice().sort((a,b)=>hash(a.key)-hash(b.key)).slice(0,maxCount)
     : Array.from({length:10},(_,i)=>{
         const band=i%5,ring=Math.floor(i/5),a=-Math.PI/2+band*2*Math.PI/5+ring*Math.PI/5,r=d*(ring?.39:.28)*zoom;
-        const glyph=archive.getGlyph(ensembleIndex(archive,i));
+        const glyph=activeCollection!=='all'&&typeof archive.getCollectionGlyph==='function'
+          ? archive.getCollectionGlyph(activeCollection,i*7)
+          : archive.getGlyph(ensembleIndex(archive,i));
         return {key:i+100,glyph,x:cx+Math.cos(a)*r,y:cy+Math.sin(a)*r,size:d*(ring?.095:.15)*zoom,rot:a+Math.PI/2,flip:false,shade:255};
       });
   for(let i=0;i<candidates.length;i++){
