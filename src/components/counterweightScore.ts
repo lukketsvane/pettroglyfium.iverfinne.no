@@ -1390,17 +1390,36 @@ export function makeCounterweightFrame(
 
 const hollowPoolCache = new WeakMap<PetroglyphArchive, number[]>();
 
+const LEGACY_BASE = 9998;
+const LEGACY_V4_START: Record<V4CollectionId, number> = {
+  new_global: 0,
+  entire_corpus_highlight: 420,
+  animals: 870,
+  ships: 1290,
+  humans: 1710,
+  symbols: 2130,
+  cross_corpus_matches: 2550,
+};
+
+function resolveCurated(archive: PetroglyphArchive, collection: V4CollectionId, idx: number): number {
+  const slice = archive.getCollectionSlice?.(collection);
+  if (!slice || archive.baseCount === LEGACY_BASE) return idx;
+  const local = idx - LEGACY_BASE - LEGACY_V4_START[collection];
+  return slice.start + (((local % slice.count) + slice.count) % slice.count);
+}
+
 function getSmoothHollowPool(archive: PetroglyphArchive): number[] {
   const cached = hollowPoolCache.get(archive);
   if (cached) return cached;
   const pool: number[] = [];
-  for (const idx of COUNTERWEIGHT_CURATED_WALKS.symbols) {
+  const symbols = COUNTERWEIGHT_CURATED_WALKS.symbols.map((idx) => resolveCurated(archive, 'symbols', idx));
+  for (const idx of symbols) {
     const contours = archive.getGlyph(idx).contours;
     if (contours.length >= 2 && contours.length <= 4) {
       pool.push(idx);
     }
   }
-  const finalPool = pool.length > 0 ? pool : [...COUNTERWEIGHT_CURATED_WALKS.symbols];
+  const finalPool = pool.length > 0 ? pool : symbols;
   hollowPoolCache.set(archive, finalPool);
   return finalPool;
 }
@@ -1415,7 +1434,7 @@ export function counterweightPlacements(
 ): ArchivePlacement[] {
   const frame = getCounterweightEvent(t);
   return makeCounterweightFrame(t, w, h, layoutStep).map((n, idx) => {
-    let baseIndex = n.index;
+    let baseIndex = resolveCurated(archive, n.collection, n.index);
     if (n.hollow && activeCollection === 'all') {
       const pool = getSmoothHollowPool(archive);
       const step = frame.steps[n.voice] ?? 0;
@@ -1484,7 +1503,7 @@ export function counterweightOverlays(
     r =
       activeCollection !== 'all' && typeof archive.resolveInCollection === 'function'
         ? archive.resolveInCollection(f.index, activeCollection)
-        : f.index;
+        : resolveCurated(archive, f.collection, f.index);
     resolvedIndices.set(idx, r);
     return r;
   };

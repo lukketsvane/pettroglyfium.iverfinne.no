@@ -565,19 +565,16 @@ export function createPetroglyphArchive(
 
 let archivePromise: Promise<PetroglyphArchive> | null = null;
 
+export const EMPTY_BASE_ARCHIVE: RawPetroglyphPayload = { n: 0, off: [0], b64: '' };
+
 export function loadPetroglyphArchive(): Promise<PetroglyphArchive> {
   if (!archivePromise) {
-    const loadLib = fetch('/lib.json').then((res) => {
-      if (!res.ok) throw new Error(`Failed to load /lib.json (${res.status})`);
-      return res.json() as Promise<RawPetroglyphPayload>;
-    });
-    const loadV4 = fetch('/v4-collections.json')
-      .then((res) => (res.ok ? (res.json() as Promise<RawV4CollectionsPayload>) : null))
-      .catch(() => null);
-
-    archivePromise = Promise.all([loadLib, loadV4]).then(([libPayload, v4Payload]) =>
-      createPetroglyphArchive(libPayload, v4Payload)
-    );
+    archivePromise = fetch('/v4-collections.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to load /v4-collections.json (${res.status})`);
+        return res.json() as Promise<RawV4CollectionsPayload>;
+      })
+      .then((v4Payload) => createPetroglyphArchive(EMPTY_BASE_ARCHIVE, v4Payload));
   }
   return archivePromise;
 }

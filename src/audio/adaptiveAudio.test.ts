@@ -97,13 +97,14 @@ function addSubKick(
   }
 }
 
-test('Mosseveien — Counterweight is the default on-load track with adaptive_ensemble composition', () => {
-  assert.equal(PRELOADED_TRACKS[0].id, 'mosseveien-counterweight');
-  assert.equal(SUITE_TRACK.id, 'mosseveien-counterweight');
-  assert.equal(SUITE_TRACK.audioUrl, '/assets/aistudio/Mosseveien_Counterweight_5edfa584.mp3');
-  assert.equal(SUITE_TRACK.defaultComposition, 'adaptive_ensemble');
+test('Confluence is the default on-load track with its scored music video', () => {
+  assert.equal(PRELOADED_TRACKS[0].id, 'confluence');
+  assert.equal(SUITE_TRACK.id, 'confluence');
+  assert.equal(SUITE_TRACK.audioUrl, '/assets/aistudio/Confluence_v6.mp3');
+  assert.equal(SUITE_TRACK.defaultComposition, 'nn_monolith');
   assert.equal(SUITE_TRACK.defaultLook, 'void');
-  assert.ok(SUITE_TRACK.durationSec > 260 && SUITE_TRACK.durationSec < 275);
+  assert.ok(SUITE_TRACK.durationSec > 545 && SUITE_TRACK.durationSec < 555);
+  assert.equal(PRELOADED_TRACKS[1].id, 'mosseveien-counterweight');
 });
 
 test('RhythmInstrumentTracker locks tempo across 80 BPM kick, 100 BPM pure handclaps, 128 BPM kick, and 156 BPM percussion', () => {

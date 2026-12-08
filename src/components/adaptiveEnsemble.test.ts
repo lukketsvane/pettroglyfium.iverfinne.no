@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   createPetroglyphArchive,
+  EMPTY_BASE_ARCHIVE,
   type RawPetroglyphPayload,
   type RawV4CollectionsPayload,
 } from '../audio/petroglyphLib';
@@ -23,9 +24,7 @@ if (typeof (globalThis as unknown as { Path2D?: unknown }).Path2D === 'undefined
   (globalThis as unknown as { Path2D: unknown }).Path2D = MockPath2D;
 }
 
-const basePayload = JSON.parse(
-  fs.readFileSync(path.resolve(process.cwd(), 'public/lib.json'), 'utf8')
-) as RawPetroglyphPayload;
+const basePayload: RawPetroglyphPayload = EMPTY_BASE_ARCHIVE;
 const v4Payload = JSON.parse(
   fs.readFileSync(path.resolve(process.cwd(), 'public/v4-collections.json'), 'utf8')
 ) as RawV4CollectionsPayload;

@@ -17,6 +17,7 @@ import {
 } from '../audio/counterweightAnalysis';
 import {
   createPetroglyphArchive,
+  EMPTY_BASE_ARCHIVE,
   type RawPetroglyphPayload,
   type RawV4CollectionsPayload,
 } from '../audio/petroglyphLib';
@@ -236,9 +237,7 @@ describe('counterweightScore', () => {
   });
 
   it('emits valid counterweightOverlays with live silhouetteDistance labels for lineage_spire and geodesic_constellation', () => {
-    const lib = JSON.parse(
-      fs.readFileSync(path.resolve(process.cwd(), 'public/lib.json'), 'utf8')
-    ) as RawPetroglyphPayload;
+    const lib: RawPetroglyphPayload = EMPTY_BASE_ARCHIVE;
     const v4 = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), 'public/v4-collections.json'), 'utf8')
     ) as RawV4CollectionsPayload;

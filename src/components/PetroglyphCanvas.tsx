@@ -17,7 +17,8 @@ import {
   type PetroglyphArchive,
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
-import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
+import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
+import { CONFLUENCE_TRACK_ID, getConfluenceCue } from './confluenceScore';
 import type { ArchivePlacement, ArchiveSceneOverlay } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
@@ -844,7 +845,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       if (look.isLightPaper) {
         ctx.save();
         ctx.translate(x + 1, y + 1);
-        ctx.rotate(rotation);
+        ctx.rotate(uprightRotation(rotation));
         ctx.scale(flip ? -k : k, k);
         ctx.translate(-bounds[0], -bounds[1]);
         ctx.fillStyle = `rgba(${look.ghost}, ${0.36 * shadeAlpha})`;
@@ -861,7 +862,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         for (const [ox, oy, oa] of offsets) {
           ctx.save();
           ctx.translate(x + ox, y + oy);
-          ctx.rotate(rotation);
+          ctx.rotate(uprightRotation(rotation));
           ctx.scale(flip ? -k : k, k);
           ctx.translate(-bounds[0], -bounds[1]);
           ctx.fillStyle = `rgba(${look.fleck}, ${oa * shadeAlpha})`;
@@ -872,7 +873,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(rotation);
+      ctx.rotate(uprightRotation(rotation));
       ctx.scale(flip ? -k : k, k);
       ctx.translate(-bounds[0], -bounds[1]);
       ctx.fillStyle = shade >= 254 ? `rgb(${look.ink})` : `rgba(${look.ink}, ${shadeAlpha})`;
@@ -906,7 +907,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         for (const [ox, oy] of offsets) {
           ctx.save();
           ctx.translate(x + ox, y + oy);
-          ctx.rotate(rotation);
+          ctx.rotate(uprightRotation(rotation));
           ctx.scale(flip ? -k : k, k);
           ctx.translate(-bounds[0], -bounds[1]);
           ctx.strokeStyle = `rgba(${look.fleck}, ${0.72 * shadeAlpha})`;
@@ -920,7 +921,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(rotation);
+      ctx.rotate(uprightRotation(rotation));
       ctx.scale(flip ? -k : k, k);
       ctx.translate(-bounds[0], -bounds[1]);
       ctx.strokeStyle =
@@ -1120,7 +1121,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         scoredTrack: useScore,
         lookOverride: manualLook,
         composition: compMode,
-        activeCollection: currentCollection,
+        activeCollection: chosenCollection,
         params: mParams,
         bypassed: isBypassed,
         isPlaying: playing,
@@ -1177,7 +1178,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         useScore && compMode === 'auto' && activeTrack.id === 'mosseveien-counterweight';
       const fraktalAuto = useScore && compMode === 'auto' && activeTrack.id === 'sprakmaskina-fraktal';
       const kammerAuto=useScore&&compMode==='auto'&&activeTrack.id==='sprakmaskina-kammerkonsert';
-      const adaptiveAuto=!counterweightAuto&&!fraktalAuto&&!kammerAuto&&compMode==='auto';
+      const confluenceCue =
+        useScore && compMode === 'auto' && activeTrack.id === CONFLUENCE_TRACK_ID ? getConfluenceCue(trackTime) : null;
+      const confluenceBlackout = !!confluenceCue?.blackout;
+      const currentCollection =
+        confluenceCue && (chosenCollection ?? 'all') === 'all' ? confluenceCue.collection : chosenCollection;
+      const adaptiveAuto=!counterweightAuto&&!fraktalAuto&&!kammerAuto&&!confluenceCue&&compMode==='auto';
       const adaptiveDirective = adaptiveDirector.step(r, dt, playing, react, activeTrack.id);
 
       // Sync invisible live audio-adaptation attributes onto canvas (~5 Hz, zero React re-renders)
@@ -1213,7 +1219,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const activeLookId: PetroglyphLookId =
         manualLook !== null
           ? manualLook
-          : counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto
+          : counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto || confluenceCue
           ? 'void'
           : playing || trackTime > 0.2
           ? sceneCue.look
@@ -1222,6 +1228,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const activeComp: PetroglyphSceneComposition =
         counterweightAuto
           ? 'adaptive_ensemble'
+          : confluenceCue
+          ? confluenceCue.composition
           : kammerAuto
           ? getKammerCue(trackTime).composition
           : fraktalAuto
@@ -1460,7 +1468,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           });
         };
 
-        if(counterweightAuto||fraktalAuto||kammerAuto) {
+        if(counterweightAuto||fraktalAuto||kammerAuto||confluenceBlackout) {
         } else if (activeComp === 'adaptive_ensemble') {
           drawAdaptiveEnsembleScene(
             w,
@@ -3304,7 +3312,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95);
       liveVoices.read(r,dt,playing,activeTrack.id);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
-      const silence=fraktalAuto&&getFraktalCue(trackTime).shape==='void';
+      const silence=(fraktalAuto&&getFraktalCue(trackTime).shape==='void')||confluenceBlackout;
       let forms:ArchivePlacement[]=[];
       if(archive&&counterweightAuto){
         forms=counterweightPlacements(archive,trackTime,w,h,layout,currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
