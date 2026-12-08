@@ -185,7 +185,6 @@ export const COMPOSITION_MODES: Array<{ id: PetroglyphComposition; label: string
   { id: 'nn_contact_sheet', label: 'NN-Walk Specimen Wall' },
   { id: 'nn_totem_pillar', label: 'NN-Walk Totem Column' },
   { id: 'nn_quad_families', label: 'NN-Walk 4-Family Quartet' },
-  { id: 'nn_mosaic_body', label: 'NN-Walk Macro Mosaic (v4)' },
   { id: 'nn_sacred_clusters', label: 'NN-Walk 7-Cluster Rosettes (v4)' },
   { id: 'nn_twin_vortex', label: 'NN-Walk Twin Vortex Frieze (v4)' },
   { id: 'nn_ceremonial_tapestry', label: 'NN-Walk Ceremonial Tapestry (v4)' },
@@ -222,7 +221,6 @@ const TRANSPARENT_MASTER_PARAMS: MasteringParams = {
 
 const SUITE_SCENES: TrackDefinition['scenes'] = [
   { look: 'void', composition: 'adaptive_ensemble' },
-  { look: 'void', composition: 'nn_mosaic_body' },
   { look: 'void', composition: 'nn_sacred_clusters' },
   { look: 'void', composition: 'nn_twin_vortex' },
   { look: 'void', composition: 'nn_ceremonial_tapestry' },

@@ -22,6 +22,7 @@ import type { ArchivePlacement } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import { getKammerCue, kammerPlacements } from './kammerkonsertScore';
+import { counterweightPlacements, getCounterweightCue } from './counterweightScore';
 import { DEFAULT_SOUND_SEPARATION, LiveSoundVoices, measuredSoundVoices, measuredSoundStructure, measuredSoundFrames } from './soundEmbodiment';
 import { AdaptiveAudioDirector } from '../audio/adaptiveAudio';
 import { drawAdaptiveEnsembleScene } from './adaptiveEnsemble';
@@ -40,7 +41,6 @@ import {
   drawNnGlobalAtlasScene,
   drawNnKaleidoscopeScene,
   drawNnMonolithScene,
-  drawNnMosaicBodyScene,
   drawNnQuadFamiliesScene,
   drawNnSacredClustersScene,
   drawNnTotemPillarScene,
@@ -843,7 +843,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         activeComp === 'nn_contact_sheet' ||
         activeComp === 'nn_totem_pillar' ||
         activeComp === 'nn_quad_families' ||
-        activeComp === 'nn_mosaic_body' ||
         activeComp === 'nn_sacred_clusters' ||
         activeComp === 'nn_twin_vortex' ||
         activeComp === 'nn_ceremonial_tapestry' ||
@@ -1121,9 +1120,11 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const archive = archiveRef.current;
 
       const trackTime = getTrackTime();
+      const counterweightAuto =
+        useScore && compMode === 'auto' && activeTrack.id === 'mosseveien-counterweight';
       const fraktalAuto = useScore && compMode === 'auto' && activeTrack.id === 'sprakmaskina-fraktal';
       const kammerAuto=useScore&&compMode==='auto'&&activeTrack.id==='sprakmaskina-kammerkonsert';
-      const adaptiveAuto=!fraktalAuto&&!kammerAuto&&compMode==='auto';
+      const adaptiveAuto=!counterweightAuto&&!fraktalAuto&&!kammerAuto&&compMode==='auto';
       const adaptiveDirective = adaptiveDirector.step(r, dt, playing, react, activeTrack.id);
 
       // Sync invisible live audio-adaptation attributes onto canvas (~5 Hz, zero React re-renders)
@@ -1133,6 +1134,11 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         canvas.dataset.estimatedBpm = String(Math.round(adaptiveDirective.bpm));
         canvas.dataset.tempoConfidence = adaptiveDirective.tempoConfidence.toFixed(2);
         canvas.dataset.dominantStem = adaptiveDirective.dominantStem;
+        if (counterweightAuto) {
+          const cwCue = getCounterweightCue(trackTime);
+          canvas.dataset.counterweightCue = cwCue.label;
+          canvas.dataset.counterweightShape = cwCue.shape;
+        }
       }
 
       const totalDur = Math.max(30, getTrackDuration() || activeTrack.durationSec);
@@ -1145,14 +1151,16 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ((baseSceneIdx >= 0 ? baseSceneIdx : 0) + st.autoSceneOffset) % SUITE_TIMELINE.length;
       const sceneCue = SUITE_TIMELINE[shiftedIdx]?.cue ?? baseCue;
 
-      const activeLookId: PetroglyphLookId = fraktalAuto||kammerAuto||adaptiveAuto ? 'void' : manualLook
+      const activeLookId: PetroglyphLookId = counterweightAuto||fraktalAuto||kammerAuto||adaptiveAuto ? 'void' : manualLook
         ? manualLook
         : playing || trackTime > 0.2
         ? sceneCue.look
         : activeTrack.defaultLook;
 
       const activeComp: PetroglyphSceneComposition =
-        kammerAuto
+        counterweightAuto
+          ? 'adaptive_ensemble'
+          : kammerAuto
           ? getKammerCue(trackTime).composition
           : fraktalAuto
           ? (getFraktalCue(trackTime).composition as PetroglyphSceneComposition)
@@ -1325,7 +1333,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       captureScale=dpr;
 
       // 1. Atmospheric Backdrop
-      if (fraktalAuto || kammerAuto || adaptiveAuto || activeComp === 'adaptive_ensemble' || isVjScene(activeComp)) {
+      if (counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto || activeComp === 'adaptive_ensemble' || isVjScene(activeComp)) {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, w, h);
       } else {
@@ -1416,7 +1424,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           });
         };
 
-        if(fraktalAuto||kammerAuto) {
+        if(counterweightAuto||fraktalAuto||kammerAuto) {
         } else if (activeComp === 'adaptive_ensemble') {
           drawAdaptiveEnsembleScene(
             w,
@@ -1500,17 +1508,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           );
         } else if (activeComp === 'nn_quad_families') {
           drawNnQuadFamiliesScene(
-            w,
-            h,
-            minDim,
-            archive,
-            nnWalkState,
-            effectiveUserScale,
-            drawSolidArchival,
-            drawHollowArchival
-          );
-        } else if (activeComp === 'nn_mosaic_body') {
-          drawNnMosaicBodyScene(
             w,
             h,
             minDim,
@@ -3254,7 +3251,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=fraktalAuto&&getFraktalCue(trackTime).shape==='void';
       let forms:ArchivePlacement[]=[];
-      if(archive&&kammerAuto){
+      if(archive&&counterweightAuto){
+        forms=counterweightPlacements(archive,trackTime,w,h,layout,currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
+      }else if(archive&&kammerAuto){
         forms=kammerPlacements(archive,trackTime,w,h,layout).map((n,idx)=>{
           const mapped=currentCollection!=='all'&&typeof archive.resolveInCollection==='function'
             ? {...n,glyph:archive.getGlyph(archive.resolveInCollection(n.glyph.archiveIndex??idx,currentCollection))}

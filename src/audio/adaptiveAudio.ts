@@ -69,8 +69,8 @@ const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposit
   voice_lead: ['adaptive_ensemble', 'nn_ceremonial_tapestry', 'nn_echo_trail'],
   harmony_bed: ['adaptive_ensemble', 'nn_ceremonial_tapestry', 'nn_cross_corpus'],
   percussion: ['adaptive_ensemble', 'nn_sacred_clusters', 'nn_contact_sheet'],
-  groove: ['adaptive_ensemble', 'nn_twin_vortex', 'nn_mosaic_body'],
-  ensemble_climax: ['adaptive_ensemble', 'nn_global_atlas', 'nn_sacred_clusters', 'nn_mosaic_body'],
+  groove: ['adaptive_ensemble', 'nn_sacred_clusters', 'nn_cross_corpus'],
+  ensemble_climax: ['adaptive_ensemble', 'nn_global_atlas', 'nn_sacred_clusters', 'nn_ceremonial_tapestry'],
 };
 
 const PITCH_HISTORY_LEN = 12;

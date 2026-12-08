@@ -28,7 +28,6 @@ export type PetroglyphSceneComposition =
   | 'nn_contact_sheet'
   | 'nn_totem_pillar'
   | 'nn_quad_families'
-  | 'nn_mosaic_body'
   | 'nn_sacred_clusters'
   | 'nn_twin_vortex'
   | 'nn_ceremonial_tapestry'

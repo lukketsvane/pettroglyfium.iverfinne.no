@@ -17,7 +17,6 @@ import {
   drawNnGlobalAtlasScene,
   drawNnKaleidoscopeScene,
   drawNnMonolithScene,
-  drawNnMosaicBodyScene,
   drawNnQuadFamiliesScene,
   drawNnSacredClustersScene,
   drawNnTotemPillarScene,
@@ -108,7 +107,6 @@ const SCENES = [
   ['nn_contact_sheet', drawNnContactSheetScene],
   ['nn_totem_pillar', drawNnTotemPillarScene],
   ['nn_quad_families', drawNnQuadFamiliesScene],
-  ['nn_mosaic_body', drawNnMosaicBodyScene],
   ['nn_sacred_clusters', drawNnSacredClustersScene],
   ['nn_twin_vortex', drawNnTwinVortexScene],
   ['nn_ceremonial_tapestry', drawNnCeremonialTapestryScene],
@@ -159,23 +157,6 @@ for (const [name, renderScene] of SCENES) {
     }
   });
 }
-
-test('nn_mosaic_body populates both 5-icon friezes and a dense miniature macro silhouette', () => {
-  const draws: Array<{ x: number; y: number; size: number; index: number }> = [];
-  drawNnMosaicBodyScene(
-    390,
-    844,
-    390,
-    archive,
-    baseWalk,
-    1.0,
-    (g, x, y, size) => draws.push({ x, y, size, index: g.archiveIndex ?? -1 }),
-    () => {}
-  );
-  // 10 frieze icons (5 top + 5 bottom) + at least 60 miniature body mosaic glyphs
-  assert.ok(draws.length >= 70, `Expected dense macro mosaic, got ${draws.length}`);
-  assert.ok(draws.every((d) => d.index >= 9998), 'All mosaic glyphs should draw from v4 collections');
-});
 
 test('nn_sacred_clusters represents all 7 v4 collections in distinct rosettes', () => {
   const seenIndices: number[] = [];
