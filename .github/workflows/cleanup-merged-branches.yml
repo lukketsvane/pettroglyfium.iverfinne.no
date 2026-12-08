@@ -1,0 +1,30 @@
+name: Remove merged branches
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cleanup-merged-branches.yml']
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          while read -r branch expected; do
+            ref="repos/$GITHUB_REPOSITORY/git/ref/heads/$branch"
+            current=$(gh api "$ref" --jq '.object.sha')
+            test "$current" = "$expected"
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$current" --jq '.ahead_by')
+            test "$status" = 0
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch"
+            echo "Deleted $branch"
+          done <<'BRANCHES'
+          archive-frame-motion-check 0b76cc7ac4ae1e2b92d4311156298a387a971592
+          coherent-sound-bodies b9d039fcc2ce61e402f020b9aae6ab98543af7d3
+          morphology-continuity-check 44935e6d0fc4bad39e838cf6f25ea0c4647c5d45
+          sound-embodiment-check ff44c0707bee8e97bcb7bc5fccb990732d17020e
+          vj-monochrome-views 62b52132e46aaf80a30fd8726c30fc15d9154d68
+          BRANCHES
