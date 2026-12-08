@@ -4,6 +4,67 @@ export interface RawPetroglyphPayload {
   b64: string;
 }
 
+export type V4CollectionId =
+  | 'new_global'
+  | 'entire_corpus_highlight'
+  | 'animals'
+  | 'ships'
+  | 'humans'
+  | 'symbols'
+  | 'cross_corpus_matches';
+
+export type ArchiveCollectionId = 'all' | V4CollectionId;
+
+export interface RawV4CollectionSlice {
+  start: number;
+  count: number;
+  pairs?: number;
+}
+
+export interface RawV4CollectionsPayload extends RawPetroglyphPayload {
+  version: string;
+  collections: Record<V4CollectionId, RawV4CollectionSlice>;
+}
+
+export interface CollectionSlice {
+  id: V4CollectionId;
+  label: string;
+  start: number;
+  count: number;
+  pairs?: number;
+}
+
+export const V4_COLLECTION_IDS: readonly V4CollectionId[] = [
+  'new_global',
+  'entire_corpus_highlight',
+  'animals',
+  'ships',
+  'humans',
+  'symbols',
+  'cross_corpus_matches',
+];
+
+export const V4_COLLECTION_LABELS: Record<V4CollectionId, string> = {
+  new_global: 'New Global (v4)',
+  entire_corpus_highlight: 'Corpus Highlight (v4)',
+  animals: 'Animals (v4)',
+  ships: 'Ships (v4)',
+  humans: 'Humans (v4)',
+  symbols: 'Symbols (v4)',
+  cross_corpus_matches: 'Cross-Corpus Matches (v4)',
+};
+
+export const ARCHIVE_COLLECTIONS: readonly { id: ArchiveCollectionId; label: string }[] = [
+  { id: 'all', label: 'All Collections' },
+  { id: 'new_global', label: 'New Global (v4)' },
+  { id: 'entire_corpus_highlight', label: 'Corpus Highlight (v4)' },
+  { id: 'animals', label: 'Animals (v4)' },
+  { id: 'ships', label: 'Ships (v4)' },
+  { id: 'humans', label: 'Humans (v4)' },
+  { id: 'symbols', label: 'Symbols (v4)' },
+  { id: 'cross_corpus_matches', label: 'Cross-Corpus Matches (v4)' },
+];
+
 export interface DecodedContours {
   contours: number[][];
   segments: number[][];
@@ -16,27 +77,62 @@ export interface BuiltGlyph {
   segments: number[][];
 }
 
-export type NnWalkFamily = 'humans' | 'animals' | 'boats' | 'symbols' | 'hybrids';
+export type NnWalkFamily =
+  | 'humans'
+  | 'animals'
+  | 'boats'
+  | 'symbols'
+  | 'hybrids'
+  | 'new_global'
+  | 'highlight';
 
 export const NN_WALK_FAMILIES: readonly NnWalkFamily[] = [
   'humans',
   'animals',
   'boats',
   'symbols',
+  'new_global',
+  'highlight',
   'hybrids',
 ];
 
-/** Curated morphological neighborhood start fractions in the 9,998-frame NN-Walk archive */
+/** Curated morphological neighborhood start fractions in the base 9,998-frame archive (fallback when v4 is absent) */
 export const NN_WALK_FAMILY_FRACS: Record<NnWalkFamily, number> = {
   humans: 0.752,
   animals: 0.312,
   boats: 0.105,
   symbols: 0.462,
   hybrids: 0.662,
+  new_global: 0.54,
+  highlight: 0.22,
+};
+
+const FAMILY_TO_V4_COLLECTION: Record<NnWalkFamily, V4CollectionId> = {
+  humans: 'humans',
+  animals: 'animals',
+  boats: 'ships',
+  symbols: 'symbols',
+  new_global: 'new_global',
+  highlight: 'entire_corpus_highlight',
+  hybrids: 'cross_corpus_matches',
+};
+
+const V4_COLLECTION_TO_FALLBACK_FAMILY: Record<V4CollectionId, NnWalkFamily> = {
+  new_global: 'new_global',
+  entire_corpus_highlight: 'highlight',
+  animals: 'animals',
+  ships: 'boats',
+  humans: 'humans',
+  symbols: 'symbols',
+  cross_corpus_matches: 'hybrids',
 };
 
 export interface PetroglyphArchive {
   count: number;
+  baseCount: number;
+  v4Count: number;
+  hasV4Collections: boolean;
+  collections: Partial<Record<V4CollectionId, CollectionSlice>>;
   offsets: number[];
   bytes: Uint8Array;
   /** Normalized morphological complexity percentile (0..1) for each carving */
@@ -52,8 +148,18 @@ export interface PetroglyphArchive {
   getGlyph: (index: number) => BuiltGlyph;
   /** Strictly sequential nearest-neighbor walk lookup (wraps cleanly with zero skipping) */
   getWalkGlyph: (walkPos: number) => BuiltGlyph;
-  /** Returns the starting index for a morphological family neighborhood */
+  /** Returns the starting index for a morphological family neighborhood (uses v4 slice when available) */
   getFamilyStart: (family: NnWalkFamily) => number;
+  /** Strictly sequential walk inside a family's verified v4 NN-Walk sequence */
+  getFamilyWalkGlyph: (family: NnWalkFamily, walkPos: number) => BuiltGlyph;
+  /** Returns metadata slice for a specific v4 collection */
+  getCollectionSlice: (id: V4CollectionId) => CollectionSlice | null;
+  /** Strictly sequential walk inside a specific v4 collection (or full archive for 'all') */
+  getCollectionGlyph: (id: ArchiveCollectionId, step: number) => BuiltGlyph;
+  /** Maps any integer index into the active collection's index range */
+  resolveInCollection: (index: number, collection: ArchiveCollectionId) => number;
+  /** Returns the matched [left, right] twin carvings for a v4 Cross-Corpus Match pair */
+  getCrossCorpusPair: (pairIndex: number) => [BuiltGlyph, BuiltGlyph];
   stepIndex: (current: number, delta: number, targetComplexity?: number) => number;
 }
 
@@ -250,10 +356,57 @@ function computeMorphologyPools(
   };
 }
 
-export function createPetroglyphArchive(payload: RawPetroglyphPayload): PetroglyphArchive {
-  const bytes = decodeBase64ToBytes(payload.b64);
-  const offsets = payload.off;
-  const count = payload.n;
+export function createPetroglyphArchive(
+  payload: RawPetroglyphPayload,
+  v4Payload?: RawV4CollectionsPayload | null
+): PetroglyphArchive {
+  const baseBytes = decodeBase64ToBytes(payload.b64);
+  const baseCount = payload.n;
+
+  let bytes: Uint8Array;
+  let offsets: number[];
+  let count: number;
+  let v4Count = 0;
+  let hasV4Collections = false;
+  const collections: Partial<Record<V4CollectionId, CollectionSlice>> = {};
+
+  if (v4Payload && v4Payload.n > 0 && v4Payload.off.length === v4Payload.n + 1) {
+    const v4Bytes = decodeBase64ToBytes(v4Payload.b64);
+    const baseByteLen = payload.off[baseCount];
+    bytes = new Uint8Array(baseByteLen + v4Bytes.length);
+    bytes.set(baseBytes.subarray(0, baseByteLen), 0);
+    bytes.set(v4Bytes, baseByteLen);
+
+    offsets = new Array<number>(baseCount + v4Payload.n + 1);
+    for (let i = 0; i <= baseCount; i++) {
+      offsets[i] = payload.off[i];
+    }
+    for (let i = 1; i <= v4Payload.n; i++) {
+      offsets[baseCount + i] = baseByteLen + v4Payload.off[i];
+    }
+
+    v4Count = v4Payload.n;
+    count = baseCount + v4Count;
+    hasV4Collections = true;
+
+    for (const id of V4_COLLECTION_IDS) {
+      const rawSlice = v4Payload.collections?.[id];
+      if (rawSlice && rawSlice.count > 0) {
+        collections[id] = {
+          id,
+          label: V4_COLLECTION_LABELS[id],
+          start: baseCount + rawSlice.start,
+          count: rawSlice.count,
+          pairs: rawSlice.pairs,
+        };
+      }
+    }
+  } else {
+    bytes = baseBytes;
+    offsets = payload.off;
+    count = baseCount;
+  }
+
   const complexity = computeComplexityRankings(bytes, offsets, count);
   const sortedByComplexity = new Uint32Array(count);
   for (let i = 0; i < count; i++) sortedByComplexity[i] = i;
@@ -290,7 +443,7 @@ export function createPetroglyphArchive(payload: RawPetroglyphPayload): Petrogly
 
     const built: BuiltGlyph = { archiveIndex: safeIdx, path, contours, segments };
     cache.set(safeIdx, built);
-    if (cache.size > 768) {
+    if (cache.size > 1024) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }
@@ -304,10 +457,66 @@ export function createPetroglyphArchive(payload: RawPetroglyphPayload): Petrogly
     return getGlyph(safeIdx);
   };
 
+  const getCollectionSlice = (id: V4CollectionId): CollectionSlice | null => {
+    return collections[id] ?? null;
+  };
+
   const getFamilyStart = (family: NnWalkFamily): number => {
     if (count <= 0) return 0;
+    const v4Id = FAMILY_TO_V4_COLLECTION[family];
+    const slice = v4Id ? collections[v4Id] : undefined;
+    if (slice) return slice.start;
     const frac = NN_WALK_FAMILY_FRACS[family] ?? 0;
     return Math.min(count - 1, Math.max(0, Math.floor(frac * count)));
+  };
+
+  const getCollectionGlyph = (id: ArchiveCollectionId, step: number): BuiltGlyph => {
+    if (count <= 0) return getGlyph(0);
+    const floored = Math.floor(step);
+    if (id === 'all') {
+      return getGlyph(((floored % count) + count) % count);
+    }
+    const slice = collections[id];
+    if (slice && slice.count > 0) {
+      const local = ((floored % slice.count) + slice.count) % slice.count;
+      return getGlyph(slice.start + local);
+    }
+    const fallbackFamily = V4_COLLECTION_TO_FALLBACK_FAMILY[id];
+    return getWalkGlyph(getFamilyStart(fallbackFamily) + floored);
+  };
+
+  const getFamilyWalkGlyph = (family: NnWalkFamily, walkPos: number): BuiltGlyph => {
+    const v4Id = FAMILY_TO_V4_COLLECTION[family];
+    if (v4Id && collections[v4Id]) {
+      return getCollectionGlyph(v4Id, walkPos);
+    }
+    return getWalkGlyph(getFamilyStart(family) + walkPos);
+  };
+
+  const resolveInCollection = (index: number, collection: ArchiveCollectionId): number => {
+    if (count <= 0) return 0;
+    const floored = Math.floor(index);
+    if (collection === 'all') {
+      return ((floored % count) + count) % count;
+    }
+    const slice = collections[collection];
+    if (slice && slice.count > 0) {
+      const local = ((floored % slice.count) + slice.count) % slice.count;
+      return slice.start + local;
+    }
+    return ((floored % count) + count) % count;
+  };
+
+  const getCrossCorpusPair = (pairIndex: number): [BuiltGlyph, BuiltGlyph] => {
+    const slice = collections.cross_corpus_matches;
+    if (slice && slice.count >= 2) {
+      const pairCount = slice.pairs ?? Math.floor(slice.count / 2);
+      const safePair = ((Math.floor(pairIndex) % pairCount) + pairCount) % pairCount;
+      const base = slice.start + safePair * 2;
+      return [getGlyph(base), getGlyph(base + 1)];
+    }
+    const base = getFamilyStart('hybrids') + Math.floor(pairIndex) * 2;
+    return [getWalkGlyph(base), getWalkGlyph(base + 1)];
   };
 
   const stepIndex = (current: number, delta: number, targetComplexity?: number): number => {
@@ -331,6 +540,10 @@ export function createPetroglyphArchive(payload: RawPetroglyphPayload): Petrogly
 
   return {
     count,
+    baseCount,
+    v4Count,
+    hasV4Collections,
+    collections,
     offsets,
     bytes,
     complexity,
@@ -341,6 +554,11 @@ export function createPetroglyphArchive(payload: RawPetroglyphPayload): Petrogly
     getGlyph,
     getWalkGlyph,
     getFamilyStart,
+    getFamilyWalkGlyph,
+    getCollectionSlice,
+    getCollectionGlyph,
+    resolveInCollection,
+    getCrossCorpusPair,
     stepIndex,
   };
 }
@@ -349,12 +567,17 @@ let archivePromise: Promise<PetroglyphArchive> | null = null;
 
 export function loadPetroglyphArchive(): Promise<PetroglyphArchive> {
   if (!archivePromise) {
-    archivePromise = fetch('/lib.json')
-      .then((res) => {
-        if (!res.ok) throw new Error(`Failed to load /lib.json (${res.status})`);
-        return res.json() as Promise<RawPetroglyphPayload>;
-      })
-      .then((payload) => createPetroglyphArchive(payload));
+    const loadLib = fetch('/lib.json').then((res) => {
+      if (!res.ok) throw new Error(`Failed to load /lib.json (${res.status})`);
+      return res.json() as Promise<RawPetroglyphPayload>;
+    });
+    const loadV4 = fetch('/v4-collections.json')
+      .then((res) => (res.ok ? (res.json() as Promise<RawV4CollectionsPayload>) : null))
+      .catch(() => null);
+
+    archivePromise = Promise.all([loadLib, loadV4]).then(([libPayload, v4Payload]) =>
+      createPetroglyphArchive(libPayload, v4Payload)
+    );
   }
   return archivePromise;
 }
