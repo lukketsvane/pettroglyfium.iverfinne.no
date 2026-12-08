@@ -149,7 +149,6 @@ export default function App() {
     document.documentElement.style.setProperty('--studio-accent', activeTrack.accentHex);
   }, [activeTrack.accentHex]);
 
-  // Preload the 5-track endlessly looping streaming playlist starting with Språkmaskina — Fraktal
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
