@@ -6,6 +6,7 @@ import { smooth, type SoundStructure } from '../audio/audioStructure';
 export const DEFAULT_SOUND_SEPARATION=.22;
 export const VOICE_COUNT=5;
 export type SoundVoice={energy:number;phase:number;step:number;attack:number};
+export type SoundFrameCursor={frame:number;at:number};
 const limit=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
 const ease=(x:number)=>{const p=limit(x,0,1);return p*p*(3-2*p);};
 const travelTimes=[.18,.23,.12,.24,.085];
@@ -35,6 +36,11 @@ const upperBound=(values:number[],t:number)=>{
 export function soundVoiceForKey(key:number):number {
   return ((key%VOICE_COUNT)+VOICE_COUNT)%VOICE_COUNT;
 }
+export function measuredSoundFrames(time:number):SoundFrameCursor[]{
+  const t=limit(time,0,FRAKTAL_VOICES.duration);
+  return onsets.map(events=>{const frame=upperBound(events,t);return {frame,at:events[frame-1]??0};});
+}
+
 export function measuredSoundVoices(time:number):SoundVoice[]{
   const t=limit(time,0,FRAKTAL_VOICES.duration),p=t/FRAKTAL_VOICES.energyStep;
   return envelopes.map((e,band)=>{
@@ -57,6 +63,7 @@ export class LiveSoundVoices {
   private target:number[]=[0,0,0,0,0];
   private counts:number[]=[0,0,0,0,0];
   private track='';
+  get frames():SoundFrameCursor[]{return this.target.map(frame=>({frame,at:0}));}
   read(r:RhythmSyncState,dt:number,playing:boolean,track:string):SoundVoice[]{
     const counters=[r.kickCount,r.bassCount,r.snareCount,r.melodyCount,r.hatCount];
     if(track!==this.track){
@@ -86,45 +93,14 @@ export function soundLaneCenter(band:number,w:number,h:number):{x:number;y:numbe
 }
 
 export function embodySound<T extends {key:number;x:number;y:number;size:number;rot:number}>(n:T,band:number,voice:SoundVoice,w:number,h:number,separation:number,reactivity:number):T {
-  const s=ease(separation),d=Math.min(w,h),vertical=h>=w,cx=w/2,cy=h/2;
+  const s=ease(separation),vertical=h>=w,cx=w/2,cy=h/2;
   const lane=soundLaneCenter(band,w,h);
   const u=(n.x-cx)/Math.max(1,w/2),v=(n.y-cy)/Math.max(1,h/2);
   const lx=lane.x+(vertical?u*w*.43:u*lane.span*.34);
   const ly=lane.y+(vertical?v*lane.span*.34:v*h*.43);
   const x=n.x+(lx-n.x)*s,y=n.y+(ly-n.y)*s;
   const size=n.size+(Math.min(n.size,lane.span*.48)-n.size)*s;
-  const amount=limit(reactivity,.4,2.4)*.78;
-  const distance=Math.hypot(x-(cx+(lane.x-cx)*s),y-(cy+(lane.y-cy)*s));
-  const rx=distance>1?(x-(cx+(lane.x-cx)*s))/distance:0;
-  const ry=distance>1?(y-(cy+(lane.y-cy)*s))/distance:-1;
-  const unit=Math.min(d*.085,lane.span*.22+(1-s)*d*.045);
-  const side=n.key%2===0?1:-1;
-  const group=(Math.abs(n.key)%7)*.42;
-  const {phase,step,attack,energy}=voice;
-  let dx=0,dy=0,rot=0;
-  if(band===0){
-    const displacement=unit*(.76*attack+.24*energy);
-    dx=rx*displacement;dy=ry*displacement;
-    rot=side*.06*attack;
-  }else if(band===1){
-    const angle=phase*.62+step*.16;
-    dx=unit*.67*Math.sin(angle);dy=unit*.36*(Math.cos(angle)-1);
-    rot=.24*Math.sin(angle)+side*.12*attack;
-  }else if(band===2){
-    const alternating=Math.sin(Math.PI*step/2);
-    dx=unit*.75*side*alternating;dy=unit*.20*attack;
-    rot=side*(.36*alternating+.13*attack);
-  }else if(band===3){
-    const angle=phase*1.9+step*.12;
-    dx=unit*.57*(Math.sin(angle+group)-Math.sin(group));
-    dy=unit*.61*(Math.cos(angle+group)-Math.cos(group));
-    rot=.38*(Math.sin(angle+group)-Math.sin(group));
-  }else{
-    const alternate=Math.sin(Math.PI*step/2),q=step*.31;
-    dx=unit*.24*side*alternate;dy=unit*.32*(Math.cos(q+group)-Math.cos(group));
-    rot=side*.65*alternate+.10*attack;
-  }
-  return {...n,x:x+dx*amount,y:y+dy*amount,size,rot:n.rot+rot*amount};
+  return {...n,x,y,size};
 }
 
 export function embodyPlacements(nodes:ArchivePlacement[],voices:SoundVoice[],w:number,h:number,separation:number,reactivity:number):ArchivePlacement[]{

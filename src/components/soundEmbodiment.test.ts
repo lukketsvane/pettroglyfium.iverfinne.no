@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FRAKTAL_VOICES } from '../audio/fraktalVoices';
-import { measuredSoundVoices, embodySound, soundLaneCenter, soundVoiceForKey } from './soundEmbodiment';
+import { measuredSoundVoices, measuredSoundFrames, embodySound, soundLaneCenter, soundVoiceForKey } from './soundEmbodiment';
 
 test('measured voices are independent, repeatable and continuous at the detected events',()=>{
   assert.equal(FRAKTAL_VOICES.duration,438);
@@ -35,12 +35,17 @@ test('vertical separation unfolds voices into ordered lanes, without distorting 
   }
 });
 
-test('the five audio bands move differently and do not alter unrelated bands',()=>{
-  const n={key:4,x:195,y:422,size:34,rot:0};
+test('audio envelopes never translate or rotate the same form',()=>{
+  const n={key:4,x:195,y:422,size:34,rot:.2};
   const v={energy:.7,phase:.65,step:1,attack:.8};
-  const moves=Array.from({length:5},(_,i)=>embodySound(n,i,v,390,844,0,1));
-  assert.equal(new Set(moves.map(v=>[v.x,v.y,v.rot].join(','))).size,5);
-  assert.ok(moves.every(m=>m.size===n.size));
-  const idle={energy:0,phase:0,step:0,attack:0};
-  for(let b=0;b<5;b++)assert.deepEqual(embodySound(n,b,idle,390,844,0,1),n);
+  for(let b=0;b<5;b++)assert.deepEqual(embodySound(n,b,v,390,844,0,1),n);
+  assert.deepEqual(measuredSoundFrames(438).map(v=>v.frame),[1054,1241,1199,973,825]);
+  for(let t=0;t<438;t+=.041){
+    const a=measuredSoundFrames(t);
+    const b=measuredSoundFrames(t+.001);
+    for(let i=0;i<5;i++){
+      assert.ok(a[i].at<=t);
+      if(a[i].frame===b[i].frame)assert.equal(a[i].at,b[i].at);
+    }
+  }
 });

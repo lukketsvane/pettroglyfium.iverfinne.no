@@ -10,6 +10,7 @@ export interface DecodedContours {
 }
 
 export interface BuiltGlyph {
+  archiveIndex?: number;
   path: Path2D;
   contours: number[][];
   segments: number[][];
@@ -287,7 +288,7 @@ export function createPetroglyphArchive(payload: RawPetroglyphPayload): Petrogly
       path.closePath();
     }
 
-    const built: BuiltGlyph = { path, contours, segments };
+    const built: BuiltGlyph = { archiveIndex: safeIdx, path, contours, segments };
     cache.set(safeIdx, built);
     if (cache.size > 768) {
       const oldest = cache.keys().next().value;
