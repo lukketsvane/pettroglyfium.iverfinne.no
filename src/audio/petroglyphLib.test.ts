@@ -72,7 +72,7 @@ test('archive holds only the curated collections and keeps lookups inside each s
   assert.equal(archive.baseCount, 0);
   assert.equal(archive.count, v4Payload.n);
   assert.equal(archive.hasV4Collections, true);
-  assert.equal(ARCHIVE_COLLECTIONS.length, 8);
+  assert.equal(ARCHIVE_COLLECTIONS.length, 9);
 
   for (const id of Object.keys(v4Payload.collections) as V4CollectionId[]) {
     const slice = archive.getCollectionSlice(id);
@@ -91,8 +91,8 @@ test('archive holds only the curated collections and keeps lookups inside each s
 
   const ccSlice = archive.getCollectionSlice('cross_corpus_matches');
   assert.ok(ccSlice);
-  assert.equal(ccSlice.pairs, 40);
-  for (let p = 0; p < 40; p++) {
+  assert.equal(ccSlice.pairs, 74);
+  for (let p = 0; p < 74; p++) {
     const [left, right] = archive.getCrossCorpusPair(p);
     assert.equal(left.archiveIndex, ccSlice.start + p * 2);
     assert.equal(right.archiveIndex, ccSlice.start + p * 2 + 1);

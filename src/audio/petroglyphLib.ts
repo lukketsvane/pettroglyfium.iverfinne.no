@@ -11,7 +11,8 @@ export type V4CollectionId =
   | 'ships'
   | 'humans'
   | 'symbols'
-  | 'cross_corpus_matches';
+  | 'cross_corpus_matches'
+  | 'world';
 
 export type ArchiveCollectionId = 'all' | V4CollectionId;
 
@@ -42,6 +43,7 @@ export const V4_COLLECTION_IDS: readonly V4CollectionId[] = [
   'humans',
   'symbols',
   'cross_corpus_matches',
+  'world',
 ];
 
 export const V4_COLLECTION_LABELS: Record<V4CollectionId, string> = {
@@ -52,6 +54,7 @@ export const V4_COLLECTION_LABELS: Record<V4CollectionId, string> = {
   humans: 'Humans (v4)',
   symbols: 'Symbols (v4)',
   cross_corpus_matches: 'Cross-Corpus Matches (v4)',
+  world: 'World (v4)',
 };
 
 export const ARCHIVE_COLLECTIONS: readonly { id: ArchiveCollectionId; label: string }[] = [
@@ -63,6 +66,7 @@ export const ARCHIVE_COLLECTIONS: readonly { id: ArchiveCollectionId; label: str
   { id: 'humans', label: 'Humans (v4)' },
   { id: 'symbols', label: 'Symbols (v4)' },
   { id: 'cross_corpus_matches', label: 'Cross-Corpus Matches (v4)' },
+  { id: 'world', label: 'World (v4)' },
 ];
 
 export interface DecodedContours {
@@ -125,6 +129,7 @@ const V4_COLLECTION_TO_FALLBACK_FAMILY: Record<V4CollectionId, NnWalkFamily> = {
   humans: 'humans',
   symbols: 'symbols',
   cross_corpus_matches: 'hybrids',
+  world: 'new_global',
 };
 
 export interface PetroglyphArchive {

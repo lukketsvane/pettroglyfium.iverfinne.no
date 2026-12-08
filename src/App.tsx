@@ -695,7 +695,7 @@ export default function App() {
       } else if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
         handleCycleCollection(e.shiftKey ? -1 : 1);
-      } else if (e.key >= '1' && e.key <= '7') {
+      } else if (e.key >= '1' && e.key <= '8') {
         e.preventDefault();
         const v4Keys: ArchiveCollectionId[] = [
           'new_global',
@@ -705,6 +705,7 @@ export default function App() {
           'humans',
           'symbols',
           'cross_corpus_matches',
+          'world',
         ];
         const picked = v4Keys[Number(e.key) - 1];
         if (picked) setActiveCollection(picked);

@@ -2,13 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ARCHIVE_COLLECTIONS } from '../audio/petroglyphLib';
 import { COMPOSITION_MODES, PRELOADED_TRACKS } from '../audio/tracks';
-import { CONFLUENCE_CUES, CONFLUENCE_DURATION, CONFLUENCE_TRACK_ID, getConfluenceCue, getConfluenceShot } from './confluenceScore';
+import {
+  COLLECTION_BLIND_SCENES,
+  CONFLUENCE_CUES,
+  CONFLUENCE_DURATION,
+  CONFLUENCE_TRACK_ID,
+  getConfluenceCue,
+  getConfluenceShot,
+} from './confluenceScore';
 import { uprightRotation } from './vjScenes';
 
 test('Confluence cues are ordered, span the song and use real scenes and collections', () => {
   const track = PRELOADED_TRACKS.find((t) => t.id === CONFLUENCE_TRACK_ID);
   assert.ok(track);
-  const scenes = new Set(COMPOSITION_MODES.map((m) => m.id));
+  const scenes = new Set<string>([...COMPOSITION_MODES.map((m) => m.id), ...COLLECTION_BLIND_SCENES]);
   const collections = new Set(ARCHIVE_COLLECTIONS.map((c) => c.id));
   assert.equal(CONFLUENCE_CUES[0].at, 0);
   for (let i = 0; i < CONFLUENCE_CUES.length; i++) {
@@ -68,6 +75,9 @@ test('Confluence programme splits, mirrors and turns to paper where the music as
   assert.ok(getConfluenceCue(40).split && !getConfluenceCue(70).split);
   assert.equal(getConfluenceCue(230).look, 'paper');
   assert.equal(getConfluenceCue(290).look, undefined);
+  assert.equal(getConfluenceCue(468).look, 'paper');
+  assert.equal(getConfluenceCue(20).split?.collection, 'world');
+  assert.ok(CONFLUENCE_CUES.filter((c) => c.collection === 'world' || c.split?.collection === 'world').length >= 15);
   assert.equal(getConfluenceCue(443).split?.mirror, true);
   assert.ok(getConfluenceCue(483).strobe);
   assert.ok(CONFLUENCE_CUES.filter((c) => c.jump).length >= 15);

@@ -117,6 +117,8 @@ function pickCollectionGlyph(
       ? 'highlight'
       : collection === 'cross_corpus_matches'
       ? 'hybrids'
+      : collection === 'world'
+      ? 'new_global'
       : collection;
   return archive.getWalkGlyph(archive.getFamilyStart(fallbackFamily) + walkPos);
 }

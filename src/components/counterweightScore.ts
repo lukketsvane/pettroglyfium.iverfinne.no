@@ -1,4 +1,6 @@
-import type { ArchiveCollectionId, PetroglyphArchive, V4CollectionId } from '../audio/petroglyphLib';
+import type { ArchiveCollectionId, PetroglyphArchive, V4CollectionId as LibCollectionId } from '../audio/petroglyphLib';
+
+type V4CollectionId = Exclude<LibCollectionId, 'world'>;
 import type {
   ArchiveEdgeOverlay,
   ArchivePlacement,
