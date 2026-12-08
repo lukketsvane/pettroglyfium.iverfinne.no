@@ -84,7 +84,7 @@ const steps=[0,0,0,0,0];
 export const KAMMER_FRAMES:EventFrame[]=[];
 for(const [ms,mask] of Array.from(events).sort((a,b)=>a[0]-b[0])){
   const at=ms/1000,i=cueIndex(at),c=KAMMER_CUES[i];
-  const progress=i===0||c.blend===0?1:clamp((at-c.at)/c.blend);
+  const progress=i===0||c.blend===0||ms>=Math.round((c.at+c.blend)*1000)?1:clamp((at-c.at)/c.blend);
   const prev=KAMMER_FRAMES.at(-1);
   const changing=prev!==undefined&&(prev.cue!==i||Math.abs(prev.progress-progress)>1e-8);
   if(prev)for(let b=0;b<5;b++)if(changing||(mask&(1<<b)))steps[b]++;
