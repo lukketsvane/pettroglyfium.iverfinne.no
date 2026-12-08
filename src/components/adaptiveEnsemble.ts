@@ -10,6 +10,36 @@ import type { ArchivePlacement } from './archiveViewMorph';
 
 const PURE_WHITE = '255,255,255';
 
+export interface AdaptiveRangeLevelsCompat {
+  subBass: number;
+  pitchedBass: number;
+  lowHarmony: number;
+  highHarmony: number;
+  soloVoice: number;
+  highMelodic: number;
+  woodPerc: number;
+  crackPerc: number;
+  airShimmer: number;
+}
+
+export type AdaptiveDirectiveCompat = AdaptiveAudioDirective & {
+  ranges?: AdaptiveRangeLevelsCompat;
+  bassPitchNorm?: number;
+  bassVoicing?: number;
+  highMelodicPitchNorm?: number;
+  formantBrightness?: number;
+  harmonicRichness?: number;
+  registerLow?: number;
+  registerHigh?: number;
+  registerSpan?: number;
+  transientPan?: number;
+  antiphonySide?: -1 | 0 | 1;
+  highMelodicWalk?: number;
+  leftChoirWalk?: number;
+  rightChoirWalk?: number;
+  phraseChapter?: number;
+};
+
 export type EmitAdaptivePlacementFn = (
   g: BuiltGlyph,
   x: number,
@@ -24,6 +54,18 @@ export type EmitAdaptivePlacementFn = (
 ) => void;
 
 const substantialCache = new WeakMap<BuiltGlyph, boolean>();
+
+interface CollectionMorphPools {
+  substantial: number[];
+  compact: number[];
+  tall: number[];
+}
+
+const archiveMorphPoolCache = new WeakMap<PetroglyphArchive, Map<V4CollectionId, CollectionMorphPools>>();
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
 
 function isSubstantialGlyph(g: BuiltGlyph): boolean {
   const cached = substantialCache.get(g);
@@ -56,6 +98,86 @@ function isSubstantialGlyph(g: BuiltGlyph): boolean {
   return ok;
 }
 
+function getCollectionMorphPools(
+  archive: PetroglyphArchive,
+  collection: V4CollectionId
+): CollectionMorphPools | null {
+  if (
+    typeof archive.getCollectionSlice !== 'function' ||
+    !archive.bytes ||
+    !archive.offsets
+  ) {
+    return null;
+  }
+  let perArchive = archiveMorphPoolCache.get(archive);
+  if (!perArchive) {
+    perArchive = new Map();
+    archiveMorphPoolCache.set(archive, perArchive);
+  }
+  const hit = perArchive.get(collection);
+  if (hit) return hit;
+
+  const slice = archive.getCollectionSlice(collection);
+  if (!slice || slice.count <= 0) {
+    return null;
+  }
+
+  const substantial: number[] = [];
+  const compact: number[] = [];
+  const tall: number[] = [];
+  const bytes = archive.bytes;
+  const offsets = archive.offsets;
+  const complexity = archive.complexity;
+  const scale = 100 / 254;
+
+  for (let local = 0; local < slice.count; local++) {
+    const idx = slice.start + local;
+    const start = offsets[idx];
+    const end = offsets[idx + 1];
+    if (start === undefined || end === undefined || end <= start) continue;
+
+    let minX = 255;
+    let maxX = 0;
+    let minY = 255;
+    let maxY = 0;
+    let pts = 0;
+    for (let k = start; k < end; k += 2) {
+      const x = bytes[k];
+      const y = bytes[k + 1];
+      if (x === 255 && y === 255) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      pts++;
+    }
+    if (pts < 18) continue;
+
+    const bw = (maxX - minX) * scale;
+    const bh = (maxY - minY) * scale;
+    const ratio = Math.min(bw, bh) / Math.max(1, Math.max(bw, bh));
+    if (bw < 30 || bh < 30 || ratio < 0.28 || bw * bh < 1350) continue;
+
+    substantial.push(idx);
+    const aspect = bh / Math.max(1, bw);
+    const comp = complexity ? complexity[idx] ?? 0.5 : 0.5;
+    if (aspect >= 1.06 || comp >= 0.55) {
+      tall.push(idx);
+    }
+    if (aspect < 1.06 && comp < 0.62) {
+      compact.push(idx);
+    }
+  }
+
+  const pools: CollectionMorphPools = {
+    substantial,
+    compact: compact.length > 0 ? compact : substantial,
+    tall: tall.length > 0 ? tall : substantial,
+  };
+  perArchive.set(collection, pools);
+  return pools;
+}
+
 function pickBoldGlyph(
   archive: PetroglyphArchive,
   collection: V4CollectionId,
@@ -72,6 +194,28 @@ function pickBoldGlyph(
     return archive.getCollectionGlyph(target, baseIdx);
   }
   return archive.getWalkGlyph(baseIdx);
+}
+
+function pickMorphGlyph(
+  archive: PetroglyphArchive,
+  collection: V4CollectionId,
+  stepIndex: number,
+  activeCollection: ArchiveCollectionId,
+  preference: 'tall' | 'compact' | 'neutral'
+): BuiltGlyph {
+  if (preference !== 'neutral') {
+    const target: V4CollectionId = activeCollection !== 'all' ? activeCollection : collection;
+    const pools = getCollectionMorphPools(archive, target);
+    if (pools) {
+      const pool = preference === 'tall' ? pools.tall : pools.compact;
+      if (pool.length > 0) {
+        const idx = Math.floor(stepIndex);
+        const safe = ((idx % pool.length) + pool.length) % pool.length;
+        return archive.getGlyph(pool[safe]);
+      }
+    }
+  }
+  return pickBoldGlyph(archive, collection, stepIndex, activeCollection);
 }
 
 function pickTwinPair(
@@ -96,8 +240,17 @@ function pickTwinPair(
  * so melodic altitude shifts cleanly like notes on a musical staff without jittering.
  */
 function quantizePitchRegister(pitchNorm: number): number {
-  const clamped = Math.max(0, Math.min(1, pitchNorm));
+  const clamped = clamp01(pitchNorm);
   return Math.round((0.5 - clamped) * 4); // -2 (high) .. +2 (low)
+}
+
+/**
+ * Quantizes a continuous 0..1 pitch value into 7 crisp musical staff steps (-3..+3)
+ * for range-separated voice/horn leads.
+ */
+function quantizePitchStaff7(pitchNorm: number): number {
+  const clamped = clamp01(pitchNorm);
+  return Math.round((0.5 - clamped) * 6); // -3 (high) .. +3 (low)
 }
 
 /**
@@ -107,35 +260,27 @@ function quantizePitchRegister(pitchNorm: number): number {
  *   - ZERO audio-driven enlarging, pulsing, or scaling (every role has a fixed architectural size).
  *   - ZERO rotation, tilting, swaying, or spinning (`rot = 0` on every carving).
  *   - 100% pure crisp `#FFFFFF` visibility on `#000000`.
- *
- * Directly embodies every active musical voice, instrument, rhythm, and tempo through:
- *   1. Exact stem presence (each instrument layer appears ONLY when that instrument is actually sounding).
- *   2. Discrete onset & tempo-locked carving transitions (nearest-neighbor archive steps advance strictly on real note/chord/drum attacks).
- *   3. Quantized musical register lanes (lead voice/horn moves cleanly across 5 pitch-register steps + leaves a crisp horizontal melodic contour frieze).
- *   4. Dedicated architectural zones for every instrument family:
- *        - Upper Crown: High Air / Hi-Hats / Cymbals (`symbols`)
- *        - Upper Wings: Percussion / Handclaps / Woodblocks / Snares (`cross_corpus_matches`)
- *        - Center Staff: Lead Voice / Sax / Horn / Melody (`humans`) + Melodic Pitch Contour Frieze
- *        - Horizon Flanks: Piano Chords / Harmony Bed / Pads (`ships`)
- *        - Lower Foundation: Sub-Kick & Deep Bass (`animals` + `new_global`)
  */
 export function drawAdaptiveEnsembleScene(
   w: number,
   h: number,
   minDim: number,
   archive: PetroglyphArchive,
-  directive: AdaptiveAudioDirective,
+  directiveInput: AdaptiveDirectiveCompat,
   rhythm: RhythmSyncState,
   userScale: number,
   playing: boolean,
   activeCollection: ArchiveCollectionId,
   drawSolid: EmitAdaptivePlacementFn
 ): void {
+  const directive = directiveInput;
   const cx = w * 0.5;
   const cy = h * 0.5;
   const isPortrait = h > w * 1.05;
   const stems = directive.stems;
   const regime = directive.regime;
+  const ranges = directive.ranges;
+  const hasRanges = ranges !== undefined;
 
   // Fixed, harmonious architectural glyph sizes (NEVER scaled or pulsed by audio envelopes!)
   const heroSz = minDim * (isPortrait ? 0.21 : 0.22) * userScale;
@@ -146,23 +291,44 @@ export function drawAdaptiveEnsembleScene(
   const bassFlankSz = minDim * (isPortrait ? 0.105 : 0.112) * userScale;
   const wingSz = minDim * (isPortrait ? 0.112 : 0.12) * userScale;
   const crownSz = minDim * (isPortrait ? 0.085 : 0.092) * userScale;
+  const bellSz = minDim * (isPortrait ? 0.082 : 0.088) * userScale;
   const percCellSz = minDim * (isPortrait ? 0.115 : 0.125) * userScale;
 
   // Discrete onset-driven step indices (carvings morph cleanly on musical events, never jittering)
   const voiceStep = Math.floor(directive.voiceWalk);
   const harmonyStep = Math.floor(directive.harmonyWalk);
   const percStep = Math.floor(directive.percWalk);
+  const leftPercStep = Math.floor(directive.leftChoirWalk ?? directive.percWalk);
+  const rightPercStep = Math.floor(directive.rightChoirWalk ?? directive.percWalk);
   const kickStep = Math.floor(directive.kickWalk);
   const bassStep = Math.floor(directive.bassWalk);
   const airStep = Math.floor(directive.airWalk);
+  const highMelodicStep = Math.floor(directive.highMelodicWalk ?? directive.voiceWalk);
+
+  const brightness = directive.formantBrightness ?? 0.5;
+  const richness = directive.harmonicRichness ?? 0.5;
+  const voiceMorphPref: 'tall' | 'compact' | 'neutral' = !hasRanges
+    ? 'neutral'
+    : brightness > 0.54 || richness > 0.58
+    ? 'tall'
+    : brightness < 0.44 && richness < 0.5
+    ? 'compact'
+    : 'neutral';
+  const bassMorphPref: 'tall' | 'compact' | 'neutral' =
+    hasRanges && ((ranges?.subBass ?? 0) > 0.35 || brightness < 0.45) ? 'compact' : 'neutral';
+  const antiphonySide: -1 | 0 | 1 = directive.antiphonySide ?? 0;
+  const chapter =
+    (directive.phraseChapter ?? 0) > 0 ? Math.abs(Math.floor(directive.phraseChapter!)) % 3 : 0;
 
   // -------------------------------------------------------------------------
   // 0. STANDBY / PAUSED / DEEP STILLNESS -> Calm, Poised 5-Part Archival Totem
   // -------------------------------------------------------------------------
   const totalEnergy =
     stems.voice + stems.harmony + stems.perc + stems.kick + stems.bass + stems.air + stems.ambient;
-  if (!playing || (regime === 'stillness' && totalEnergy < 0.08)) {
-    // Central upright human figure
+  const rangeEnergy = ranges
+    ? ranges.highMelodic + ranges.soloVoice + ranges.woodPerc + ranges.crackPerc
+    : 0;
+  if (!playing || (regime === 'stillness' && totalEnergy < 0.08 && rangeEnergy < 0.12)) {
     drawSolid(
       pickBoldGlyph(archive, 'humans', voiceStep + 3, activeCollection),
       cx,
@@ -176,13 +342,11 @@ export function drawAdaptiveEnsembleScene(
       false
     );
 
-    // Paired horizon ships (exact bilateral symmetry)
     const hDx = isPortrait ? w * 0.31 : Math.min(w * 0.29, minDim * 0.42);
     const vessel = pickBoldGlyph(archive, 'ships', harmonyStep + 4, activeCollection);
     drawSolid(vessel, cx - hDx, cy, vesselSz, 0, 1.0, PURE_WHITE, 0.95, false, false);
     drawSolid(vessel, cx + hDx, cy, vesselSz, 0, 1.0, PURE_WHITE, 0.95, true, false);
 
-    // Grounded lower animal
     drawSolid(
       pickBoldGlyph(archive, 'animals', kickStep + 2, activeCollection),
       cx,
@@ -196,7 +360,6 @@ export function drawAdaptiveEnsembleScene(
       false
     );
 
-    // Upper 3-symbol horizontal crown
     const crownY = isPortrait ? h * 0.18 : h * 0.16;
     const crownSpread = isPortrait ? w * 0.24 : minDim * 0.3;
     for (let i = -1; i <= 1; i++) {
@@ -204,7 +367,6 @@ export function drawAdaptiveEnsembleScene(
       drawSolid(sym, cx + i * crownSpread, crownY, crownSz, 0, 1.0, PURE_WHITE, 0.92, false, false);
     }
 
-    // Lower bilateral percussion twin pair
     const [twinL, twinR] = pickTwinPair(archive, percStep + 1, activeCollection);
     const wingX = isPortrait ? w * 0.33 : Math.min(w * 0.35, minDim * 0.52);
     const wingY = h * 0.73;
@@ -215,40 +377,83 @@ export function drawAdaptiveEnsembleScene(
 
   // -------------------------------------------------------------------------
   // 1. PURE PERCUSSION / HANDCLAP / WOODBLOCK REGIME
-  //    Crisp upright symmetrical striker frieze (ZERO rotation, ZERO pulsing!)
-  //    Steps through active percussion columns strictly with live tempo & hits.
+  //    Crisp upright symmetrical or stereo-antiphonal striker frieze (ZERO rotation, ZERO pulsing!)
   // -------------------------------------------------------------------------
   if (regime === 'percussion') {
     const cols = isPortrait ? 5 : 7;
+    const midCol = (cols - 1) * 0.5;
     const padX = isPortrait ? w * 0.12 : w * 0.14;
     const spanW = w - padX * 2;
     const activeCol = Math.abs(percStep) % cols;
     const mirrorCol = cols - 1 - activeCol;
+    const woodPerc = ranges?.woodPerc ?? 0;
+    const crackPerc = ranges?.crackPerc ?? 0;
+    const woodDominant = hasRanges && woodPerc > crackPerc + 0.06 && woodPerc > 0.15;
+    const crackActive = !hasRanges || crackPerc > 0.16 || stems.perc > 0.3;
 
-    // Central upright striker frieze (steps carving form on every clap/woodblock/snare)
     for (let i = 0; i < cols; i++) {
       const u = i / (cols - 1);
       const px = padX + u * spanW;
-      const isStruck = i === activeCol || i === mirrorCol;
-      const colId: V4CollectionId = isStruck ? 'cross_corpus_matches' : 'animals';
-      const g = pickBoldGlyph(archive, colId, percStep + i * 5, activeCollection);
+      const isLeftSide = i < midCol;
+      const isRightSide = i > midCol;
+      const sideStep = isLeftSide ? leftPercStep : isRightSide ? rightPercStep : percStep;
+
+      let colId: V4CollectionId;
+      let morphPref: 'tall' | 'compact' | 'neutral' = 'neutral';
+      if (hasRanges && antiphonySide !== 0) {
+        const activeSide =
+          (antiphonySide === -1 && isLeftSide) || (antiphonySide === 1 && isRightSide);
+        if (activeSide) {
+          colId = woodDominant && !crackActive ? 'new_global' : 'cross_corpus_matches';
+          morphPref = woodDominant ? 'compact' : 'tall';
+        } else {
+          colId = 'animals';
+          morphPref = 'compact';
+        }
+      } else {
+        const isStruck = i === activeCol || i === mirrorCol;
+        if (woodDominant && !crackActive) {
+          colId = isStruck ? 'new_global' : 'animals';
+          morphPref = 'compact';
+        } else {
+          colId = isStruck && crackActive ? 'cross_corpus_matches' : 'animals';
+        }
+      }
+
+      const g = pickMorphGlyph(archive, colId, sideStep + i * 5, activeCollection, morphPref);
       drawSolid(g, px, cy, percCellSz, 0, 1.0, PURE_WHITE, 0.96, i > cols / 2, false);
     }
 
-    // Upper & lower tempo subdivision rows (strictly upright, fixed size)
     const accentRows = [h * 0.25, h * 0.75];
     const accentCount = isPortrait ? 3 : 5;
+    const accentMid = (accentCount - 1) * 0.5;
     const accentSpan = isPortrait ? w * 0.62 : Math.min(w * 0.64, minDim * 0.88);
     const beatSlot = Math.floor(directive.tempoClock * 2) % accentCount;
 
     for (let rIdx = 0; rIdx < accentRows.length; rIdx++) {
       const ry = accentRows[rIdx];
-      const colId: V4CollectionId = rIdx === 0 ? 'symbols' : 'new_global';
+      const baseColId: V4CollectionId =
+        rIdx === 0
+          ? 'symbols'
+          : hasRanges && woodPerc > 0.22
+          ? 'animals'
+          : 'new_global';
       for (let i = 0; i < accentCount; i++) {
         const u = i / (accentCount - 1) - 0.5;
         const ax = cx + u * accentSpan;
-        const stepShift = i === beatSlot ? percStep + 3 : airStep + i * 7;
-        const g = pickBoldGlyph(archive, colId, stepShift, activeCollection);
+        const sideStep = i < accentMid ? leftPercStep : i > accentMid ? rightPercStep : percStep;
+        const stepShift = i === beatSlot ? sideStep + 3 : airStep + i * 7;
+        const cellCol: V4CollectionId =
+          rIdx === 0 && hasRanges && (ranges?.highMelodic ?? 0) > 0.2 && i === beatSlot
+            ? 'entire_corpus_highlight'
+            : baseColId;
+        const g = pickMorphGlyph(
+          archive,
+          cellCol,
+          stepShift,
+          activeCollection,
+          rIdx === 1 && woodDominant ? 'compact' : 'neutral'
+        );
         drawSolid(g, ax, ry, crownSz, 0, 1.0, PURE_WHITE, 0.92, rIdx === 1 && i % 2 === 1, false);
       }
     }
@@ -260,100 +465,386 @@ export function drawAdaptiveEnsembleScene(
   //    Each instrument appears strictly when active, in its own upright stratum,
   //    at a fixed architectural size and zero rotation!
   // -------------------------------------------------------------------------
-  const voiceActive = stems.voice > 0.14 || regime === 'voice_lead';
-  const harmonyActive = stems.harmony > 0.14 || stems.ambient > 0.22 || regime === 'harmony_bed';
-  const kickActive = stems.kick > 0.14 || stems.bass > 0.18;
-  const percActive = stems.perc > 0.15 || rhythm.snareHit > 0.25;
-  const airActive = stems.air > 0.14 || regime === 'groove' || regime === 'ensemble_climax';
+  const voiceActive = stems.voice > 0.14 || (ranges?.soloVoice ?? 0) > 0.16 || regime === 'voice_lead';
+  const lowHarmonyActive =
+    stems.harmony > 0.14 ||
+    stems.ambient > 0.22 ||
+    (ranges?.lowHarmony ?? 0) > 0.16 ||
+    regime === 'harmony_bed';
+  const highHarmonyActive =
+    (ranges?.highHarmony ?? 0) > 0.26 ||
+    stems.harmony > 0.5 ||
+    (regime === 'harmony_bed' && !voiceActive && !(stems.kick > 0.14 || stems.bass > 0.18));
+  const harmonyActive = lowHarmonyActive || highHarmonyActive;
+  const kickActive =
+    stems.kick > 0.14 ||
+    stems.bass > 0.18 ||
+    (hasRanges && ((ranges?.subBass ?? 0) > 0.16 || (ranges?.pitchedBass ?? 0) > 0.16));
+  const percActive =
+    stems.perc > 0.15 ||
+    rhythm.snareHit > 0.25 ||
+    (hasRanges && ((ranges?.woodPerc ?? 0) > 0.18 || (ranges?.crackPerc ?? 0) > 0.18));
+  const airActive =
+    stems.air > 0.14 ||
+    (ranges?.airShimmer ?? 0) > 0.16 ||
+    regime === 'groove' ||
+    regime === 'ensemble_climax';
+  const highMelodicActive = hasRanges && (ranges?.highMelodic ?? 0) > 0.2;
 
   const soloVoiceFocus = regime === 'voice_lead' && !kickActive && !percActive;
   const soloHarmonyFocus = regime === 'harmony_bed' && !voiceActive && !kickActive;
 
-  // --- STRATUM A: LEAD VOICE / SAX / HORN / MELODY (Quantized Pitch Register + Contour Frieze) ---
+  // --- STRATUM A..E: NON-OVERLAPPING ARCHITECTURAL CHORUS ---
+  // Track occupied harmonic/percussion zones so Stratum A vocal echoes never collide with Stratum B vessels or wings.
+  const occupiedZones: Array<{ x: number; y: number; size: number }> = [];
+  const hasClearance = (x: number, y: number, sz: number): boolean => {
+    for (let i = 0; i < occupiedZones.length; i++) {
+      const z = occupiedZones[i];
+      if (Math.hypot(x - z.x, y - z.y) < (sz + z.size) * 0.52) return false;
+    }
+    return true;
+  };
+
+  // Emit Stratum A Hero first so placements[0] is always the lead voice glyph, then reserve Stratum B/D/F/C geometry.
+  const pendingEchoDraws: Array<{
+    glyph: BuiltGlyph;
+    x: number;
+    y: number;
+    size: number;
+    boost: number;
+    flip: boolean;
+  }> = [];
+
   if (voiceActive || soloHarmonyFocus) {
-    const pitchStep = quantizePitchRegister(directive.leadPitchNorm); // -2..+2
-    const registerStepPx = h * (isPortrait ? 0.045 : 0.052);
+    const pitchStep = hasRanges
+      ? quantizePitchStaff7(directive.leadPitchNorm)
+      : quantizePitchRegister(directive.leadPitchNorm);
+    const registerStepPx = hasRanges
+      ? h * (isPortrait ? 0.035 : 0.04)
+      : h * (isPortrait ? 0.045 : 0.052);
     const heroY = cy + pitchStep * registerStepPx;
 
     const heroCollection: V4CollectionId =
       soloHarmonyFocus && !voiceActive ? 'entire_corpus_highlight' : 'humans';
-    const heroGlyph = pickBoldGlyph(
+    const heroGlyph = pickMorphGlyph(
       archive,
       heroCollection,
       voiceStep + (soloHarmonyFocus ? harmonyStep : 0),
-      activeCollection
+      activeCollection,
+      heroCollection === 'humans' ? voiceMorphPref : 'neutral'
     );
 
     drawSolid(heroGlyph, cx, heroY, heroSz, 0, 1.0, PURE_WHITE, 1.02, false, false);
+    occupiedZones.push({ x: cx, y: heroY, size: heroSz });
 
-    // Melodic Pitch-Contour Frieze: crisp horizontal sequence of upright echoes tracing the phrase
     if (voiceActive) {
       const history = directive.pitchHistory;
       const trailPairs = soloVoiceFocus ? 3 : 2;
-      const stepX = isPortrait ? w * 0.115 : Math.min(w * 0.095, minDim * 0.145);
-      for (let i = 1; i <= trailPairs; i++) {
-        const histIdx = Math.max(0, history.length - 1 - i * 2);
-        const histStep = quantizePitchRegister(history[histIdx] ?? directive.leadPitchNorm);
-        const ty = cy + histStep * registerStepPx;
-        const dx = i * stepX + heroSz * 0.42;
-        if (cx - dx < echoSz * 0.6 || cx + dx > w - echoSz * 0.6) continue;
-        const echoG = pickBoldGlyph(archive, 'humans', Math.max(0, voiceStep - i), activeCollection);
+      const stepX = Math.max(
+        echoSz * 1.08,
+        isPortrait ? w * 0.088 : Math.min(w * 0.065, minDim * 0.095)
+      );
 
-        drawSolid(echoG, cx - dx, ty, echoSz, 0, 1.0, PURE_WHITE, 0.9, false, false);
-        drawSolid(echoG, cx + dx, ty, echoSz, 0, 1.0, PURE_WHITE, 0.9, true, false);
+      if (regime === 'voice_lead' && chapter === 1) {
+        for (let i = 1; i <= trailPairs; i++) {
+          const histIdx = Math.max(0, history.length - 1 - i * 2);
+          const histStep = hasRanges
+            ? quantizePitchStaff7(history[histIdx] ?? directive.leadPitchNorm)
+            : quantizePitchRegister(history[histIdx] ?? directive.leadPitchNorm);
+          const dx = i * stepX + heroSz * 0.42;
+          if (cx - dx < echoSz * 0.6 || cx + dx > w - echoSz * 0.6) continue;
+          const diagShift = (i % 2 === 1 ? -1 : 1) * h * 0.055;
+          const ty = Math.max(echoSz, Math.min(h - echoSz, cy + histStep * registerStepPx + diagShift));
+          const echoG = pickMorphGlyph(
+            archive,
+            i === trailPairs ? 'entire_corpus_highlight' : 'humans',
+            Math.max(0, voiceStep - i),
+            activeCollection,
+            voiceMorphPref
+          );
+          pendingEchoDraws.push({ glyph: echoG, x: cx - dx, y: ty, size: echoSz, boost: 0.9, flip: false });
+          pendingEchoDraws.push({ glyph: echoG, x: cx + dx, y: ty, size: echoSz, boost: 0.9, flip: true });
+        }
+      } else if (regime === 'voice_lead' && chapter === 2) {
+        const colDx = isPortrait ? w * 0.24 : Math.min(w * 0.2, minDim * 0.3);
+        const colRows = [h * 0.34, h * 0.68];
+        for (let rIdx = 0; rIdx < colRows.length; rIdx++) {
+          const echoG = pickMorphGlyph(
+            archive,
+            'humans',
+            Math.max(0, voiceStep - rIdx - 1),
+            activeCollection,
+            voiceMorphPref
+          );
+          pendingEchoDraws.push({ glyph: echoG, x: cx - colDx, y: colRows[rIdx], size: echoSz, boost: 0.9, flip: false });
+          pendingEchoDraws.push({ glyph: echoG, x: cx + colDx, y: colRows[rIdx], size: echoSz, boost: 0.9, flip: true });
+        }
+        const histStep = hasRanges
+          ? quantizePitchStaff7(history[Math.max(0, history.length - 3)] ?? directive.leadPitchNorm)
+          : quantizePitchRegister(history[Math.max(0, history.length - 3)] ?? directive.leadPitchNorm);
+        const innerDx = stepX + heroSz * 0.42;
+        if (cx - innerDx >= echoSz * 0.6) {
+          const innerG = pickMorphGlyph(archive, 'humans', Math.max(0, voiceStep - 3), activeCollection, voiceMorphPref);
+          const iy = cy + histStep * registerStepPx;
+          pendingEchoDraws.push({ glyph: innerG, x: cx - innerDx, y: iy, size: echoSz, boost: 0.9, flip: false });
+          pendingEchoDraws.push({ glyph: innerG, x: cx + innerDx, y: iy, size: echoSz, boost: 0.9, flip: true });
+        }
+      } else {
+        for (let i = 1; i <= trailPairs; i++) {
+          const histIdx = Math.max(0, history.length - 1 - i * 2);
+          const histStep = hasRanges
+            ? quantizePitchStaff7(history[histIdx] ?? directive.leadPitchNorm)
+            : quantizePitchRegister(history[histIdx] ?? directive.leadPitchNorm);
+          const ty = cy + histStep * registerStepPx;
+          const dx = i * stepX + heroSz * 0.42;
+          if (cx - dx < echoSz * 0.6 || cx + dx > w - echoSz * 0.6) continue;
+          const echoG = pickMorphGlyph(
+            archive,
+            'humans',
+            Math.max(0, voiceStep - i),
+            activeCollection,
+            voiceMorphPref
+          );
+
+          pendingEchoDraws.push({ glyph: echoG, x: cx - dx, y: ty, size: echoSz, boost: 0.9, flip: false });
+          pendingEchoDraws.push({ glyph: echoG, x: cx + dx, y: ty, size: echoSz, boost: 0.9, flip: true });
+        }
       }
+    }
+
+    if (regime === 'ensemble_climax' && chapter === 2) {
+      const sentinelDx = isPortrait ? w * 0.2 : Math.min(w * 0.16, minDim * 0.24);
+      const sentinelG = pickMorphGlyph(archive, 'entire_corpus_highlight', voiceStep + 7, activeCollection, 'tall');
+      drawSolid(sentinelG, cx - sentinelDx, h * 0.34, echoSz, 0, 1.0, PURE_WHITE, 0.92, false, false);
+      drawSolid(sentinelG, cx + sentinelDx, h * 0.34, echoSz, 0, 1.0, PURE_WHITE, 0.92, true, false);
+      occupiedZones.push({ x: cx - sentinelDx, y: h * 0.34, size: echoSz });
+      occupiedZones.push({ x: cx + sentinelDx, y: h * 0.34, size: echoSz });
+    }
+  }
+
+  // --- STRATUM F: CRYSTALLINE UPPER-REGISTER BELL / HARMONIC STRATUM ---
+  if (highMelodicActive) {
+    const slot = Math.min(2, Math.max(0, Math.round(clamp01(directive.highMelodicPitchNorm ?? 0.5) * 2)));
+    const spreadFracs = isPortrait ? [0.17, 0.25, 0.33] : [0.15, 0.23, 0.31];
+    const bellDx = Math.min(w * 0.38, w * spreadFracs[slot]);
+    const bellY = h * 0.22;
+    const bellPref: 'tall' | 'compact' | 'neutral' = richness > 0.52 ? 'tall' : 'neutral';
+    const bellG = pickMorphGlyph(
+      archive,
+      'entire_corpus_highlight',
+      highMelodicStep + slot * 3,
+      activeCollection,
+      bellPref
+    );
+    drawSolid(bellG, cx - bellDx, bellY, bellSz, 0, 1.0, PURE_WHITE, 0.94, false, false);
+    drawSolid(bellG, cx + bellDx, bellY, bellSz, 0, 1.0, PURE_WHITE, 0.94, true, false);
+    occupiedZones.push({ x: cx - bellDx, y: bellY, size: bellSz });
+    occupiedZones.push({ x: cx + bellDx, y: bellY, size: bellSz });
+
+    if ((ranges?.highMelodic ?? 0) > 0.42) {
+      const centerBellG = pickMorphGlyph(archive, 'symbols', highMelodicStep + 5, activeCollection, bellPref);
+      drawSolid(centerBellG, cx, bellY, bellSz, 0, 1.0, PURE_WHITE, 0.94, false, false);
+      occupiedZones.push({ x: cx, y: bellY, size: bellSz });
     }
   }
 
   // --- STRATUM B: HARMONIC BED / PIANO CHORDS / PADS (Upright Paired Horizon Vessels) ---
   if (harmonyActive) {
-    const vesselTiers = soloHarmonyFocus || stems.harmony > 0.5 ? 2 : 1;
-    const baseDx = isPortrait ? w * 0.31 : Math.min(w * 0.3, minDim * 0.44);
+    const baseDx = isPortrait ? w * 0.35 : Math.min(w * 0.30, minDim * 0.45);
 
-    for (let tier = 0; tier < vesselTiers; tier++) {
-      const dx = Math.min(w * 0.43, baseDx * (tier === 0 ? 1.0 : 1.32));
-      const vy = tier === 0 ? cy : cy - h * 0.17;
-      const sz = tier === 0 ? vesselSz : vesselOuterSz;
-      const vesselG = pickBoldGlyph(archive, 'ships', harmonyStep + tier * 9, activeCollection);
+    if (regime === 'harmony_bed' && chapter === 1) {
+      const decks: Array<{ y: number; dxMult: number; sz: number; stepOff: number; pref: 'compact' | 'tall' }> = [
+        { y: h * 0.62, dxMult: 0.96, sz: vesselSz, stepOff: 0, pref: 'compact' },
+        { y: h * 0.38, dxMult: 1.28, sz: vesselOuterSz, stepOff: 9, pref: 'tall' },
+      ];
+      for (const dk of decks) {
+        const dx = Math.min(w * 0.43, baseDx * dk.dxMult);
+        const vesselG = pickMorphGlyph(archive, 'ships', harmonyStep + dk.stepOff, activeCollection, dk.pref);
+        drawSolid(vesselG, cx - dx, dk.y, dk.sz, 0, 1.0, PURE_WHITE, 0.95, false, false);
+        drawSolid(vesselG, cx + dx, dk.y, dk.sz, 0, 1.0, PURE_WHITE, 0.95, true, false);
+        occupiedZones.push({ x: cx - dx, y: dk.y, size: dk.sz });
+        occupiedZones.push({ x: cx + dx, y: dk.y, size: dk.sz });
+      }
+    } else if (regime === 'harmony_bed' && chapter === 2) {
+      const tiers = [
+        { y: cy, dxMult: 0.92, sz: vesselSz, off: 0, pref: 'compact' as const },
+        { y: cy - h * 0.16, dxMult: 1.28, sz: vesselOuterSz, off: 9, pref: 'tall' as const },
+        { y: cy + h * 0.16, dxMult: 1.28, sz: vesselOuterSz, off: 17, pref: 'compact' as const },
+      ];
+      for (const tr of tiers) {
+        const dx = Math.min(w * 0.43, baseDx * tr.dxMult);
+        const vesselG = pickMorphGlyph(archive, 'ships', harmonyStep + tr.off, activeCollection, tr.pref);
+        drawSolid(vesselG, cx - dx, tr.y, tr.sz, 0, 1.0, PURE_WHITE, 0.95, false, false);
+        drawSolid(vesselG, cx + dx, tr.y, tr.sz, 0, 1.0, PURE_WHITE, 0.95, true, false);
+        occupiedZones.push({ x: cx - dx, y: tr.y, size: tr.sz });
+        occupiedZones.push({ x: cx + dx, y: tr.y, size: tr.sz });
+      }
+    } else {
+      const climaxCh1 = regime === 'ensemble_climax' && chapter === 1;
+      const climaxCh2 = regime === 'ensemble_climax' && chapter === 2;
+      const lowPref: 'tall' | 'compact' | 'neutral' =
+        hasRanges && (ranges?.lowHarmony ?? 0) > (ranges?.highHarmony ?? 0) ? 'compact' : 'neutral';
 
-      drawSolid(vesselG, cx - dx, vy, sz, 0, 1.0, PURE_WHITE, 0.95, false, false);
-      drawSolid(vesselG, cx + dx, vy, sz, 0, 1.0, PURE_WHITE, 0.95, true, false);
+      if (lowHarmonyActive) {
+        const dx0 = Math.min(w * 0.41, baseDx);
+        const vy0 = climaxCh1 ? cy + h * 0.04 : climaxCh2 ? cy + h * 0.06 : voiceActive ? cy + h * 0.05 : cy;
+        const vessel0 = pickMorphGlyph(archive, 'ships', harmonyStep, activeCollection, lowPref);
+        drawSolid(vessel0, cx - dx0, vy0, vesselSz, 0, 1.0, PURE_WHITE, 0.95, false, false);
+        drawSolid(vessel0, cx + dx0, vy0, vesselSz, 0, 1.0, PURE_WHITE, 0.95, true, false);
+        occupiedZones.push({ x: cx - dx0, y: vy0, size: vesselSz });
+        occupiedZones.push({ x: cx + dx0, y: vy0, size: vesselSz });
+      }
+
+      if (highHarmonyActive) {
+        // Place upper-gallery ships cleanly inward of the outer percussion wings
+        const dx1 = Math.min(w * 0.28, baseDx * (climaxCh1 ? 0.64 : 0.7));
+        const vy1 = climaxCh1 ? cy - h * 0.19 : cy - h * 0.16;
+        const vessel1 = pickMorphGlyph(
+          archive,
+          'ships',
+          harmonyStep + 9,
+          activeCollection,
+          hasRanges ? 'tall' : 'neutral'
+        );
+        drawSolid(vessel1, cx - dx1, vy1, vesselOuterSz, 0, 1.0, PURE_WHITE, 0.95, false, false);
+        drawSolid(vessel1, cx + dx1, vy1, vesselOuterSz, 0, 1.0, PURE_WHITE, 0.95, true, false);
+        occupiedZones.push({ x: cx - dx1, y: vy1, size: vesselOuterSz });
+        occupiedZones.push({ x: cx + dx1, y: vy1, size: vesselOuterSz });
+      }
     }
   }
 
-  // --- STRATUM C: SUB-KICK & BASS FOUNDATION (Upright Grounded Beasts) ---
+  // --- STRATUM C: SUB-KICK & BASS FOUNDATION (Upright Grounded Beasts + 3-Step Bass Ledger) ---
   if (kickActive) {
     const baseY = isPortrait ? h * 0.8 : h * 0.81;
-    const beastG = pickBoldGlyph(archive, 'animals', kickStep + Math.floor(bassStep * 0.5), activeCollection);
+    const subActive = !hasRanges || (ranges?.subBass ?? 0) > 0.12 || stems.kick > 0.14;
+    if (subActive) {
+      const beastG = pickMorphGlyph(
+        archive,
+        'animals',
+        kickStep + Math.floor(bassStep * 0.5),
+        activeCollection,
+        bassMorphPref
+      );
+      drawSolid(beastG, cx, baseY, baseSz, 0, 1.0, PURE_WHITE, 0.98, kickStep % 4 === 2, false);
+      occupiedZones.push({ x: cx, y: baseY, size: baseSz });
+    }
 
-    drawSolid(beastG, cx, baseY, baseSz, 0, 1.0, PURE_WHITE, 0.98, kickStep % 4 === 2, false);
-
-    if (stems.bass > 0.24 || regime === 'groove' || regime === 'ensemble_climax') {
-      const bDx = isPortrait ? w * 0.28 : Math.min(w * 0.25, minDim * 0.36);
-      const bassG = pickBoldGlyph(archive, 'new_global', bassStep + 4, activeCollection);
-      drawSolid(bassG, cx - bDx, baseY, bassFlankSz, 0, 1.0, PURE_WHITE, 0.92, false, false);
-      drawSolid(bassG, cx + bDx, baseY, bassFlankSz, 0, 1.0, PURE_WHITE, 0.92, true, false);
+    const bassFlankActive =
+      stems.bass > 0.24 ||
+      (ranges?.pitchedBass ?? 0) > 0.2 ||
+      regime === 'groove' ||
+      regime === 'ensemble_climax';
+    if (bassFlankActive) {
+      const wideFlank = regime === 'ensemble_climax' && chapter === 1;
+      const bDx = isPortrait
+        ? w * (wideFlank ? 0.31 : 0.28)
+        : Math.min(w * (wideFlank ? 0.29 : 0.25), minDim * (wideFlank ? 0.41 : 0.36));
+      const bassStep3 =
+        hasRanges && (directive.bassVoicing ?? 0) > 0.35
+          ? Math.round(clamp01(directive.bassPitchNorm ?? rhythm.bassPitch ?? 0.45) * 2) - 1
+          : 0;
+      const bassY = baseY - bassStep3 * h * 0.022;
+      const bassG = pickMorphGlyph(archive, 'new_global', bassStep + 4, activeCollection, bassMorphPref);
+      drawSolid(bassG, cx - bDx, bassY, bassFlankSz, 0, 1.0, PURE_WHITE, 0.92, false, false);
+      drawSolid(bassG, cx + bDx, bassY, bassFlankSz, 0, 1.0, PURE_WHITE, 0.92, true, false);
+      occupiedZones.push({ x: cx - bDx, y: bassY, size: bassFlankSz });
+      occupiedZones.push({ x: cx + bDx, y: bassY, size: bassFlankSz });
     }
   }
 
-  // --- STRATUM D: PERCUSSION / SNARE / CLAP WINGS (Mirrored Upright Cross-Corpus Twins) ---
+  // --- STRATUM D: PERCUSSION / SNARE / CLAP WINGS (Stereo Antiphony & Wood vs Crack) ---
   if (percActive) {
-    const [twinL, twinR] = pickTwinPair(archive, percStep, activeCollection);
-    const wingDx = Math.min(w * 0.42, isPortrait ? w * 0.35 : minDim * 0.54);
+    const wingDx = Math.min(w * 0.44, isPortrait ? w * 0.39 : minDim * 0.60);
     const wingRows = regime === 'ensemble_climax' || stems.perc > 0.55 ? 2 : 1;
     const flipPol = percStep % 2 === 1;
+    const hasStereoWalks =
+      hasRanges || directive.leftChoirWalk !== undefined || directive.rightChoirWalk !== undefined;
 
-    for (let row = 0; row < wingRows; row++) {
-      const wy = row === 0 ? h * 0.32 : h * 0.68;
-      const gL =
-        row === 0
-          ? twinL
-          : pickBoldGlyph(archive, 'cross_corpus_matches', percStep * 2 + 3, activeCollection);
-      const gR = row === 0 ? twinR : gL;
+    if (!hasStereoWalks) {
+      const [twinL, twinR] = pickTwinPair(archive, percStep, activeCollection);
+      for (let row = 0; row < wingRows; row++) {
+        const wy = row === 0 ? h * 0.32 : h * 0.68;
+        const gL =
+          row === 0
+            ? twinL
+            : pickBoldGlyph(archive, 'cross_corpus_matches', percStep * 2 + 3, activeCollection);
+        const gR = row === 0 ? twinR : gL;
 
-      drawSolid(gL, cx - wingDx, wy, wingSz, 0, 1.0, PURE_WHITE, 0.95, flipPol, false);
-      drawSolid(gR, cx + wingDx, wy, wingSz, 0, 1.0, PURE_WHITE, 0.95, !flipPol, false);
+        drawSolid(gL, cx - wingDx, wy, wingSz, 0, 1.0, PURE_WHITE, 0.95, flipPol, false);
+        drawSolid(gR, cx + wingDx, wy, wingSz, 0, 1.0, PURE_WHITE, 0.95, !flipPol, false);
+        occupiedZones.push({ x: cx - wingDx, y: wy, size: wingSz });
+        occupiedZones.push({ x: cx + wingDx, y: wy, size: wingSz });
+      }
+    } else {
+      const woodOnly =
+        hasRanges && (ranges?.woodPerc ?? 0) > (ranges?.crackPerc ?? 0) * 1.18 && (ranges?.crackPerc ?? 0) < 0.22;
+      const climaxCh1 = regime === 'ensemble_climax' && chapter === 1;
+      for (let row = 0; row < wingRows; row++) {
+        const wy = row === 0 ? (climaxCh1 ? h * 0.28 : h * 0.32) : climaxCh1 ? h * 0.64 : h * 0.68;
+        const rowCol: V4CollectionId =
+          row === 0
+            ? woodOnly
+              ? 'new_global'
+              : 'cross_corpus_matches'
+            : (ranges?.woodPerc ?? 0) > 0.2
+            ? 'animals'
+            : 'cross_corpus_matches';
+        const gL = pickMorphGlyph(
+          archive,
+          rowCol,
+          leftPercStep * 2 + row * 3,
+          activeCollection,
+          woodOnly ? 'compact' : 'neutral'
+        );
+        const gR = pickMorphGlyph(
+          archive,
+          rowCol,
+          rightPercStep * 2 + 1 + row * 3,
+          activeCollection,
+          woodOnly ? 'compact' : 'neutral'
+        );
+
+        drawSolid(gL, cx - wingDx, wy, wingSz, 0, 1.0, PURE_WHITE, 0.95, flipPol, false);
+        drawSolid(gR, cx + wingDx, wy, wingSz, 0, 1.0, PURE_WHITE, 0.95, !flipPol, false);
+        occupiedZones.push({ x: cx - wingDx, y: wy, size: wingSz });
+        occupiedZones.push({ x: cx + wingDx, y: wy, size: wingSz });
+      }
+
+      if (antiphonySide !== 0) {
+        const activeSideStep = antiphonySide < 0 ? leftPercStep : rightPercStep;
+        const callG = pickMorphGlyph(
+          archive,
+          woodOnly ? 'new_global' : 'cross_corpus_matches',
+          activeSideStep * 2 + 7,
+          activeCollection,
+          'tall'
+        );
+        const callX = cx + antiphonySide * wingDx;
+        const callY = isPortrait ? h * 0.44 : h * 0.5;
+        drawSolid(
+          callG,
+          callX,
+          callY,
+          wingSz,
+          0,
+          1.0,
+          PURE_WHITE,
+          0.96,
+          antiphonySide > 0,
+          false
+        );
+        occupiedZones.push({ x: callX, y: callY, size: wingSz });
+      }
     }
+  }
+
+  // Emit Stratum A vocal contour echoes only where they have clean clearance from vessels, wings, & prior echoes
+  for (let i = 0; i < pendingEchoDraws.length; i++) {
+    const e = pendingEchoDraws[i];
+    if (!hasClearance(e.x, e.y, e.size)) continue;
+    drawSolid(e.glyph, e.x, e.y, e.size, 0, 1.0, PURE_WHITE, e.boost, e.flip, false);
+    occupiedZones.push({ x: e.x, y: e.y, size: e.size });
   }
 
   // --- STRATUM E: HIGH AIR / HI-HATS / CYMBALS CROWN (Upright Horizontal Tempo Frieze) ---
@@ -361,11 +852,14 @@ export function drawAdaptiveEnsembleScene(
     const crownCount = stems.air > 0.45 || regime === 'ensemble_climax' ? 5 : 3;
     const halfW = isPortrait ? w * 0.34 : Math.min(w * 0.33, minDim * 0.46);
     const crownY = isPortrait ? h * 0.14 : h * 0.135;
+    const climaxCh2 = regime === 'ensemble_climax' && chapter === 2;
 
     for (let i = 0; i < crownCount; i++) {
       const u = (i / (crownCount - 1)) * 2 - 1;
       const ax = cx + u * halfW;
-      const symG = pickBoldGlyph(archive, 'symbols', airStep + i * 7, activeCollection);
+      const crownCol: V4CollectionId =
+        climaxCh2 && i % 2 === 1 ? 'entire_corpus_highlight' : 'symbols';
+      const symG = pickMorphGlyph(archive, crownCol, airStep + i * 7, activeCollection, 'neutral');
 
       drawSolid(symG, ax, crownY, crownSz, 0, 1.0, PURE_WHITE, 0.92, false, false);
     }
@@ -380,7 +874,7 @@ export function buildAdaptiveEnsemblePlacements(
   w: number,
   h: number,
   archive: PetroglyphArchive,
-  directive: AdaptiveAudioDirective,
+  directive: AdaptiveDirectiveCompat,
   rhythm: RhythmSyncState,
   userScale = 1.0,
   playing = true,

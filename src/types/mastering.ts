@@ -264,6 +264,46 @@ export interface RhythmSyncState {
   ambientBedEnv?: number;
   /** Real-time classified musical regime for source-aware choreography */
   dominantRole?: MusicalRegime;
+  /** 28-85 Hz sub-bass envelope (0..1) */
+  subBassEnv?: number;
+  /** 55-245 Hz H-masked pitched bass envelope (0..1) */
+  pitchedBassEnv?: number;
+  /** Harmonic-comb bass voicing confidence (0..1) */
+  bassVoicing?: number;
+  /** 130-520 Hz H-masked low-harmony envelope (0..1) */
+  lowHarmonyEnv?: number;
+  /** 520-1650 Hz H-masked high-harmony envelope (0..1) */
+  highHarmonyEnv?: number;
+  /** 1550-5600 Hz H-masked high-crest melodic envelope (0..1) */
+  highMelodicEnv?: number;
+  /** High-melodic bell/chime/lead transient impact (0..1) */
+  highMelodicHit?: number;
+  /** True on exact frame a high-melodic peak onset fires */
+  highMelodicOnset?: boolean;
+  /** Monotonic count of high-melodic onsets */
+  highMelodicCount?: number;
+  /** Normalized pitch height within 1550-5600 Hz high-melodic register (0..1) */
+  highMelodicPitchNorm?: number;
+  /** 240-1350 Hz P-masked wood/mallet/tom percussion envelope (0..1) */
+  woodPercEnv?: number;
+  /** 1350-5600 Hz P-masked crack/clap/snare percussion envelope (0..1) */
+  crackPercEnv?: number;
+  /** Voice/horn formant brightness ratio (800-3200 Hz / 200-3200 Hz harmonic energy) */
+  formantBrightness?: number;
+  /** Harmonic richness / active harmonic-band density (0..1) */
+  harmonicRichness?: number;
+  /** Normalized lowest active frequency register boundary (0..1 across 28-16000 Hz) */
+  registerLowNorm?: number;
+  /** Normalized highest active frequency register boundary (0..1 across 28-16000 Hz) */
+  registerHighNorm?: number;
+  /** Active spectral register span (registerHighNorm - registerLowNorm, 0..1) */
+  registerSpan?: number;
+  /** Pre-emphasized first-difference stereo transient pan (-1 left .. +1 right) */
+  transientPan?: number;
+  /** Pre-emphasized left-channel transient/melodic activity (0..1) */
+  leftActivity?: number;
+  /** Pre-emphasized right-channel transient/melodic activity (0..1) */
+  rightActivity?: number;
 }
 
 export interface LiveTelemetry {

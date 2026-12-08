@@ -7,9 +7,12 @@ import {
   type RawPetroglyphPayload,
   type RawV4CollectionsPayload,
 } from '../audio/petroglyphLib';
-import type { AdaptiveAudioDirective } from '../audio/adaptiveAudio';
 import type { RhythmSyncState } from '../types/mastering';
-import { buildAdaptiveEnsemblePlacements } from './adaptiveEnsemble';
+import {
+  buildAdaptiveEnsemblePlacements,
+  type AdaptiveDirectiveCompat,
+  type AdaptiveRangeLevelsCompat,
+} from './adaptiveEnsemble';
 
 if (typeof (globalThis as unknown as { Path2D?: unknown }).Path2D === 'undefined') {
   class MockPath2D {
@@ -89,7 +92,7 @@ function makeRhythm(overrides: Partial<RhythmSyncState> = {}): RhythmSyncState {
   };
 }
 
-function makeDirective(overrides: Partial<AdaptiveAudioDirective> = {}): AdaptiveAudioDirective {
+function makeDirective(overrides: Partial<AdaptiveDirectiveCompat> = {}): AdaptiveDirectiveCompat {
   return {
     regime: 'stillness',
     dominantStem: 'stillness',
@@ -125,6 +128,21 @@ function makeDirective(overrides: Partial<AdaptiveAudioDirective> = {}): Adaptiv
   };
 }
 
+function makeRanges(overrides: Partial<AdaptiveRangeLevelsCompat> = {}): AdaptiveRangeLevelsCompat {
+  return {
+    subBass: 0,
+    pitchedBass: 0,
+    lowHarmony: 0,
+    highHarmony: 0,
+    soloVoice: 0,
+    highMelodic: 0,
+    woodPerc: 0,
+    crackPerc: 0,
+    airShimmer: 0,
+    ...overrides,
+  };
+}
+
 test('buildAdaptiveEnsemblePlacements renders pure white upright (rot=0) bounded glyphs across all musical regimes', () => {
   const viewports: Array<[number, number]> = [
     [1440, 900],
@@ -134,7 +152,7 @@ test('buildAdaptiveEnsemblePlacements renders pure white upright (rot=0) bounded
   const scenarios: Array<{
     name: string;
     playing: boolean;
-    directive: AdaptiveAudioDirective;
+    directive: AdaptiveDirectiveCompat;
     rhythm: RhythmSyncState;
     minGlyphs: number;
   }> = [
@@ -270,4 +288,255 @@ test('Voice pitch register lifts the lead hero glyph cleanly to a higher musical
   );
   assert.equal(highPlacements[0].size, lowPlacements[0].size, 'pitch change never enlarges glyph');
   assert.equal(highPlacements[0].rot, 0);
+});
+
+test('Range-aware 7-step voice staff, morphology pools, and 3-step bass ledger preserve no-pulse and rot=0 invariants', () => {
+  const darkLow = makeDirective({
+    regime: 'voice_lead',
+    dominantStem: 'voice',
+    stems: { kick: 0.4, bass: 0.5, perc: 0, harmony: 0.2, voice: 0.85, air: 0, ambient: 0.1 },
+    ranges: makeRanges({ subBass: 0.5, pitchedBass: 0.6, soloVoice: 0.85, lowHarmony: 0.3 }),
+    leadPitchNorm: 0.1,
+    leadVoicing: 0.9,
+    bassPitchNorm: 0.1,
+    bassVoicing: 0.8,
+    formantBrightness: 0.25,
+    harmonicRichness: 0.3,
+  });
+  const brightHigh = makeDirective({
+    ...darkLow,
+    leadPitchNorm: 0.9,
+    bassPitchNorm: 0.9,
+    formantBrightness: 0.85,
+    harmonicRichness: 0.82,
+  });
+
+  const lowP = buildAdaptiveEnsemblePlacements(1440, 900, archive, darkLow, makeRhythm(), 1, true, 'all');
+  const highP = buildAdaptiveEnsemblePlacements(1440, 900, archive, brightHigh, makeRhythm(), 1, true, 'all');
+
+  assert.ok(highP[0].y < lowP[0].y - 100, `7-step staff high (${highP[0].y}) < low (${lowP[0].y}) - 100`);
+  assert.equal(highP[0].size, lowP[0].size, 'morphology change never alters size');
+  assert.notEqual(
+    highP[0].glyph.archiveIndex,
+    lowP[0].glyph.archiveIndex,
+    'bright/rich formant selects tall/intricate glyph vs dark compact glyph'
+  );
+
+  // Verify 3-step pitched bass ledger shifts new_global flank y by 2 * 0.022 * h between bassPitchNorm 0.1 and 0.9
+  const newGlobalSlice = archive.getCollectionSlice('new_global');
+  assert.ok(newGlobalSlice);
+  const isNewGlobal = (idx?: number) =>
+    idx !== undefined && idx >= newGlobalSlice.start && idx < newGlobalSlice.start + newGlobalSlice.count;
+  const lowBassFlank = lowP.find((p) => isNewGlobal(p.glyph.archiveIndex));
+  const highBassFlank = highP.find((p) => isNewGlobal(p.glyph.archiveIndex));
+  assert.ok(lowBassFlank && highBassFlank, 'expected new_global bass flanks');
+  assert.ok(highBassFlank.y < lowBassFlank.y - 30, 'pitched bass ledger lifts high bass notes');
+
+  for (const p of [...lowP, ...highP]) {
+    assert.equal(p.rot, 0);
+    assert.equal(p.shade, 255);
+  }
+});
+
+test('HighMelodic crystalline stratum, highHarmony gallery, and stereo antiphony behave deterministically', () => {
+  const baseDir = makeDirective({
+    regime: 'groove',
+    dominantStem: 'harmony',
+    stems: { kick: 0.5, bass: 0.4, perc: 0.6, harmony: 0.35, voice: 0.3, air: 0.3, ambient: 0.1 },
+    ranges: makeRanges({
+      subBass: 0.4,
+      lowHarmony: 0.4,
+      highHarmony: 0.1,
+      highMelodic: 0.05,
+      woodPerc: 0.3,
+      crackPerc: 0.3,
+    }),
+    highMelodicPitchNorm: 0.1,
+    highMelodicWalk: 2,
+    leftChoirWalk: 3,
+    rightChoirWalk: 3,
+    antiphonySide: 0,
+  });
+
+  const richDir = makeDirective({
+    ...baseDir,
+    ranges: makeRanges({
+      subBass: 0.4,
+      lowHarmony: 0.4,
+      highHarmony: 0.55,
+      highMelodic: 0.55,
+      woodPerc: 0.3,
+      crackPerc: 0.45,
+    }),
+    highMelodicPitchNorm: 0.95,
+    highMelodicWalk: 9,
+    leftChoirWalk: 11,
+    rightChoirWalk: 4,
+    antiphonySide: 1,
+  });
+
+  const baseP = buildAdaptiveEnsemblePlacements(1440, 900, archive, baseDir, makeRhythm(), 1, true, 'all');
+  const richP = buildAdaptiveEnsemblePlacements(1440, 900, archive, richDir, makeRhythm(), 1, true, 'all');
+
+  // High harmony + highMelodic + antiphony adds upper gallery ships, crystalline bell triad near 0.22h, and antiphony call
+  assert.ok(richP.length > baseP.length);
+  const bellGlyphs = richP.filter((p) => Math.abs(p.y - 900 * 0.22) < 2);
+  assert.equal(bellGlyphs.length, 3, 'highMelodic > 0.42 emits bilateral bell pair + center triad at y ~ 0.22h');
+
+  // Antiphony side = +1 vs -1 biases active-side companion placement x > cx vs x < cx
+  const leftAntiphonyDir = makeDirective({ ...richDir, antiphonySide: -1 });
+  const leftP = buildAdaptiveEnsemblePlacements(1440, 900, archive, leftAntiphonyDir, makeRhythm(), 1, true, 'all');
+  const rightCount = richP.filter((p) => p.x > 720).length;
+  const leftCountRich = richP.filter((p) => p.x < 720).length;
+  const leftCountLeft = leftP.filter((p) => p.x < 720).length;
+  const rightCountLeft = leftP.filter((p) => p.x > 720).length;
+  assert.ok(rightCount > leftCountRich, 'antiphonySide=+1 should emphasize right side');
+  assert.ok(leftCountLeft > rightCountLeft, 'antiphonySide=-1 should emphasize left side');
+
+  // No-pulse invariant even with ranges + max envelopes/hits
+  const quietWithRanges = makeDirective({
+    ...richDir,
+    stems: { kick: 0.5, bass: 0.4, perc: 0.4, harmony: 0.35, voice: 0.3, air: 0.3, ambient: 0.1 },
+    tempoBeatPulse: 0,
+  });
+  const loudWithRanges = makeDirective({
+    ...richDir,
+    stems: { kick: 1.0, bass: 1.0, perc: 0.5, harmony: 0.45, voice: 1.0, air: 0.4, ambient: 0.1 },
+    tempoBeatPulse: 1.0,
+  });
+  const qR = buildAdaptiveEnsemblePlacements(1440, 900, archive, quietWithRanges, makeRhythm(), 1, true, 'all');
+  const lR = buildAdaptiveEnsemblePlacements(
+    1440,
+    900,
+    archive,
+    loudWithRanges,
+    makeRhythm({ kickHit: 1, snareHit: 1, hatHit: 1, voiceLeadHit: 1 }),
+    1,
+    true,
+    'all'
+  );
+  assert.equal(qR.length, lR.length);
+  for (let i = 0; i < qR.length; i++) {
+    assert.equal(lR[i].size, qR[i].size);
+    assert.equal(lR[i].rot, 0);
+  }
+});
+
+test('Percussion woodPerc vs crackPerc, antiphony, and phraseChapter rotation maintain upright bounded invariants', () => {
+  const percWood = makeDirective({
+    regime: 'percussion',
+    dominantStem: 'percussion',
+    stems: { kick: 0.1, bass: 0.1, perc: 0.85, harmony: 0, voice: 0, air: 0.3, ambient: 0 },
+    ranges: makeRanges({ woodPerc: 0.8, crackPerc: 0.1 }),
+    antiphonySide: -1,
+    leftChoirWalk: 4,
+    rightChoirWalk: 11,
+  });
+  const percCrack = makeDirective({
+    ...percWood,
+    ranges: makeRanges({ woodPerc: 0.1, crackPerc: 0.85 }),
+    antiphonySide: 1,
+  });
+  const woodP = buildAdaptiveEnsemblePlacements(1440, 900, archive, percWood, makeRhythm(), 1, true, 'all');
+  const crackP = buildAdaptiveEnsemblePlacements(1440, 900, archive, percCrack, makeRhythm(), 1, true, 'all');
+  assert.equal(woodP.length, crackP.length);
+  assert.notEqual(woodP[0].glyph.archiveIndex, crackP[0].glyph.archiveIndex);
+
+  for (const regime of ['voice_lead', 'harmony_bed', 'ensemble_climax'] as const) {
+    const ch0 = buildAdaptiveEnsemblePlacements(
+      1440,
+      900,
+      archive,
+      makeDirective({
+        regime,
+        stems: { kick: 0.6, bass: 0.5, perc: 0.5, harmony: 0.6, voice: 0.7, air: 0.5, ambient: 0.2 },
+        ranges: makeRanges({ lowHarmony: 0.5, highHarmony: 0.4, soloVoice: 0.7 }),
+        phraseChapter: 0,
+      }),
+      makeRhythm(),
+      1,
+      true,
+      'all'
+    );
+    const ch1 = buildAdaptiveEnsemblePlacements(
+      1440,
+      900,
+      archive,
+      makeDirective({
+        regime,
+        stems: { kick: 0.6, bass: 0.5, perc: 0.5, harmony: 0.6, voice: 0.7, air: 0.5, ambient: 0.2 },
+        ranges: makeRanges({ lowHarmony: 0.5, highHarmony: 0.4, soloVoice: 0.7 }),
+        phraseChapter: 1,
+      }),
+      makeRhythm(),
+      1,
+      true,
+      'all'
+    );
+    const ch2 = buildAdaptiveEnsemblePlacements(
+      1440,
+      900,
+      archive,
+      makeDirective({
+        regime,
+        stems: { kick: 0.6, bass: 0.5, perc: 0.5, harmony: 0.6, voice: 0.7, air: 0.5, ambient: 0.2 },
+        ranges: makeRanges({ lowHarmony: 0.5, highHarmony: 0.4, soloVoice: 0.7 }),
+        phraseChapter: 2,
+      }),
+      makeRhythm(),
+      1,
+      true,
+      'all'
+    );
+
+    const sig = (list: typeof ch0) => list.map((p) => `${Math.round(p.x)}:${Math.round(p.y)}`).join('|');
+    assert.notEqual(sig(ch0), sig(ch1), `${regime} chapter 1 layout should differ from chapter 0`);
+    assert.notEqual(sig(ch1), sig(ch2), `${regime} chapter 2 layout should differ from chapter 1`);
+    for (const p of [...ch0, ...ch1, ...ch2]) {
+      assert.equal(p.rot, 0);
+      assert.equal(p.shade, 255);
+      assert.ok(p.x >= 0 && p.x <= 1440 && p.y >= 0 && p.y <= 900);
+    }
+  }
+});
+
+test('Full multi-stratum chorus maintains zero pairwise overlap between Stratum A echoes, B vessels, D wings, and F bells on desktop and phone', () => {
+  const fullChorus = makeDirective({
+    regime: 'groove',
+    dominantStem: 'voice',
+    stems: { kick: 0.75, bass: 0.65, perc: 0.7, harmony: 0.7, voice: 0.85, air: 0.6, ambient: 0.2 },
+    ranges: makeRanges({
+      subBass: 0.7,
+      pitchedBass: 0.65,
+      lowHarmony: 0.6,
+      highHarmony: 0.55,
+      soloVoice: 0.85,
+      highMelodic: 0.6,
+      woodPerc: 0.5,
+      crackPerc: 0.6,
+      airShimmer: 0.5,
+    }),
+    leadPitchNorm: 0.5,
+    antiphonySide: -1,
+    highMelodicPitchNorm: 0.5,
+  });
+
+  for (const [w, h] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    const placements = buildAdaptiveEnsemblePlacements(w, h, archive, fullChorus, makeRhythm(), 1, true, 'all');
+    for (let i = 0; i < placements.length; i++) {
+      for (let j = i + 1; j < placements.length; j++) {
+        const a = placements[i];
+        const b = placements[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const minClear = (a.size + b.size) * 0.44;
+        assert.ok(
+          dist >= minClear,
+          `${w}x${h} overlap between [${i}](${a.x.toFixed(1)},${a.y.toFixed(1)},sz=${a.size.toFixed(1)}) and [${j}](${b.x.toFixed(1)},${b.y.toFixed(1)},sz=${b.size.toFixed(1)}): dist=${dist.toFixed(1)} < ${minClear.toFixed(1)}`
+        );
+      }
+    }
+  }
 });

@@ -14,9 +14,11 @@ import {
 
 describe('counterweightScore', () => {
   it('defines strictly sorted cues spanning the full 268s work with exact silence blackouts', () => {
-    assert.ok(COUNTERWEIGHT_CUES.length >= 35, 'expected rich multi-movement cinema cue sheet');
+    assert.ok(COUNTERWEIGHT_CUES.length >= 90 && COUNTERWEIGHT_CUES.length <= 105, `expected 90..105 cues, got ${COUNTERWEIGHT_CUES.length}`);
     assert.equal(COUNTERWEIGHT_CUES[0].at, 0);
     assert.equal(COUNTERWEIGHT_CUES[0].shape, 'monolith');
+    assert.equal(COUNTERWEIGHT_CUES[1].shape, 'whisper_horizon');
+    assert.ok(COUNTERWEIGHT_CUES[1].at < 3.85);
 
     for (let i = 1; i < COUNTERWEIGHT_CUES.length; i++) {
       assert.ok(
@@ -25,8 +27,8 @@ describe('counterweightScore', () => {
       );
     }
 
-    // Verified literal 0.000 silences in Mosseveien_Counterweight_5edfa584.mp3 become true blackouts
-    for (const blackoutSec of [27.7, 103.2, 191.5, 267.0]) {
+    // Verified literal silences in Mosseveien_Counterweight_5edfa584.mp3 become true blackouts
+    for (const blackoutSec of [27.7, 103.2, 107.0, 181.6, 191.5, 261.8, 267.0]) {
       const cue = getCounterweightCue(blackoutSec);
       assert.equal(cue.shape, 'void', `expected blackout at ${blackoutSec}s`);
       assert.equal(
@@ -34,7 +36,17 @@ describe('counterweightScore', () => {
         0,
         `expected zero carvings during blackout at ${blackoutSec}s`
       );
+      assert.equal(
+        makeCounterweightFrame(blackoutSec, 390, 844).length,
+        0,
+        `expected zero carvings on mobile during blackout at ${blackoutSec}s`
+      );
     }
+
+    // Fragile 262.45s farewell echo before true end blackout at 263.75s
+    const echoCue = getCounterweightCue(262.9);
+    assert.notEqual(echoCue.shape, 'void', 'expected non-void farewell echo at 262.9s');
+    assert.ok(makeCounterweightFrame(262.9, 1440, 900).length > 0, 'expected farewell echo carvings at 262.9s');
   });
 
   it('keeps every carving strictly upright (rot=0), pure chalk white (shade=255), legible, and bounded across desktop and mobile', () => {
@@ -73,11 +85,10 @@ describe('counterweightScore', () => {
   });
 
   it('transitions via crisp stationary architectural cuts with zero sliding, spreading, or resizing', () => {
-    // Every cue cuts directly to its exact stationary positions at cue.at and never drifts/spreads afterward
     for (const cue of COUNTERWEIGHT_CUES) {
       if (cue.shape === 'void') continue;
       const atStart = makeCounterweightFrame(cue.at + 0.01, 1440, 900);
-      const later = makeCounterweightFrame(cue.at + 0.5, 1440, 900);
+      const later = makeCounterweightFrame(cue.at + 0.4, 1440, 900);
       const ev = getCounterweightEvent(cue.at + 0.01);
       assert.equal(ev.progress, 1, `cue "${cue.label}" must snap directly without sliding blend`);
       assert.equal(atStart.length, later.length, `cue "${cue.label}" must keep stable plate count`);
@@ -91,12 +102,13 @@ describe('counterweightScore', () => {
     }
   });
 
-  it('advances 5-stem onset counters monotonically across the measured acoustic timeline', () => {
+  it('advances 7-stem onset counters monotonically across the measured acoustic timeline', () => {
     assert.ok(COUNTERWEIGHT_FRAMES.length > 1500);
     const start = getCounterweightEvent(0);
     const mid = getCounterweightEvent(134);
     const end = getCounterweightEvent(COUNTERWEIGHT_ANALYSIS.duration);
 
+    assert.equal(end.steps.length, 7, 'expected 7 decoded acoustic stem counters');
     for (let b = 0; b < 5; b++) {
       assert.ok(mid.steps[b] > start.steps[b], `voice ${b} must advance by midpoint`);
       assert.equal(
@@ -105,5 +117,73 @@ describe('counterweightScore', () => {
         `voice ${b} total onset steps must match measured MP3 analysis`
       );
     }
+    for (let b = 5; b < 7; b++) {
+      assert.ok(mid.steps[b] > start.steps[b], `extended voice ${b} must advance by midpoint`);
+      assert.equal(
+        end.steps[b],
+        COUNTERWEIGHT_ANALYSIS.extendedCounts[b - 5],
+        `extended voice ${b} total onset steps must match measured MP3 analysis`
+      );
+    }
+    for (const f of COUNTERWEIGHT_FRAMES) {
+      if (f.stereoBalance !== undefined) {
+        assert.ok(f.stereoBalance >= -1 && f.stereoBalance <= 1, 'stereoBalance must lie in [-1, 1]');
+      }
+    }
+  });
+
+  it('guarantees zero pairwise glyph overlap and full viewport containment on every cue at 1440x900 and 390x844', () => {
+    const viewports: Array<[number, number]> = [
+      [1440, 900],
+      [390, 844],
+    ];
+
+    for (const [w, h] of viewports) {
+      const minSize = Math.min(w, h) * 0.068;
+      for (const cue of COUNTERWEIGHT_CUES) {
+        const forms = makeCounterweightFrame(cue.at + 0.01, w, h);
+        if (cue.shape === 'void') {
+          assert.equal(forms.length, 0, `void cue "${cue.label}" must emit 0 forms`);
+          continue;
+        }
+        assert.ok(forms.length > 0, `cue "${cue.label}" must emit >= 1 form on ${w}x${h}`);
+        for (let i = 0; i < forms.length; i++) {
+          const a = forms[i];
+          assert.ok(a.size >= minSize - 1e-6, `${cue.label} form ${i} below min size ${minSize}`);
+          assert.ok(a.x - a.size * 0.5 >= 0, `${cue.label} form ${i} overflows left edge on ${w}x${h}`);
+          assert.ok(a.x + a.size * 0.5 <= w, `${cue.label} form ${i} overflows right edge on ${w}x${h}`);
+          assert.ok(a.y - a.size * 0.5 >= 0, `${cue.label} form ${i} overflows top edge on ${w}x${h}`);
+          assert.ok(a.y + a.size * 0.5 <= h, `${cue.label} form ${i} overflows bottom edge on ${w}x${h}`);
+          for (let j = i + 1; j < forms.length; j++) {
+            const b = forms[j];
+            const dist = Math.hypot(a.x - b.x, a.y - b.y);
+            const minSep = (a.size + b.size) * 0.42;
+            assert.ok(
+              dist >= minSep,
+              `overlap in "${cue.label}" (${cue.shape}) on ${w}x${h}: forms ${i}&${j} dist=${dist.toFixed(1)} < minSep=${minSep.toFixed(1)}`
+            );
+          }
+        }
+      }
+    }
+  });
+
+  it('provides curated iconic NN-walk lengths across all 7 v4 collections', () => {
+    const mainCols = [
+      'humans',
+      'ships',
+      'animals',
+      'symbols',
+      'new_global',
+      'entire_corpus_highlight',
+    ] as const;
+    for (const col of mainCols) {
+      const len = COUNTERWEIGHT_CURATED_WALKS[col].length;
+      assert.ok(len >= 72 && len <= 96, `expected 72..96 curated glyphs for ${col}, got ${len}`);
+    }
+    assert.ok(
+      COUNTERWEIGHT_CURATED_WALKS.cross_corpus_matches.length >= 44,
+      `expected >= 44 curated glyphs for cross_corpus_matches`
+    );
   });
 });

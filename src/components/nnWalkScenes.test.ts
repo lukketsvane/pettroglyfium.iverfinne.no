@@ -188,3 +188,84 @@ test('nn_sacred_clusters represents all 7 v4 collections in distinct rosettes', 
     );
   }
 });
+
+test('walk.adaptive signals drive nn_ceremonial_tapestry, nn_sacred_clusters, nn_cross_corpus, nn_quad_families, and nn_totem_pillar with pure white bounded geometry', () => {
+  const targeted: Array<[string, (typeof SCENES)[number][1]]> = [
+    ['nn_ceremonial_tapestry', drawNnCeremonialTapestryScene],
+    ['nn_sacred_clusters', drawNnSacredClustersScene],
+    ['nn_cross_corpus', drawNnCrossCorpusScene],
+    ['nn_quad_families', drawNnQuadFamiliesScene],
+    ['nn_totem_pillar', drawNnTotemPillarScene],
+  ];
+
+  const makeAdaptiveWalk = (
+    highMelodicWalk: number,
+    leftChoirWalk: number,
+    rightChoirWalk: number,
+    leadPitchNorm: number,
+    antiphonySide: -1 | 0 | 1
+  ): NnWalkMotionState => ({
+    ...baseWalk,
+    adaptive: {
+      regime: 'groove',
+      dominantStem: 'voice',
+      stems: { kick: 0.5, bass: 0.4, perc: 0.5, harmony: 0.4, voice: 0.6, air: 0.3, ambient: 0.1 },
+      bpm: 120,
+      tempoConfidence: 0.9,
+      beatPhase: 0.25,
+      halfBeatPhase: 0.5,
+      tempoBeatPulse: 0.4,
+      leadPitchNorm,
+      leadVoicing: 0.8,
+      stereoPan: antiphonySide * 0.6,
+      stereoSpread: 0.5,
+      voiceWalk: 4,
+      harmonyWalk: 3,
+      percWalk: 5,
+      kickWalk: 2,
+      bassWalk: 2,
+      airWalk: 6,
+      tempoClock: 4,
+      melodicFlow: 2,
+      pitchHistory: [0.4, 0.5, 0.6],
+      autoComposition: 'adaptive_ensemble',
+      highMelodicWalk,
+      leftChoirWalk,
+      rightChoirWalk,
+      antiphonySide,
+    },
+  });
+
+  const walkA = makeAdaptiveWalk(0, 0, 0, 0.1, -1);
+  const walkB = makeAdaptiveWalk(14, 11, 17, 0.95, 1);
+
+  for (const [name, renderScene] of targeted) {
+    const collect = (wState: NnWalkMotionState) => {
+      const draws: Array<{ idx: number; x: number; y: number; size: number; rot: number; alpha: number; rgb: string }> = [];
+      renderScene(
+        1440,
+        900,
+        900,
+        archive,
+        wState,
+        1.0,
+        (g, x, y, size, rot, alpha, rgb) => draws.push({ idx: g.archiveIndex ?? -1, x, y, size, rot, alpha, rgb }),
+        (g, x, y, size, rot, alpha, rgb) => draws.push({ idx: g.archiveIndex ?? -1, x, y, size, rot, alpha, rgb })
+      );
+      return draws;
+    };
+
+    const a = collect(walkA);
+    const b = collect(walkB);
+    assert.ok(a.length >= 4 && b.length >= 4);
+    for (const d of [...a, ...b]) {
+      assert.ok([d.x, d.y, d.size, d.rot].every(Number.isFinite));
+      assert.ok(d.size > 2);
+      assert.equal(d.alpha, 1.0, `${name} must enforce alpha=1.0`);
+      assert.equal(d.rgb, '255,255,255', `${name} must enforce pure white`);
+    }
+    const sigA = a.map((d) => d.idx).join(',');
+    const sigB = b.map((d) => d.idx).join(',');
+    assert.notEqual(sigA, sigB, `${name} should respond to walk.adaptive signals`);
+  }
+});

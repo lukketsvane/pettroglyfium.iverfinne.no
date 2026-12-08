@@ -249,3 +249,97 @@ test('AdaptiveAudioDirector freezes when paused and transitions regimes smoothly
   }
   assert.equal(dir.regime, 'voice_lead', 'hysteresis prevents brief glitches from flickering regime');
 });
+
+test('AdaptiveAudioDirector exposes 9 ranges, antiphonySide hysteresis, audio-gated walks, and phraseChapter', () => {
+  const tracker = new RhythmInstrumentTracker(FFT_SIZE);
+  const director = new AdaptiveAudioDirector();
+  const dt = 1 / 60;
+
+  // Feed 0.2s (12 frames < 0.35s) of right-panned 1200 Hz instrument over mono 55 Hz sub-bass
+  let dir = director.step(tracker.readStandby(0), dt, false, 1.15, 'antiphony-test');
+  for (let step = 0; step < 12; step++) {
+    const t = step * dt;
+    const { freq, left, right } = makeSilentBuffers();
+    addSubKick(freq, left, right, 0.8, t);
+    const bin = hzToBin(1200);
+    freq[bin] = 190;
+    for (let i = 0; i < left.length; i++) {
+      const ts = t + i / SR;
+      right[i] += 0.35 * Math.sin(2 * Math.PI * 1200 * ts);
+    }
+    const rs = tracker.analyzeLive(freq, left, right, SR, t);
+    dir = director.step(rs, dt, true, 1.15, 'antiphony-test');
+  }
+  assert.equal(dir.antiphonySide, 0, 'antiphonySide must not flip before 0.35s hysteresis');
+
+  // Continue for another 0.6s -> antiphonySide should confirm +1 and rightChoirWalk > leftChoirWalk
+  for (let step = 12; step < 50; step++) {
+    const t = step * dt;
+    const { freq, left, right } = makeSilentBuffers();
+    addSubKick(freq, left, right, 0.8, t);
+    const bin = hzToBin(1200);
+    freq[bin] = 190;
+    for (let i = 0; i < left.length; i++) {
+      const ts = t + i / SR;
+      right[i] += 0.35 * Math.sin(2 * Math.PI * 1200 * ts);
+    }
+    const rs = tracker.analyzeLive(freq, left, right, SR, t);
+    dir = director.step(rs, dt, true, 1.15, 'antiphony-test');
+  }
+  assert.equal(dir.antiphonySide, 1, 'antiphonySide locks to +1 after >0.35s right transientPan');
+  assert.ok(
+    (dir.rightChoirWalk ?? 0) > (dir.leftChoirWalk ?? 0),
+    `Expected rightChoirWalk (${dir.rightChoirWalk}) > leftChoirWalk (${dir.leftChoirWalk})`
+  );
+  assert.ok(dir.ranges && dir.ranges.subBass > 0.25);
+
+  // Feed 2600 Hz crystalline bell for 1.8s -> highMelodicWalk advances and phraseChapter increments on regime transition
+  for (let step = 50; step < 160; step++) {
+    const t = step * dt;
+    const { freq, left, right } = makeSilentBuffers();
+    addHarmonicSignal(freq, left, right, 2600, 0.85, t, 2);
+    const rs = tracker.analyzeLive(freq, left, right, SR, t);
+    dir = director.step(rs, dt, true, 1.15, 'antiphony-test');
+  }
+  const hmWalkActive = dir.highMelodicWalk ?? 0;
+  assert.ok(hmWalkActive > 0.2, `Expected highMelodicWalk > 0.2 on bell, got ${hmWalkActive}`);
+  assert.ok((dir.phraseChapter ?? 0) >= 1, 'Expected phraseChapter to advance on confirmed regime transition');
+
+  // Pause -> all walks must freeze completely
+  const pausedA = director.step(tracker.readStandby(2.0), dt, false, 1.15, 'antiphony-test');
+  const pausedB = director.step(tracker.readStandby(2.016), dt, false, 1.15, 'antiphony-test');
+  assert.equal(pausedA.highMelodicWalk, pausedB.highMelodicWalk);
+  assert.equal(pausedA.leftChoirWalk, pausedB.leftChoirWalk);
+  assert.equal(pausedA.rightChoirWalk, pausedB.rightChoirWalk);
+});
+
+test('AdaptiveAudioDirector exits stillness cleanly even when dominantRole alternates rapidly', () => {
+  const tracker = new RhythmInstrumentTracker(FFT_SIZE);
+  const director = new AdaptiveAudioDirector();
+  const dt = 1 / 60;
+  const base = tracker.readStandby(0);
+
+  let dir = director.step(base, dt, true, 1.15, 'flip-test');
+  assert.equal(dir.regime, 'stillness');
+
+  // Alternate voice_lead and percussion every 8 frames (~0.13s, faster than 0.65s) for 1.0s
+  for (let step = 0; step < 60; step++) {
+    const role = Math.floor(step / 8) % 2 === 0 ? 'voice_lead' : 'percussion';
+    dir = director.step(
+      {
+        ...base,
+        audioActivity: 0.72,
+        rhythmActivity: 0.68,
+        voiceLeadEnv: role === 'voice_lead' ? 0.7 : 0.25,
+        percTransientEnv: role === 'percussion' ? 0.75 : 0.2,
+        dominantRole: role,
+      },
+      dt,
+      true,
+      1.15,
+      'flip-test'
+    );
+  }
+  assert.notEqual(dir.regime, 'stillness', 'Director must exit stillness under sustained alternating active roles');
+  assert.ok((dir.phraseChapter ?? 0) >= 1, 'phraseChapter increments upon exiting stillness');
+});

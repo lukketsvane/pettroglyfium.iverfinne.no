@@ -24,6 +24,18 @@ export interface AdaptiveStemLevels {
   ambient: number;
 }
 
+export interface AdaptiveRangeLevels {
+  subBass: number;
+  pitchedBass: number;
+  lowHarmony: number;
+  highHarmony: number;
+  soloVoice: number;
+  highMelodic: number;
+  woodPerc: number;
+  crackPerc: number;
+  airShimmer: number;
+}
+
 export interface AdaptiveAudioDirective {
   /** Hysteresis-stabilized musical regime */
   regime: MusicalRegime;
@@ -62,6 +74,36 @@ export interface AdaptiveAudioDirective {
   pitchHistory: readonly number[];
   /** Source-adaptive auto composition recommendation */
   autoComposition: PetroglyphSceneComposition;
+  /** 9-band HPSS-separated musical range levels (0..1) */
+  ranges?: AdaptiveRangeLevels;
+  /** Log-mapped bass pitch altitude (0..1 across 36-240 Hz) */
+  bassPitchNorm?: number;
+  /** Harmonic-comb bass voicing confidence (0..1) */
+  bassVoicing?: number;
+  /** High-melodic register pitch altitude (0..1 across 1550-5600 Hz) */
+  highMelodicPitchNorm?: number;
+  /** Voice/horn formant brightness ratio (0..1) */
+  formantBrightness?: number;
+  /** Harmonic richness / active harmonic density (0..1) */
+  harmonicRichness?: number;
+  /** Smoothed active frequency register lower bound (0..1) */
+  registerLow?: number;
+  /** Smoothed active frequency register upper bound (0..1) */
+  registerHigh?: number;
+  /** Smoothed active frequency register span (0..1) */
+  registerSpan?: number;
+  /** Pre-emphasized first-difference stereo transient pan (-1..+1) */
+  transientPan?: number;
+  /** Hysteresis-stabilized stereo antiphony side (-1 left, 0 center, +1 right) */
+  antiphonySide?: -1 | 0 | 1;
+  /** Audio-gated high-melodic walk accumulator */
+  highMelodicWalk?: number;
+  /** Audio-gated left-channel choir walk accumulator */
+  leftChoirWalk?: number;
+  /** Audio-gated right-channel choir walk accumulator */
+  rightChoirWalk?: number;
+  /** Monotonic musical chapter counter advancing on confirmed regimes, drops, and 16-beat phrases */
+  phraseChapter?: number;
 }
 
 const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposition[]> = {
@@ -88,6 +130,17 @@ export class AdaptiveAudioDirector {
     voice: 0,
     air: 0,
     ambient: 0,
+  };
+  private ranges: AdaptiveRangeLevels = {
+    subBass: 0,
+    pitchedBass: 0,
+    lowHarmony: 0,
+    highHarmony: 0,
+    soloVoice: 0,
+    highMelodic: 0,
+    woodPerc: 0,
+    crackPerc: 0,
+    airShimmer: 0,
   };
   private regime: MusicalRegime = 'stillness';
   private pendingRegime: MusicalRegime = 'stillness';
@@ -126,11 +179,41 @@ export class AdaptiveAudioDirector {
   private lastKickCount = 0;
   private lastBassCount = 0;
   private lastAirCount = 0;
+  private lastHighMelodicCount = 0;
+  private smoothBassPitch = 0.35;
+  private smoothBassVoicing = 0;
+  private smoothHighMelodicPitch = 0;
+  private smoothFormantBrightness = 0;
+  private smoothHarmonicRichness = 0;
+  private smoothRegisterLow = 0;
+  private smoothRegisterHigh = 0;
+  private smoothRegisterSpan = 0;
+  private smoothTransientPan = 0;
+  private antiphonySide: -1 | 0 | 1 = 0;
+  private pendingAntiphonySide: -1 | 0 | 1 = 0;
+  private pendingAntiphonySec = 0;
+  private highMelodicWalk = 0;
+  private leftChoirWalk = 0;
+  private rightChoirWalk = 0;
+  private phraseChapter = 0;
+  private chapterHoldSec = 0;
+  private lastChapterBeat = 0;
   private trackKey = '';
 
   public reset(trackKey = ''): void {
     this.trackKey = trackKey;
     this.stems = { kick: 0, bass: 0, perc: 0, harmony: 0, voice: 0, air: 0, ambient: 0 };
+    this.ranges = {
+      subBass: 0,
+      pitchedBass: 0,
+      lowHarmony: 0,
+      highHarmony: 0,
+      soloVoice: 0,
+      highMelodic: 0,
+      woodPerc: 0,
+      crackPerc: 0,
+      airShimmer: 0,
+    };
     this.regime = 'stillness';
     this.pendingRegime = 'stillness';
     this.pendingRegimeSec = 0;
@@ -165,6 +248,25 @@ export class AdaptiveAudioDirector {
     this.lastKickCount = 0;
     this.lastBassCount = 0;
     this.lastAirCount = 0;
+    this.lastHighMelodicCount = 0;
+    this.smoothBassPitch = 0.35;
+    this.smoothBassVoicing = 0;
+    this.smoothHighMelodicPitch = 0;
+    this.smoothFormantBrightness = 0;
+    this.smoothHarmonicRichness = 0;
+    this.smoothRegisterLow = 0;
+    this.smoothRegisterHigh = 0;
+    this.smoothRegisterSpan = 0;
+    this.smoothTransientPan = 0;
+    this.antiphonySide = 0;
+    this.pendingAntiphonySide = 0;
+    this.pendingAntiphonySec = 0;
+    this.highMelodicWalk = 0;
+    this.leftChoirWalk = 0;
+    this.rightChoirWalk = 0;
+    this.phraseChapter = 0;
+    this.chapterHoldSec = 0;
+    this.lastChapterBeat = 0;
   }
 
   public step(
@@ -208,6 +310,21 @@ export class AdaptiveAudioDirector {
         melodicFlow: this.melodicFlow,
         pitchHistory: this.pitchHistory,
         autoComposition: this.activeAutoComp,
+        ranges: { ...this.ranges },
+        bassPitchNorm: this.smoothBassPitch,
+        bassVoicing: 0,
+        highMelodicPitchNorm: this.smoothHighMelodicPitch,
+        formantBrightness: 0,
+        harmonicRichness: 0,
+        registerLow: 0,
+        registerHigh: 0,
+        registerSpan: 0,
+        transientPan: 0,
+        antiphonySide: this.antiphonySide,
+        highMelodicWalk: this.highMelodicWalk,
+        leftChoirWalk: this.leftChoirWalk,
+        rightChoirWalk: this.rightChoirWalk,
+        phraseChapter: this.phraseChapter,
       };
     }
 
@@ -246,13 +363,84 @@ export class AdaptiveAudioDirector {
     this.stems.air = blend(this.stems.air, targetAir, 36, 13.0);
     this.stems.ambient = blend(this.stems.ambient, targetAmbient, 8, 3.8);
 
-    // 2. Smooth pitch, voicing, and stereo field
+    // 1b. Smooth 9-band HPSS musical range levels
+    const isAudible = r.audioActivity > 0.04;
+    const targetSubBass = isAudible ? clamp(r.subBassEnv ?? r.kickEnv, 0, 1) : 0;
+    const targetPitchedBass = isAudible ? clamp(r.pitchedBassEnv ?? r.bassEnv, 0, 1) : 0;
+    const targetLowHarmony = isAudible ? clamp(r.lowHarmonyEnv ?? targetHarmony * 0.7, 0, 1) : 0;
+    const targetHighHarmony = isAudible ? clamp(r.highHarmonyEnv ?? targetHarmony * 0.6, 0, 1) : 0;
+    const targetHighMelodic = isAudible
+      ? clamp(Math.max(r.highMelodicEnv ?? 0, (r.highMelodicHit ?? 0) * 0.9), 0, 1)
+      : 0;
+    const targetWoodPerc = isAudible ? clamp(r.woodPercEnv ?? r.snareEnv * 0.5, 0, 1) : 0;
+    const targetCrackPerc = isAudible ? clamp(r.crackPercEnv ?? r.snareEnv * 0.7, 0, 1) : 0;
+
+    this.ranges.subBass = blend(this.ranges.subBass, targetSubBass, 36, 11.0);
+    this.ranges.pitchedBass = blend(this.ranges.pitchedBass, targetPitchedBass, 28, 8.5);
+    this.ranges.lowHarmony = blend(this.ranges.lowHarmony, targetLowHarmony, 20, 6.0);
+    this.ranges.highHarmony = blend(this.ranges.highHarmony, targetHighHarmony, 20, 6.0);
+    this.ranges.soloVoice = this.stems.voice;
+    this.ranges.highMelodic = blend(this.ranges.highMelodic, targetHighMelodic, 32, 9.5);
+    this.ranges.woodPerc = blend(this.ranges.woodPerc, targetWoodPerc, 40, 13.0);
+    this.ranges.crackPerc = blend(this.ranges.crackPerc, targetCrackPerc, 42, 14.0);
+    this.ranges.airShimmer = this.stems.air;
+
+    // 2. Smooth pitch, voicing, formants, register, and stereo antiphony field
     const targetPitch = clamp(r.leadPitchNorm ?? r.melodyCentroid ?? 0.48, 0, 1);
     const targetVoicing = clamp(r.leadVoicing ?? (targetVoice > 0.25 ? 0.5 : 0), 0, 1);
     this.smoothPitchNorm += (targetPitch - this.smoothPitchNorm) * (1 - Math.exp(-safeDt * 12));
     this.smoothVoicing += (targetVoicing - this.smoothVoicing) * (1 - Math.exp(-safeDt * 10));
     this.smoothPan += (r.stereoPan - this.smoothPan) * (1 - Math.exp(-safeDt * 11));
     this.smoothSpread += (r.stereoSpread - this.smoothSpread) * (1 - Math.exp(-safeDt * 8));
+
+    const targetBassPitch = clamp(r.bassPitch ?? 0.35, 0, 1);
+    const targetBassVoicing = isAudible ? clamp(r.bassVoicing ?? 0, 0, 1) : 0;
+    const targetHighPitch = isAudible ? clamp(r.highMelodicPitchNorm ?? 0, 0, 1) : 0;
+    const targetFormant = isAudible ? clamp(r.formantBrightness ?? 0, 0, 1) : 0;
+    const targetRichness = isAudible ? clamp(r.harmonicRichness ?? 0, 0, 1) : 0;
+    const targetRegLow = isAudible ? clamp(r.registerLowNorm ?? 0, 0, 1) : 0;
+    const targetRegHigh = isAudible ? clamp(r.registerHighNorm ?? 0, 0, 1) : 0;
+    const targetRegSpan = isAudible ? clamp(r.registerSpan ?? 0, 0, 1) : 0;
+    const targetTransPan = isAudible ? clamp(r.transientPan ?? r.stereoPan, -1, 1) : 0;
+
+    this.smoothBassPitch += (targetBassPitch - this.smoothBassPitch) * (1 - Math.exp(-safeDt * 12));
+    this.smoothBassVoicing = blend(this.smoothBassVoicing, targetBassVoicing, 16, 9);
+    this.smoothHighMelodicPitch +=
+      (targetHighPitch - this.smoothHighMelodicPitch) * (1 - Math.exp(-safeDt * 14));
+    this.smoothFormantBrightness = blend(this.smoothFormantBrightness, targetFormant, 12, 8);
+    this.smoothHarmonicRichness = blend(this.smoothHarmonicRichness, targetRichness, 12, 8);
+    this.smoothRegisterLow = blend(this.smoothRegisterLow, targetRegLow, 12, 10);
+    this.smoothRegisterHigh = blend(this.smoothRegisterHigh, targetRegHigh, 12, 10);
+    this.smoothRegisterSpan = blend(this.smoothRegisterSpan, targetRegSpan, 12, 10);
+    this.smoothTransientPan +=
+      (targetTransPan - this.smoothTransientPan) * (1 - Math.exp(-safeDt * 14));
+
+    // Antiphony side with ~0.35s hysteresis on |transientPan| > 0.16
+    let candSide: -1 | 0 | 1 = this.antiphonySide;
+    if (!isAudible) {
+      candSide = 0;
+    } else if (this.smoothTransientPan < -0.16) {
+      candSide = -1;
+    } else if (this.smoothTransientPan > 0.16) {
+      candSide = 1;
+    } else if (Math.abs(this.smoothTransientPan) < 0.09) {
+      candSide = 0;
+    }
+    if (candSide !== this.antiphonySide) {
+      if (candSide === this.pendingAntiphonySide) {
+        this.pendingAntiphonySec += safeDt;
+      } else {
+        this.pendingAntiphonySide = candSide;
+        this.pendingAntiphonySec = 0;
+      }
+      if (this.pendingAntiphonySec >= 0.35) {
+        this.antiphonySide = candSide;
+        this.pendingAntiphonySec = 0;
+      }
+    } else {
+      this.pendingAntiphonySide = candSide;
+      this.pendingAntiphonySec = 0;
+    }
 
     // Sample melodic pitch contour every 75ms when voice/melody is sounding
     this.pitchSampleTimer += safeDt;
@@ -290,6 +478,31 @@ export class AdaptiveAudioDirector {
     this.bassWalk += dBass * 0.9 + safeDt * this.stems.bass * 1.1 * react;
     this.airWalk += dAir * 1.0 + safeDt * this.stems.air * 1.8 * react;
 
+    const hmCount = r.highMelodicCount ?? 0;
+    const dHm = Math.max(0, Math.min(4, hmCount - this.lastHighMelodicCount));
+    this.lastHighMelodicCount = hmCount;
+    if (isAudible) {
+      this.highMelodicWalk += dHm * 1.0 + safeDt * this.ranges.highMelodic * 1.35 * react;
+      const leftAct = clamp(
+        r.leftActivity ?? (r.stereoPan < -0.1 ? r.audioActivity : r.audioActivity * 0.5),
+        0,
+        1
+      );
+      const rightAct = clamp(
+        r.rightActivity ?? (r.stereoPan > 0.1 ? r.audioActivity : r.audioActivity * 0.5),
+        0,
+        1
+      );
+      if (leftAct > 0.04) {
+        this.leftChoirWalk +=
+          safeDt * leftAct * (this.antiphonySide === -1 ? 1.45 : 0.85) * react;
+      }
+      if (rightAct > 0.04) {
+        this.rightChoirWalk +=
+          safeDt * rightAct * (this.antiphonySide === 1 ? 1.45 : 0.85) * react;
+      }
+    }
+
     // 4. Tempo-locked clock (strictly synced to live BPM when rhythmic!) & legato melodic flow clock
     const beatsPerSec = bpm / 60;
     const rhythmicDrive = clamp(r.rhythmActivity * 0.65 + tempoConf * 0.55, 0, 1);
@@ -301,27 +514,46 @@ export class AdaptiveAudioDirector {
     const rawRegime: MusicalRegime = r.dominantRole ?? 'stillness';
     this.regimeHoldSec += safeDt;
     this.autoCompHoldSec += safeDt;
+    this.chapterHoldSec += safeDt;
+    let chapterAdvanced = false;
 
     if (rawRegime !== this.regime) {
       if (rawRegime === this.pendingRegime) {
+        this.pendingRegimeSec += safeDt;
+      } else if (
+        this.regime === 'stillness' &&
+        rawRegime !== 'stillness' &&
+        this.pendingRegime !== 'stillness'
+      ) {
+        // Exiting stillness under sustained audio: keep accumulating confirmation across active role flips
+        this.pendingRegime = rawRegime;
         this.pendingRegimeSec += safeDt;
       } else {
         this.pendingRegime = rawRegime;
         this.pendingRegimeSec = 0;
       }
 
-      // Fast response into climax or percussion breakdown (~0.65s), gentler dwell for calm shifts (~1.25s)
+      // Fast response into climax/percussion (~0.65s) and exiting stillness (~0.45s), gentler dwell for calm shifts
       const neededConfirmSec =
-        rawRegime === 'ensemble_climax' || rawRegime === 'percussion'
+        this.regime === 'stillness'
+          ? 0.45
+          : rawRegime === 'ensemble_climax' || rawRegime === 'percussion'
           ? 0.65
           : rawRegime === 'stillness'
           ? 1.5
           : 1.1;
+      const minHoldSec = this.regime === 'stillness' ? 0.45 : 1.2;
 
-      if (this.pendingRegimeSec >= neededConfirmSec && this.regimeHoldSec >= 1.2) {
+      if (this.pendingRegimeSec >= neededConfirmSec && this.regimeHoldSec >= minHoldSec) {
+        const prevRegime = this.regime;
         this.regime = rawRegime;
         this.regimeHoldSec = 0;
         this.pendingRegimeSec = 0;
+        if (rawRegime !== 'stillness' && prevRegime !== rawRegime) {
+          this.phraseChapter++;
+          this.chapterHoldSec = 0;
+          chapterAdvanced = true;
+        }
 
         // Shift auto scene smoothly when a genuine new musical section begins (min 9s hold so scenes breathe!)
         if (this.autoCompHoldSec >= 9.0 && rawRegime !== 'stillness') {
@@ -337,6 +569,22 @@ export class AdaptiveAudioDirector {
     } else {
       this.pendingRegime = rawRegime;
       this.pendingRegimeSec = 0;
+    }
+
+    // Advance phraseChapter on confirmed drops or 16/32-beat phrases when active
+    if (!chapterAdvanced && isAudible && this.regime !== 'stillness') {
+      const dropTrigger = r.dropImpact > 0.55 && this.chapterHoldSec >= 4.0;
+      const beatPhraseTrigger =
+        r.beatCount > 0 &&
+        r.beatCount !== this.lastChapterBeat &&
+        r.beatCount % 16 === 0 &&
+        r.rhythmActivity > 0.35 &&
+        this.chapterHoldSec >= 5.0;
+      if (dropTrigger || beatPhraseTrigger) {
+        this.phraseChapter++;
+        this.chapterHoldSec = 0;
+        this.lastChapterBeat = r.beatCount;
+      }
     }
 
     // Also allow gentle phrase rotation if staying in the same active regime for >24 seconds on a climax/drop
@@ -377,6 +625,21 @@ export class AdaptiveAudioDirector {
       melodicFlow: this.melodicFlow,
       pitchHistory: this.pitchHistory,
       autoComposition: this.activeAutoComp,
+      ranges: { ...this.ranges },
+      bassPitchNorm: this.smoothBassPitch,
+      bassVoicing: this.smoothBassVoicing,
+      highMelodicPitchNorm: this.smoothHighMelodicPitch,
+      formantBrightness: this.smoothFormantBrightness,
+      harmonicRichness: this.smoothHarmonicRichness,
+      registerLow: this.smoothRegisterLow,
+      registerHigh: this.smoothRegisterHigh,
+      registerSpan: this.smoothRegisterSpan,
+      transientPan: this.smoothTransientPan,
+      antiphonySide: this.antiphonySide,
+      highMelodicWalk: this.highMelodicWalk,
+      leftChoirWalk: this.leftChoirWalk,
+      rightChoirWalk: this.rightChoirWalk,
+      phraseChapter: this.phraseChapter,
     };
   }
 

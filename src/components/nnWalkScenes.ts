@@ -48,7 +48,12 @@ export interface NnWalkMotionState {
   /** Active v4 collection filter ('all' uses all 7 v4 families + base archive) */
   activeCollection?: ArchiveCollectionId;
   /** Live source-adaptive multi-stem, tempo, and voice-pitch directive */
-  adaptive?: AdaptiveAudioDirective;
+  adaptive?: AdaptiveAudioDirective & {
+    highMelodicWalk?: number;
+    leftChoirWalk?: number;
+    rightChoirWalk?: number;
+    antiphonySide?: -1 | 0 | 1;
+  };
 }
 
 export type DrawSolidGlyphFn = (
@@ -543,10 +548,17 @@ export function drawNnTotemPillarScene(
     familyIndex,
     stereoPan,
     activeCollection = 'all',
+    adaptive: ad,
   } = walk;
 
+  const highMelWalk = ad?.highMelodicWalk ?? 0;
+  const leftWalk = ad?.leftChoirWalk ?? 0;
+  const rightWalk = ad?.rightChoirWalk ?? 0;
+  const pitchShift = Math.round(((ad?.leadPitchNorm ?? 0.5) - 0.5) * 4);
+  const antiphony = ad?.antiphonySide ?? 0;
+
   const activeFamily = pickActiveFamily(familyIndex);
-  const headPos = kickWalk + melodyWalk * 0.55;
+  const headPos = kickWalk + melodyWalk * 0.55 + pitchShift;
   const climbOffset = ((kickWalk * 0.08 + bassWalk * 0.12) % 1 + 1) % 1;
 
   const isWide = w > h * 1.08;
@@ -556,13 +568,44 @@ export function drawNnTotemPillarScene(
     family: NnWalkFamily;
     walkShift: number;
     dir: number;
+    side: -1 | 0 | 1;
   }> = isWide
     ? [
-        { x: w * 0.22, scale: 0.78, family: 'boats', walkShift: snareWalk, dir: -1 },
-        { x: w * 0.5, scale: 1.0, family: activeFamily, walkShift: headPos, dir: 1 },
-        { x: w * 0.78, scale: 0.78, family: 'symbols', walkShift: hatWalk, dir: -1 },
+        {
+          x: w * 0.22,
+          scale: 0.78,
+          family: 'boats',
+          walkShift: snareWalk + leftWalk * 0.65 + (antiphony === -1 ? 2 : 0),
+          dir: -1,
+          side: -1,
+        },
+        {
+          x: w * 0.5,
+          scale: 1.0,
+          family: activeFamily,
+          walkShift: headPos + highMelWalk * 0.25,
+          dir: 1,
+          side: 0,
+        },
+        {
+          x: w * 0.78,
+          scale: 0.78,
+          family: 'symbols',
+          walkShift: hatWalk + highMelWalk * 0.7 + rightWalk * 0.65 + (antiphony === 1 ? 2 : 0),
+          dir: -1,
+          side: 1,
+        },
       ]
-    : [{ x: w * 0.5, scale: 1.0, family: activeFamily, walkShift: headPos, dir: 1 }];
+    : [
+        {
+          x: w * 0.5,
+          scale: 1.0,
+          family: activeFamily,
+          walkShift: headPos + highMelWalk * 0.5 + (leftWalk + rightWalk) * 0.25,
+          dir: 1,
+          side: 0,
+        },
+      ];
 
   const tiers = 7;
   const spacing = h / (tiers - 1);
@@ -580,11 +623,14 @@ export function drawNnTotemPillarScene(
       const frameGlyph = pickFamilyGlyph(archive, col.family, col.walkShift - i * 2, activeCollection);
       const swayX =
         Math.sin(i * 0.9 + grooveClock * 0.8) * minDim * 0.012 * r.audioActivity +
-        stereoPan * minDim * 0.02 * reactivity;
-      const flip = (i % 2 === 1) !== snareFlip;
+        (stereoPan * 0.02 + antiphony * 0.014) * minDim * reactivity;
+      const flip = ((i % 2 === 1) !== snareFlip) !== (antiphony !== 0 && col.side === antiphony);
 
       const distCenter = Math.abs(y - h * 0.5) / (h * 0.5);
-      if (isCenter && distCenter < 0.25 && xrayReveal > 0.36) {
+      if (
+        (isCenter && distCenter < 0.25 && xrayReveal > 0.36) ||
+        (antiphony !== 0 && col.side === antiphony && xrayReveal > 0.36)
+      ) {
         drawHollow(frameGlyph, col.x + swayX, y, glyphSize, 0, 1.0, PURE_WHITE, flip);
       } else {
         drawSolid(frameGlyph, col.x + swayX, y, glyphSize, 0, 1.0, PURE_WHITE, 1.0, flip, false);
@@ -618,7 +664,16 @@ export function drawNnQuadFamiliesScene(
     snareFlip,
     stereoPan,
     activeCollection = 'all',
+    adaptive: ad,
   } = walk;
+
+  const highMelWalk = ad?.highMelodicWalk ?? 0;
+  const leftWalk = ad?.leftChoirWalk ?? 0;
+  const rightWalk = ad?.rightChoirWalk ?? 0;
+  const leadPitchNorm = ad?.leadPitchNorm ?? 0.5;
+  const pitchShift = Math.round((leadPitchNorm - 0.5) * 4);
+  const pitchOffsetY = (leadPitchNorm - 0.5) * -minDim * 0.032;
+  const antiphony = ad?.antiphonySide ?? 0;
 
   const isPortrait = h >= w;
   const dx = isPortrait ? w * 0.25 : Math.min(w * 0.24, minDim * 0.36);
@@ -638,35 +693,35 @@ export function drawNnQuadFamiliesScene(
   }> = [
     {
       x: cx - dx,
-      y: cy - dy,
+      y: cy - dy + pitchOffsetY,
       family: 'humans',
-      walkPos: kickWalk + bassWalk * 0.35,
-      flashHollow: r.dropImpact > 0.5,
-      flip: false,
+      walkPos: kickWalk + bassWalk * 0.35 + pitchShift,
+      flashHollow: r.dropImpact > 0.5 || (antiphony === -1 && r.snareHit > 0.55),
+      flip: antiphony === -1,
     },
     {
       x: cx + dx,
       y: cy - dy,
       family: 'animals',
-      walkPos: melodyWalk,
-      flashHollow: false,
+      walkPos: melodyWalk + rightWalk * 0.25,
+      flashHollow: antiphony === 1 && r.snareHit > 0.55,
       flip: false,
     },
     {
       x: cx - dx,
       y: cy + dy,
       family: 'boats',
-      walkPos: snareWalk,
+      walkPos: snareWalk + leftWalk * 0.75 + (antiphony === -1 ? 2 : 0),
       flashHollow: r.snareHit > 0.62,
-      flip: snareFlip,
+      flip: snareFlip !== (antiphony === -1),
     },
     {
       x: cx + dx,
       y: cy + dy,
       family: 'symbols',
-      walkPos: hatWalk,
+      walkPos: hatWalk + highMelWalk * 0.75 + rightWalk * 0.65 + (antiphony === 1 ? 2 : 0),
       flashHollow: r.hatHit > 0.65,
-      flip: false,
+      flip: antiphony === 1,
     },
   ];
 
@@ -710,7 +765,14 @@ export function drawNnSacredClustersScene(
     melodyPhase,
     snareFlip,
     activeCollection = 'all',
+    adaptive: ad,
   } = walk;
+
+  const highMelWalk = ad?.highMelodicWalk ?? 0;
+  const leftWalk = ad?.leftChoirWalk ?? 0;
+  const rightWalk = ad?.rightChoirWalk ?? 0;
+  const pitchShift = Math.round(((ad?.leadPitchNorm ?? 0.5) - 0.5) * 6);
+  const antiphony = ad?.antiphonySide ?? 0;
 
   const isPortrait = h >= w;
   const clusterRadius = isPortrait
@@ -906,6 +968,22 @@ export function drawNnSacredClustersScene(
 
   for (let i = 0; i < specs.length; i++) {
     const sp = specs[i];
+    const isLeft = sp.x < w * 0.45;
+    const isRight = sp.x > w * 0.55;
+    const sideBoost = isLeft
+      ? leftWalk * 0.6 + (antiphony === -1 ? 2 : 0)
+      : isRight
+      ? rightWalk * 0.6 + (antiphony === 1 ? 2 : 0)
+      : highMelWalk * 0.5;
+    const pitchBoost = sp.heroCol === 'humans' ? pitchShift : 0;
+    const melBoost =
+      sp.heroCol === 'entire_corpus_highlight' || sp.heroCol === 'symbols'
+        ? highMelWalk * 0.75
+        : 0;
+    const effectiveWalkPos = sp.walkPos + sideBoost + pitchBoost + melBoost;
+    const heroFlip =
+      (snareFlip && i % 2 === 1) !== ((antiphony === -1 && isLeft) || (antiphony === 1 && isRight));
+
     const heroSize = clusterRadius * 0.72;
     const innerR = clusterRadius * 0.74;
     const outerR = clusterRadius * 1.14;
@@ -913,15 +991,15 @@ export function drawNnSacredClustersScene(
     const outerSize = clusterRadius * 0.25;
 
     // Central hero carving (steps with its mapped instrument stem, fixed size, upright)
-    const heroGlyph = pickBoldCollectionGlyph(archive, sp.heroCol, sp.walkPos + i * 11, activeCollection);
-    drawSolid(heroGlyph, sp.x, sp.y, heroSize, 0, 1.0, PURE_WHITE, 1.05, snareFlip && i % 2 === 1, false);
+    const heroGlyph = pickBoldCollectionGlyph(archive, sp.heroCol, effectiveWalkPos + i * 11, activeCollection);
+    drawSolid(heroGlyph, sp.x, sp.y, heroSize, 0, 1.0, PURE_WHITE, 1.05, heroFlip, false);
 
     // Inner ring of companions (stationary architecture, carving forms advance with stems)
     for (let k = 0; k < sp.innerCount; k++) {
       const a = (k / sp.innerCount) * Math.PI * 2 - Math.PI * 0.5;
       const rx = sp.x + Math.cos(a) * innerR;
       const ry = sp.y + Math.sin(a) * innerR;
-      const g = pickBoldCollectionGlyph(archive, sp.ringCol, sp.walkPos + k * 3 + 1, activeCollection);
+      const g = pickBoldCollectionGlyph(archive, sp.ringCol, effectiveWalkPos + k * 3 + 1, activeCollection);
       drawSolid(g, rx, ry, innerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
     }
 
@@ -935,7 +1013,7 @@ export function drawNnSacredClustersScene(
         if (rx < outerSize * 0.55 || rx > w - outerSize * 0.55 || ry < outerSize * 0.55 || ry > h - outerSize * 0.55) {
           continue;
         }
-        const g = pickBoldCollectionGlyph(archive, sp.outerCol, sp.walkPos + k * 5 + 17, activeCollection);
+        const g = pickBoldCollectionGlyph(archive, sp.outerCol, effectiveWalkPos + k * 5 + 17, activeCollection);
         drawSolid(g, rx, ry, outerSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
       }
     }
@@ -1060,12 +1138,19 @@ export function drawNnCeremonialTapestryScene(
     hatWalk,
     snareFlip,
     activeCollection = 'all',
+    adaptive: ad,
   } = walk;
+
+  const highMelWalk = ad?.highMelodicWalk ?? 0;
+  const leftWalk = ad?.leftChoirWalk ?? 0;
+  const rightWalk = ad?.rightChoirWalk ?? 0;
+  const pitchShift = Math.round(((ad?.leadPitchNorm ?? 0.5) - 0.5) * 6);
+  const antiphony = ad?.antiphonySide ?? 0;
 
   const isWide = w > h * 1.15;
   const cx = w * 0.5;
 
-  // 1. Left & Right vertical specimen border columns (exact bilateral mirror)
+  // 1. Left & Right vertical specimen border columns (driven by left/right choir & high melodic walks)
   const borderRows = isWide ? 16 : 22;
   const borderPadY = h * 0.032;
   const borderStepY = (h - borderPadY * 2) / (borderRows - 1);
@@ -1074,24 +1159,35 @@ export function drawNnCeremonialTapestryScene(
 
   for (let i = 0; i < borderRows; i++) {
     const by = borderPadY + i * borderStepY;
-    const g = pickBoldCollectionGlyph(archive, 'entire_corpus_highlight', hatWalk + i * 3, activeCollection);
-    drawSolid(g, borderX, by, borderGlyphSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
-    drawSolid(g, w - borderX, by, borderGlyphSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
+    const gL = pickBoldCollectionGlyph(
+      archive,
+      'entire_corpus_highlight',
+      hatWalk + leftWalk * 0.6 + highMelWalk * 0.5 + i * 3,
+      activeCollection
+    );
+    const gR = pickBoldCollectionGlyph(
+      archive,
+      'entire_corpus_highlight',
+      hatWalk + rightWalk * 0.6 + highMelWalk * 0.5 + i * 3,
+      activeCollection
+    );
+    drawSolid(gL, borderX, by, borderGlyphSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(gR, w - borderX, by, borderGlyphSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
   }
 
   // 2. Central vertical ceremonial spine (ship -> animal -> sun-ring -> hybrid -> concentric ring -> emblem)
   const spineSlots: Array<{ y: number; size: number; col: V4CollectionId; offset: number }> = [
     { y: 0.06, size: 0.16, col: 'ships', offset: snareWalk + 2 },
-    { y: 0.135, size: 0.062, col: 'symbols', offset: hatWalk + 5 },
+    { y: 0.135, size: 0.062, col: 'symbols', offset: hatWalk + highMelWalk * 0.55 + 5 },
     { y: 0.215, size: 0.155, col: 'animals', offset: melodyWalk + 4 },
-    { y: 0.30, size: 0.072, col: 'humans', offset: kickWalk + 9 },
-    { y: 0.39, size: 0.165, col: 'symbols', offset: hatWalk + 8 },
-    { y: 0.47, size: 0.074, col: 'symbols', offset: hatWalk + 14 },
+    { y: 0.30, size: 0.072, col: 'humans', offset: kickWalk + pitchShift + 9 },
+    { y: 0.39, size: 0.165, col: 'symbols', offset: hatWalk + highMelWalk * 0.55 + 8 },
+    { y: 0.47, size: 0.074, col: 'symbols', offset: hatWalk + highMelWalk * 0.55 + 14 },
     { y: 0.555, size: 0.16, col: 'new_global', offset: bassWalk + 3 },
-    { y: 0.645, size: 0.068, col: 'symbols', offset: hatWalk + 20 },
-    { y: 0.73, size: 0.165, col: 'symbols', offset: hatWalk + 28 },
+    { y: 0.645, size: 0.068, col: 'symbols', offset: hatWalk + highMelWalk * 0.55 + 20 },
+    { y: 0.73, size: 0.165, col: 'symbols', offset: hatWalk + highMelWalk * 0.55 + 28 },
     { y: 0.825, size: 0.062, col: 'animals', offset: melodyWalk + 13 },
-    { y: 0.905, size: 0.15, col: 'cross_corpus_matches', offset: kickWalk + snareWalk },
+    { y: 0.905, size: 0.15, col: 'cross_corpus_matches', offset: kickWalk + snareWalk + antiphony * 2 },
   ];
 
   const tapestryScale = Math.min(w * (isWide ? 0.60 : 0.86), h * 0.96) * clamp(userScale, 0.8, 1.18);
@@ -1129,17 +1225,40 @@ export function drawNnCeremonialTapestryScene(
     const distX = Math.min(usableHalfW * 0.8, fp.dx * (isWide ? w * 0.72 : w));
     const fy = fp.y * h;
     const fSize = Math.min(tapestryScale * fp.size, usableHalfW * 0.48);
-    const g = pickBoldCollectionGlyph(archive, fp.col, Math.floor(fp.offset), activeCollection);
+    const pitchAdd = fp.col === 'humans' ? pitchShift : 0;
+    const gL = pickBoldCollectionGlyph(
+      archive,
+      fp.col,
+      Math.floor(fp.offset + leftWalk * 0.6 + pitchAdd + (antiphony === -1 ? 2 : 0)),
+      activeCollection
+    );
+    const gR = pickBoldCollectionGlyph(
+      archive,
+      fp.col,
+      Math.floor(fp.offset + rightWalk * 0.6 + pitchAdd + (antiphony === 1 ? 2 : 0)),
+      activeCollection
+    );
 
-    drawSolid(g, cx - distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
-    drawSolid(g, cx + distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
+    drawSolid(gL, cx - distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(gR, cx + distX, fy, fSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
 
     if (fp.companionDx && fp.companionSize) {
       const cDist = Math.min(usableHalfW * 0.52, fp.companionDx * (isWide ? w * 0.72 : w));
       const cSize = tapestryScale * fp.companionSize;
-      const cg = pickBoldCollectionGlyph(archive, 'symbols', hatWalk + i * 7 + 4, activeCollection);
-      drawSolid(cg, cx - cDist, fy + h * 0.025, cSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
-      drawSolid(cg, cx + cDist, fy + h * 0.025, cSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
+      const cgL = pickBoldCollectionGlyph(
+        archive,
+        'symbols',
+        hatWalk + highMelWalk * 0.5 + leftWalk * 0.3 + i * 7 + 4,
+        activeCollection
+      );
+      const cgR = pickBoldCollectionGlyph(
+        archive,
+        'symbols',
+        hatWalk + highMelWalk * 0.5 + rightWalk * 0.3 + i * 7 + 4,
+        activeCollection
+      );
+      drawSolid(cgL, cx - cDist, fy + h * 0.025, cSize, 0, 1.0, PURE_WHITE, 1.0, false, false);
+      drawSolid(cgR, cx + cDist, fy + h * 0.025, cSize, 0, 1.0, PURE_WHITE, 1.0, true, false);
     }
   }
 }
@@ -1164,23 +1283,42 @@ export function drawNnCrossCorpusScene(
     snareFlip,
     xrayReveal,
     activeCollection = 'all',
+    adaptive: ad,
   } = walk;
+
+  const pitchShift = Math.round(((ad?.leadPitchNorm ?? 0.5) - 0.5) * 4);
+  const highMelShift = Math.floor((ad?.highMelodicWalk ?? 0) * 0.5);
+  const leftShift = Math.floor((ad?.leftChoirWalk ?? 0) * 0.5);
+  const rightShift = Math.floor((ad?.rightChoirWalk ?? 0) * 0.5);
+  const antiphony = ad?.antiphonySide ?? 0;
 
   const isPortrait = h >= w;
   const cx = w * 0.5;
   const cy = h * 0.5;
-  const basePair = Math.floor(kickWalk * 0.5 + melodyWalk * 0.25);
+  const basePair = Math.floor(kickWalk * 0.5 + melodyWalk * 0.25) + pitchShift + highMelShift;
 
-  // Center monumental matched twin pair
-  const [heroL, heroR] = pickCrossCorpusPairSafe(archive, basePair, activeCollection);
+  // Center monumental matched twin pair (left & right can diverge with stereo choir walks)
+  const [heroL] = pickCrossCorpusPairSafe(
+    archive,
+    basePair + leftShift + (antiphony === -1 ? 1 : 0),
+    activeCollection
+  );
+  const [, heroR] = pickCrossCorpusPairSafe(
+    archive,
+    basePair + rightShift + (antiphony === 1 ? 1 : 0),
+    activeCollection
+  );
   const heroSize = minDim * (isPortrait ? 0.38 : 0.42) * clamp(userScale, 0.78, 1.2);
   const heroGap = Math.min(w * 0.23, heroSize * 0.62);
 
-  if (xrayReveal > 0.42) {
+  if (xrayReveal > 0.42 || (antiphony === -1 && xrayReveal > 0.24)) {
     drawHollow(heroL, cx - heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, snareFlip);
-    drawHollow(heroR, cx + heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, snareFlip);
   } else {
     drawSolid(heroL, cx - heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, 1.08, snareFlip, false);
+  }
+  if (xrayReveal > 0.42 || (antiphony === 1 && xrayReveal > 0.24)) {
+    drawHollow(heroR, cx + heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, snareFlip);
+  } else {
     drawSolid(heroR, cx + heroGap, cy, heroSize, 0, 1.0, PURE_WHITE, 1.08, snareFlip, false);
   }
 
@@ -1190,7 +1328,8 @@ export function drawNnCrossCorpusScene(
 
   for (let i = 0; i < satOffsets.length; i++) {
     const off = satOffsets[i];
-    const [pairL, pairR] = pickCrossCorpusPairSafe(archive, basePair + off, activeCollection);
+    const sideWalk = off < 0 ? leftShift + (antiphony === -1 ? 1 : 0) : rightShift + (antiphony === 1 ? 1 : 0);
+    const [pairL, pairR] = pickCrossCorpusPairSafe(archive, basePair + off + sideWalk, activeCollection);
     if (isPortrait) {
       const py = off < 0 ? h * (off === -2 ? 0.11 : 0.24) : h * (off === 1 ? 0.76 : 0.89);
       const gap = w * 0.21;

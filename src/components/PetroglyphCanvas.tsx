@@ -22,10 +22,10 @@ import type { ArchivePlacement } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import { getKammerCue, kammerPlacements } from './kammerkonsertScore';
-import { counterweightPlacements, getCounterweightCue } from './counterweightScore';
+import { counterweightPlacements, getCounterweightCue, getCounterweightEvent } from './counterweightScore';
 import { DEFAULT_SOUND_SEPARATION, LiveSoundVoices, measuredSoundVoices, measuredSoundStructure, measuredSoundFrames } from './soundEmbodiment';
 import { AdaptiveAudioDirector } from '../audio/adaptiveAudio';
-import { drawAdaptiveEnsembleScene } from './adaptiveEnsemble';
+import { drawAdaptiveEnsembleScene, type AdaptiveDirectiveCompat } from './adaptiveEnsemble';
 import { makeSoundBodies } from './soundBodies';
 import {
   buildSpiralGalaxySlots,
@@ -819,6 +819,58 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
     };
 
+    const drawLookCompositedGlyph = (
+      glyph: BuiltGlyph,
+      x: number,
+      y: number,
+      size: number,
+      rotation: number,
+      flip: boolean,
+      look: PetroglyphLookSpec
+    ) => {
+      const bounds = getGlyphBounds(glyph);
+      if (!bounds) return;
+      const k = size / bounds[2];
+
+      if (look.isLightPaper) {
+        ctx.save();
+        ctx.translate(x + 1, y + 1);
+        ctx.rotate(rotation);
+        ctx.scale(flip ? -k : k, k);
+        ctx.translate(-bounds[0], -bounds[1]);
+        ctx.fillStyle = `rgba(${look.ghost}, 0.36)`;
+        ctx.fill(glyph.path, 'evenodd');
+        ctx.restore();
+      } else {
+        // Deep dark under-etch bevel using look.fleck so light ink remains razor-sharp across bright horizon bands
+        const offsets: ReadonlyArray<[number, number, number]> = [
+          [1.4, 1.4, 0.82],
+          [-1.1, -1.1, 0.62],
+          [1.1, -1.1, 0.56],
+          [-1.1, 1.1, 0.56],
+        ];
+        for (const [ox, oy, oa] of offsets) {
+          ctx.save();
+          ctx.translate(x + ox, y + oy);
+          ctx.rotate(rotation);
+          ctx.scale(flip ? -k : k, k);
+          ctx.translate(-bounds[0], -bounds[1]);
+          ctx.fillStyle = `rgba(${look.fleck}, ${oa})`;
+          ctx.fill(glyph.path, 'evenodd');
+          ctx.restore();
+        }
+      }
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rotation);
+      ctx.scale(flip ? -k : k, k);
+      ctx.translate(-bounds[0], -bounds[1]);
+      ctx.fillStyle = `rgb(${look.ink})`;
+      ctx.fill(glyph.path, 'evenodd');
+      ctx.restore();
+    };
+
     const drawBackground = (
       w: number,
       h: number,
@@ -830,78 +882,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       eqSubNorm: number,
       isBypassed: boolean
     ) => {
-      if (activeComp === 'matrix' || activeComp === 'monolith_tree') {
-        // Pure crisp archival museum paper (IMG_6804, IMG_6805)
-        ctx.fillStyle = '#FAFAFA';
-        ctx.fillRect(0, 0, w, h);
-      } else if (
-        look.id === 'void' ||
-        activeComp === 'adaptive_ensemble' ||
-        activeComp === 'nn_monolith' ||
-        activeComp === 'nn_kaleidoscope' ||
-        activeComp === 'nn_echo_trail' ||
-        activeComp === 'nn_contact_sheet' ||
-        activeComp === 'nn_totem_pillar' ||
-        activeComp === 'nn_quad_families' ||
-        activeComp === 'nn_sacred_clusters' ||
-        activeComp === 'nn_twin_vortex' ||
-        activeComp === 'nn_ceremonial_tapestry' ||
-        activeComp === 'nn_cross_corpus' ||
-        activeComp === 'nn_global_atlas' ||
-        activeComp === 'fractal_spiral' ||
-        activeComp === 'tunnel_mandala' ||
-        activeComp === 'radial_ring' ||
-        activeComp === 'graph_cosmos' ||
-        activeComp === 'frame_tunnel' ||
-        activeComp === 'sentinel' ||
-        activeComp === 'outline_river' ||
-        activeComp === 'diagonal_ascent' ||
-        activeComp === 'vertical_twin' ||
-        activeComp === 'cross_rosette' ||
-        activeComp === 'triskelion' ||
-        activeComp === 'cosmogram_swarm' ||
-        activeComp === 'chorus_clash'
-      ) {
+      if (look.id === 'void') {
         // Pure pitch-black obsidian void (zero cloudy grey wash)
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, w, h);
-      } else if (activeComp === 'graph_ember') {
-        // Deep charcoal-to-crimson hearth horizon (IMG_6801)
-        const grad = ctx.createLinearGradient(0, 0, 0, h);
-        grad.addColorStop(0, 'rgb(8, 6, 8)');
-        grad.addColorStop(0.28, 'rgb(64, 16, 16)');
-        grad.addColorStop(0.52, 'rgb(142, 38, 30)');
-        grad.addColorStop(0.76, 'rgb(68, 16, 16)');
-        grad.addColorStop(1, 'rgb(8, 6, 8)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, w, h);
-      } else if (activeComp === 'nested') {
-        // Deep obsidian-violet cavern for Nested Recursive Echo (226C5070.png)
-        const grad = ctx.createRadialGradient(
-          w * 0.5,
-          h * 0.48,
-          Math.min(w, h) * 0.04,
-          w * 0.5,
-          h * 0.5,
-          Math.max(w, h) * 0.72
-        );
-        grad.addColorStop(0, `rgb(${Math.round(32 + sub * 18)}, ${Math.round(14 + sub * 10)}, ${Math.round(36 + sub * 20)})`);
-        grad.addColorStop(0.45, 'rgb(14, 7, 17)');
-        grad.addColorStop(1, '#040206');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, w, h);
-      } else if (activeComp === 'pentagram') {
-        // Warm burnt-copper ember hearth bloom on deep obsidian (BCC866FC.png)
-        ctx.fillStyle = '#060303';
-        ctx.fillRect(0, 0, w, h);
-        const rMax = Math.min(w, h) * (0.48 + sub * 0.08);
-        const hearth = ctx.createRadialGradient(w * 0.5, h * 0.49, rMax * 0.05, w * 0.5, h * 0.49, rMax);
-        hearth.addColorStop(0, `rgba(138, 46, 20, ${0.42 + sub * 0.14})`);
-        hearth.addColorStop(0.55, `rgba(74, 22, 10, ${0.28 + sub * 0.08})`);
-        hearth.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = hearth;
-        ctx.fillRect(0, 0, w, h);
-      } else if (look.verticalStops) {
+        return;
+      }
+      if (look.verticalStops) {
         // Nordic Fjord sky-to-midnight-water horizon (3E9CFA2A.png)
         const [top, mist, waterMid, abyss] = look.verticalStops;
         const horizonY = 0.34 + Math.sin(timeSec * 0.25) * 0.012;
@@ -1130,14 +1117,20 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       // Sync invisible live audio-adaptation attributes onto canvas (~5 Hz, zero React re-renders)
       if (nowMs - lastAttrSyncMs >= 180) {
         lastAttrSyncMs = nowMs;
+        const adCompat = adaptiveDirective as AdaptiveDirectiveCompat;
         canvas.dataset.audioRegime = adaptiveDirective.regime;
         canvas.dataset.estimatedBpm = String(Math.round(adaptiveDirective.bpm));
         canvas.dataset.tempoConfidence = adaptiveDirective.tempoConfidence.toFixed(2);
         canvas.dataset.dominantStem = adaptiveDirective.dominantStem;
+        canvas.dataset.registerSpan = (adCompat.registerSpan ?? 0).toFixed(2);
+        canvas.dataset.antiphonySide = String(adCompat.antiphonySide ?? 0);
+        canvas.dataset.highMelodic = (adCompat.ranges?.highMelodic ?? 0).toFixed(2);
         if (counterweightAuto) {
           const cwCue = getCounterweightCue(trackTime);
+          const cwEvent = getCounterweightEvent(trackTime);
           canvas.dataset.counterweightCue = cwCue.label;
           canvas.dataset.counterweightShape = cwCue.shape;
+          canvas.dataset.counterweightCueIndex = String(cwEvent.cue);
         }
       }
 
@@ -1151,11 +1144,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ((baseSceneIdx >= 0 ? baseSceneIdx : 0) + st.autoSceneOffset) % SUITE_TIMELINE.length;
       const sceneCue = SUITE_TIMELINE[shiftedIdx]?.cue ?? baseCue;
 
-      const activeLookId: PetroglyphLookId = counterweightAuto||fraktalAuto||kammerAuto||adaptiveAuto ? 'void' : manualLook
-        ? manualLook
-        : playing || trackTime > 0.2
-        ? sceneCue.look
-        : activeTrack.defaultLook;
+      const activeLookId: PetroglyphLookId =
+        manualLook !== null
+          ? manualLook
+          : counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto
+          ? 'void'
+          : playing || trackTime > 0.2
+          ? sceneCue.look
+          : activeTrack.defaultLook;
 
       const activeComp: PetroglyphSceneComposition =
         counterweightAuto
@@ -1332,34 +1328,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       captured=[];
       captureScale=dpr;
 
-      // 1. Atmospheric Backdrop
-      if (counterweightAuto || fraktalAuto || kammerAuto || adaptiveAuto || activeComp === 'adaptive_ensemble' || isVjScene(activeComp)) {
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, w, h);
-      } else {
-        drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
-      }
-
-      // 2. Swirling Mineral Strands (legacy non-void scenes only)
-      if (
-        activeComp === 'dissolve' ||
-        activeComp === 'chorus' ||
-        activeComp === 'hero' ||
-        activeComp === 'mural'
-      ) {
-        drawMineralStrands(
-          w,
-          h,
-          look,
-          dt,
-          timeSec,
-          air,
-          eqAirNorm,
-          sub,
-          isBypassed,
-          activeComp === 'dissolve'
-        );
-      }
+      // Backdrop & composited carvings are rendered once right before drawing final `forms`.
 
       // 3. All Bespoke Petroglyph Still-Frame / NN-Walk Compositions (ZERO pulse, ZERO added lines!)
       if (archive) {
@@ -3243,8 +3212,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ctx.restore(); // End stereo binaural parallax layer
       }
 
-      ctx.fillStyle='#000000';
-      ctx.fillRect(0,0,w,h);
+      if (activeLookId === 'void') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
+      }
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
       const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95);
       liveVoices.read(r,dt,playing,activeTrack.id);
@@ -3274,7 +3247,11 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }else if(silence)sequence.clear();
       for(const n of forms){
         if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
-        drawGlyph(ctx,n.glyph,n.x,n.y,n.size,n.rot,n.flip,255);
+        if (activeLookId === 'void') {
+          drawGlyph(ctx, n.glyph, n.x, n.y, n.size, n.rot, n.flip, 255);
+        } else {
+          drawLookCompositedGlyph(n.glyph, n.x, n.y, n.size, n.rot, n.flip, look);
+        }
       }
 
       // 6. Subtle red recording dot in top-right ONLY while actively recording video

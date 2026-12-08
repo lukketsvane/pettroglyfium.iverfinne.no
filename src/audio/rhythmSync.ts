@@ -6,6 +6,12 @@ const TEMPO_SR = 50; // 50 Hz onset strength function for autocorrelation tempog
 const OSF_LEN = 220; // 4.4 seconds of rolling rhythmic history
 const MIN_BPM = 56;
 const MAX_BPM = 184;
+const HPSS_BANDS = 64;
+const HPSS_FRAMES = 7;
+const HPSS_MIN_HZ = 28;
+const HPSS_MAX_HZ = 16000;
+const VOICE_COMB_STEPS = 64;
+const BASS_COMB_STEPS = 40;
 
 class AdaptiveFluxDetector {
   private readonly history = new Float32Array(FLUX_HISTORY_LEN);
@@ -151,6 +157,24 @@ export class RhythmInstrumentTracker {
   private readonly voiceLeadDet = new AdaptiveFluxDetector(1.18, 0.012, 0.085, 7.2, 0.024);
   private readonly harmonyPadDet = new AdaptiveFluxDetector(1.22, 0.014, 0.14, 5.4, 0.026);
   private readonly percTransDet = new AdaptiveFluxDetector(1.24, 0.016, 0.072, 13.5, 0.032);
+  private readonly highMelodicDet = new AdaptiveFluxDetector(1.22, 0.012, 0.08, 8.2, 0.025);
+
+  // Zero-allocation 2D Log-Band HPSS (64 log bands 28..16000 Hz x 7-frame circular buffer)
+  private readonly bandBinStart = new Int32Array(HPSS_BANDS);
+  private readonly bandBinEnd = new Int32Array(HPSS_BANDS);
+  private readonly bandCenterHz = new Float32Array(HPSS_BANDS);
+  private readonly curLogBands = new Float32Array(HPSS_BANDS);
+  private readonly hpssHistory = new Float32Array(HPSS_FRAMES * HPSS_BANDS);
+  private readonly hMag = new Float32Array(HPSS_BANDS);
+  private readonly pMag = new Float32Array(HPSS_BANDS);
+  private readonly prevHMag = new Float32Array(HPSS_BANDS);
+  private readonly median5 = new Float32Array(5);
+  private readonly median7 = new Float32Array(7);
+  private readonly voiceCombFreqs = new Float32Array(VOICE_COMB_STEPS);
+  private readonly bassCombFreqs = new Float32Array(BASS_COMB_STEPS);
+  private hpssWrite = 0;
+  private cachedLogSr = -1;
+  private cachedLogLen = -1;
 
   // Beat-tracking IOI ring buffer + 50 Hz multi-band autocorrelation tempogram
   private readonly ioiBuffer = new Float32Array(10);
@@ -201,8 +225,30 @@ export class RhythmInstrumentTracker {
   private smoothedRawHarmony = 0;
   private dominantRole: MusicalRegime = 'stillness';
 
-  // Scratch mono buffer for zero-GC time-domain autocorrelation pitch tracking
+  // Preallocated zero-GC range envelope slots [0=subBass, 1=pitchedBass, 2=lowHarm, 3=highHarm, 4=woodPerc, 5=crackPerc]
+  private readonly rangeEnv = new Float32Array(6);
+  private readonly rangePeak = new Float32Array([0.24, 0.22, 0.22, 0.22, 0.22, 0.22]);
+  private combOutHz = 0;
+  private combOutVoicing = 0;
+  private combOutScore = 0;
+  private wavePitchHz = 0;
+  private wavePitchVoicing = 0;
+
+  private smoothedBassVoicing = 0;
+  private smoothedHighMelodicPitch = 0;
+  private smoothedFormantBrightness = 0;
+  private smoothedHarmonicRichness = 0;
+  private smoothedRegisterLow = 0;
+  private smoothedRegisterHigh = 0;
+  private smoothedRegisterSpan = 0;
+  private smoothedTransientPan = 0;
+  private smoothedLeftActivity = 0;
+  private smoothedRightActivity = 0;
+  private diffPeakEma = 0.04;
+
+  // Scratch mono buffers for zero-GC time-domain autocorrelation pitch tracking
   private readonly monoScratch = new Float32Array(512);
+  private readonly monoHighScratch = new Float32Array(512);
 
   // Reusable output object (zero per-frame GC pressure)
   private readonly state: RhythmSyncState = {
@@ -261,11 +307,48 @@ export class RhythmInstrumentTracker {
     spectralFlatness: 0.25,
     ambientBedEnv: 0,
     dominantRole: 'stillness',
+    subBassEnv: 0,
+    pitchedBassEnv: 0,
+    bassVoicing: 0,
+    lowHarmonyEnv: 0,
+    highHarmonyEnv: 0,
+    highMelodicEnv: 0,
+    highMelodicHit: 0,
+    highMelodicOnset: false,
+    highMelodicCount: 0,
+    highMelodicPitchNorm: 0,
+    woodPercEnv: 0,
+    crackPercEnv: 0,
+    formantBrightness: 0,
+    harmonicRichness: 0,
+    registerLowNorm: 0,
+    registerHighNorm: 0,
+    registerSpan: 0,
+    transientPan: 0,
+    leftActivity: 0,
+    rightActivity: 0,
   };
 
   constructor(fftSize = 2048) {
     this.fftSize = fftSize;
     this.prevSpectrum = new Float32Array(fftSize / 2);
+
+    const logRatio = Math.pow(HPSS_MAX_HZ / HPSS_MIN_HZ, 1 / HPSS_BANDS);
+    let fLow = HPSS_MIN_HZ;
+    for (let b = 0; b < HPSS_BANDS; b++) {
+      const fHigh = fLow * logRatio;
+      this.bandCenterHz[b] = Math.sqrt(fLow * fHigh);
+      fLow = fHigh;
+    }
+
+    const voiceRatio = Math.pow(1400 / 155, 1 / (VOICE_COMB_STEPS - 1));
+    for (let i = 0; i < VOICE_COMB_STEPS; i++) {
+      this.voiceCombFreqs[i] = 155 * Math.pow(voiceRatio, i);
+    }
+    const bassRatio = Math.pow(240 / 36, 1 / (BASS_COMB_STEPS - 1));
+    for (let i = 0; i < BASS_COMB_STEPS; i++) {
+      this.bassCombFreqs[i] = 36 * Math.pow(bassRatio, i);
+    }
   }
 
   public reset(initialBpm = 110): void {
@@ -278,6 +361,13 @@ export class RhythmInstrumentTracker {
     this.voiceLeadDet.reset();
     this.harmonyPadDet.reset();
     this.percTransDet.reset();
+    this.highMelodicDet.reset();
+    this.hpssHistory.fill(0);
+    this.hMag.fill(0);
+    this.pMag.fill(0);
+    this.prevHMag.fill(0);
+    this.curLogBands.fill(0);
+    this.hpssWrite = 0;
     this.ioiBuffer.fill(0);
     this.ioiWrite = 0;
     this.ioiCount = 0;
@@ -318,6 +408,195 @@ export class RhythmInstrumentTracker {
     this.smoothedRawVoice = 0;
     this.smoothedRawHarmony = 0;
     this.dominantRole = 'stillness';
+    this.rangeEnv.fill(0);
+    this.rangePeak[0] = 0.24;
+    this.rangePeak[1] = 0.22;
+    this.rangePeak[2] = 0.22;
+    this.rangePeak[3] = 0.22;
+    this.rangePeak[4] = 0.22;
+    this.rangePeak[5] = 0.22;
+    this.combOutHz = 0;
+    this.combOutVoicing = 0;
+    this.combOutScore = 0;
+    this.wavePitchHz = 0;
+    this.wavePitchVoicing = 0;
+    this.smoothedBassVoicing = 0;
+    this.smoothedHighMelodicPitch = 0;
+    this.smoothedFormantBrightness = 0;
+    this.smoothedHarmonicRichness = 0;
+    this.smoothedRegisterLow = 0;
+    this.smoothedRegisterHigh = 0;
+    this.smoothedRegisterSpan = 0;
+    this.smoothedTransientPan = 0;
+    this.smoothedLeftActivity = 0;
+    this.smoothedRightActivity = 0;
+    this.diffPeakEma = 0.04;
+    this.state.subBassEnv = 0;
+    this.state.pitchedBassEnv = 0;
+    this.state.bassVoicing = 0;
+    this.state.lowHarmonyEnv = 0;
+    this.state.highHarmonyEnv = 0;
+    this.state.highMelodicEnv = 0;
+    this.state.highMelodicHit = 0;
+    this.state.highMelodicOnset = false;
+    this.state.highMelodicCount = 0;
+    this.state.highMelodicPitchNorm = 0;
+    this.state.woodPercEnv = 0;
+    this.state.crackPercEnv = 0;
+    this.state.formantBrightness = 0;
+    this.state.harmonicRichness = 0;
+    this.state.registerLowNorm = 0;
+    this.state.registerHighNorm = 0;
+    this.state.registerSpan = 0;
+    this.state.transientPan = 0;
+    this.state.leftActivity = 0;
+    this.state.rightActivity = 0;
+  }
+
+  private updateLogBandMapping(sr: number, freqLen: number): void {
+    if (sr === this.cachedLogSr && freqLen === this.cachedLogLen) return;
+    this.cachedLogSr = sr;
+    this.cachedLogLen = freqLen;
+    const binHz = sr / this.fftSize;
+    const ratio = Math.pow(HPSS_MAX_HZ / HPSS_MIN_HZ, 1 / HPSS_BANDS);
+    let fLow = HPSS_MIN_HZ;
+    for (let b = 0; b < HPSS_BANDS; b++) {
+      const fHigh = fLow * ratio;
+      this.bandCenterHz[b] = Math.sqrt(fLow * fHigh);
+      const b0 = clamp(Math.floor(fLow / binHz), 0, freqLen - 1);
+      const b1 = clamp(Math.ceil(fHigh / binHz), b0 + 1, freqLen);
+      this.bandBinStart[b] = b0;
+      this.bandBinEnd[b] = b1;
+      fLow = fHigh;
+    }
+  }
+
+  private medianOf5(a: number, b: number, c: number, d: number, e: number): number {
+    const buf = this.median5;
+    buf[0] = a;
+    buf[1] = b;
+    buf[2] = c;
+    buf[3] = d;
+    buf[4] = e;
+    for (let i = 1; i < 5; i++) {
+      const key = buf[i];
+      let j = i - 1;
+      while (j >= 0 && buf[j] > key) {
+        buf[j + 1] = buf[j];
+        j--;
+      }
+      buf[j + 1] = key;
+    }
+    return buf[2];
+  }
+
+  private medianOf7FromHistory(band: number): number {
+    const buf = this.median7;
+    for (let f = 0; f < HPSS_FRAMES; f++) {
+      buf[f] = this.hpssHistory[f * HPSS_BANDS + band];
+    }
+    for (let i = 1; i < HPSS_FRAMES; i++) {
+      const key = buf[i];
+      let j = i - 1;
+      while (j >= 0 && buf[j] > key) {
+        buf[j + 1] = buf[j];
+        j--;
+      }
+      buf[j + 1] = key;
+    }
+    return buf[3];
+  }
+
+  private sampleSpecLinear(freqBytes: Uint8Array, hz: number, binHz: number): number {
+    const binF = hz / binHz;
+    const b0 = Math.floor(binF);
+    if (b0 < 0 || b0 >= freqBytes.length) return 0;
+    const b1 = Math.min(freqBytes.length - 1, b0 + 1);
+    const frac = binF - b0;
+    const m0 = freqBytes[b0] / 255;
+    const m1 = freqBytes[b1] / 255;
+    return m0 + (m1 - m0) * frac;
+  }
+
+  private computeHarmonicComb(
+    freqBytes: Uint8Array,
+    candFreqs: Float32Array,
+    binHz: number,
+    nyquist: number,
+    requireFundamental: boolean
+  ): void {
+    let bestScore = 0;
+    let bestHz = 0;
+    let bestVoicing = 0;
+
+    for (let i = 0; i < candFreqs.length; i++) {
+      const f0 = candFreqs[i];
+      if (f0 >= nyquist) break;
+      const e1 = this.sampleSpecLinear(freqBytes, f0, binHz);
+      if (requireFundamental && e1 < 0.055) continue;
+
+      const e2 = f0 * 2 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 2, binHz) : 0;
+      const e3 = f0 * 3 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 3, binHz) : 0;
+      const e4 = f0 * 4 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 4, binHz) : 0;
+      if (requireFundamental && e1 < e2 * 0.22) continue;
+
+      const v1 = f0 * 1.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 1.5, binHz) : 0;
+      const v2 = f0 * 2.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 2.5, binHz) : 0;
+      const v3 = f0 * 3.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 3.5, binHz) : 0;
+
+      const pos = e1 + 0.65 * e2 + 0.45 * e3 + 0.3 * e4;
+      const valleys = v1 + v2 + v3;
+      const score = pos - 0.45 * valleys;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestHz = f0;
+        const valleyWeighted = v1 + 0.65 * v2 + 0.45 * v3;
+        const contrast = clamp(
+          (pos - valleyWeighted * 0.85) / Math.max(0.14, pos + valleyWeighted),
+          0,
+          1
+        );
+        const levelScale = clamp(Math.max(e1, score * 0.6) * 3.0, 0, 1);
+        bestVoicing = contrast * levelScale;
+      }
+    }
+
+    this.combOutHz = bestHz;
+    this.combOutVoicing = bestVoicing;
+    this.combOutScore = bestScore;
+  }
+
+  private stepRangeSlot(
+    slot: number,
+    raw: number,
+    dt: number,
+    atkRate: number,
+    relRate: number,
+    noiseFloor: number,
+    peakFloor: number,
+    isSilent: boolean
+  ): number {
+    const curr = this.rangeEnv[slot];
+    const peak = this.rangePeak[slot];
+    if (isSilent || raw < noiseFloor) {
+      let next = curr * Math.exp(-dt * Math.max(16, relRate * 1.6));
+      if (next < 0.008) next = 0;
+      this.rangeEnv[slot] = next;
+      this.rangePeak[slot] = Math.max(peakFloor, peak * Math.exp(-dt * 0.38));
+      return next;
+    }
+    const nextPeak =
+      raw > peak
+        ? peak + (raw - peak) * clamp(dt * 10, 0.08, 0.5)
+        : Math.max(peakFloor, peak * Math.exp(-dt * 0.35));
+    const norm = clamp((raw - noiseFloor * 0.65) / Math.max(peakFloor * 0.85, nextPeak), 0, 1);
+    const rate = norm > curr ? atkRate : relRate;
+    let next = curr + (norm - curr) * (1 - Math.exp(-dt * rate));
+    if (next < 0.008) next = 0;
+    this.rangeEnv[slot] = next;
+    this.rangePeak[slot] = nextPeak;
+    return next;
   }
 
   private hzToBin(hz: number, sampleRate: number, maxBin: number): number {
@@ -390,22 +669,33 @@ export class RhythmInstrumentTracker {
   }
 
   /**
-   * Lightweight normalized autocorrelation F0 & voicing estimator on mono waveform (95..1100 Hz).
+   * Lightweight normalized autocorrelation F0 & voicing estimator on high-passed mono waveform (140..1100 Hz).
+   * Writes directly to wavePitchHz / wavePitchVoicing with zero allocations.
    */
   private estimateWaveformPitch(
     mono: Float32Array,
     len: number,
     rms: number,
     sampleRate: number
-  ): { pitchHz: number; voicing: number } {
-    if (rms < 0.006 || len < 128) return { pitchHz: 0, voicing: 0 };
+  ): void {
+    if (rms < 0.004 || len < 128) {
+      this.wavePitchHz = 0;
+      this.wavePitchVoicing = 0;
+      return;
+    }
 
     const stride = sampleRate >= 40000 ? 2 : 1;
     const sr = sampleRate / stride;
     const n = Math.floor(len / stride);
+    const startSample = n > 64 ? 12 : 0;
+    const activeN = n - startSample;
     const minLag = Math.max(3, Math.floor(sr / 1100));
-    const maxLag = Math.min(Math.floor(sr / 95), Math.floor(n * 0.58));
-    if (maxLag <= minLag + 2) return { pitchHz: 0, voicing: 0 };
+    const maxLag = Math.min(Math.floor(sr / 135), Math.floor(activeN * 0.62));
+    if (maxLag <= minLag + 2) {
+      this.wavePitchHz = 0;
+      this.wavePitchVoicing = 0;
+      return;
+    }
 
     let bestCorr = 0;
     let bestLag = -1;
@@ -418,7 +708,7 @@ export class RhythmInstrumentTracker {
       let xx = 0;
       let yy = 0;
       const limit = n - lag;
-      for (let i = 0; i < limit; i++) {
+      for (let i = startSample; i < limit; i++) {
         const a = mono[i * stride];
         const b = mono[(i + lag) * stride];
         xy += a * b;
@@ -441,11 +731,12 @@ export class RhythmInstrumentTracker {
     }
 
     if (bestLag < 0 || bestCorr < 0.56) {
-      return { pitchHz: 0, voicing: clamp((bestCorr - 0.32) * 1.4, 0, 0.35) };
+      this.wavePitchHz = 0;
+      this.wavePitchVoicing = clamp((bestCorr - 0.32) * 1.4, 0, 0.35);
+      return;
     }
-    const pitchHz = sr / bestLag;
-    const voicing = clamp((bestCorr - 0.45) / 0.45, 0, 1);
-    return { pitchHz, voicing };
+    this.wavePitchHz = sr / bestLag;
+    this.wavePitchVoicing = clamp((bestCorr - 0.45) / 0.45, 0, 1);
   }
 
   /**
@@ -627,29 +918,161 @@ export class RhythmInstrumentTracker {
 
     // Pitch centroids for melody (300–2800 Hz) and bassline (35–240 Hz)
     const rawCentroid = this.bandCentroid(freqBytes, bVocal0, bVocal1, this.smoothedCentroid);
-    const rawBassPitch = this.bandCentroid(freqBytes, bKick0, bBass1, this.smoothedBassPitch);
+    const rawBassCentroid = this.bandCentroid(freqBytes, bKick0, bBass1, this.smoothedBassPitch);
     this.smoothedCentroid += (rawCentroid - this.smoothedCentroid) * clamp(dt * 14, 0.1, 0.6);
-    this.smoothedBassPitch += (rawBassPitch - this.smoothedBassPitch) * clamp(dt * 12, 0.08, 0.55);
+
+    // 1b. Zero-allocation 2D Log-Band HPSS (64 log bands 28..16000 Hz x 7-frame temporal median)
+    this.updateLogBandMapping(sr, freqBytes.length);
+    for (let b = 0; b < HPSS_BANDS; b++) {
+      const b0 = this.bandBinStart[b];
+      const b1 = this.bandBinEnd[b];
+      let sum = 0;
+      let peak = 0;
+      for (let i = b0; i < b1; i++) {
+        const shaped = Math.pow(freqBytes[i] / 255, 1.15);
+        sum += shaped;
+        if (shaped > peak) peak = shaped;
+      }
+      const mean = sum / Math.max(1, b1 - b0);
+      this.curLogBands[b] = mean * 0.4 + peak * 0.6;
+    }
+
+    const rowOffset = this.hpssWrite * HPSS_BANDS;
+    for (let b = 0; b < HPSS_BANDS; b++) {
+      this.hpssHistory[rowOffset + b] = this.curLogBands[b];
+    }
+    this.hpssWrite = (this.hpssWrite + 1) % HPSS_FRAMES;
+
+    let subSum = 0;
+    let subPeak = 0;
+    let subCount = 0;
+    let pbSum = 0;
+    let pbPeak = 0;
+    let pbCount = 0;
+    let lhSum = 0;
+    let lhPeak = 0;
+    let lhCount = 0;
+    let hhSum = 0;
+    let hhPeak = 0;
+    let hhCount = 0;
+    let wpSum = 0;
+    let wpPeak = 0;
+    let wpCount = 0;
+    let cpSum = 0;
+    let cpPeak = 0;
+    let cpCount = 0;
+    let hmSum = 0;
+    let hmPeak = 0;
+    let hmPeakHz = 2600;
+    let hmFluxSum = 0;
+    let hmFluxPeak = 0;
+    let hmCount = 0;
+    let harm800_3200 = 0;
+    let harm200_3200 = 0;
+    let totalBandEnergy = 0;
+    let maxH = 0;
+
+    for (let b = 0; b < HPSS_BANDS; b++) {
+      const H = this.medianOf7FromHistory(b);
+      const c0 = this.curLogBands[b > 1 ? b - 2 : 0];
+      const c1 = this.curLogBands[b > 0 ? b - 1 : 0];
+      const c2 = this.curLogBands[b];
+      const c3 = this.curLogBands[b < HPSS_BANDS - 1 ? b + 1 : HPSS_BANDS - 1];
+      const c4 = this.curLogBands[b < HPSS_BANDS - 2 ? b + 2 : HPSS_BANDS - 1];
+      const P = this.medianOf5(c0, c1, c2, c3, c4);
+      const h2 = H * H;
+      const p2 = P * P;
+      const hMask = h2 / (h2 + p2 + 1e-5);
+      const pMask = 1 - hMask;
+      const hm = c2 * hMask;
+      const pm = c2 * pMask;
+      this.hMag[b] = hm;
+      this.pMag[b] = pm;
+      if (hm > maxH) maxH = hm;
+      totalBandEnergy += c2;
+
+      const hz = this.bandCenterHz[b];
+      if (hz >= 28 && hz <= 85) {
+        subSum += c2;
+        if (c2 > subPeak) subPeak = c2;
+        subCount++;
+      }
+      if (hz >= 55 && hz <= 245) {
+        pbSum += hm;
+        if (hm > pbPeak) pbPeak = hm;
+        pbCount++;
+      }
+      if (hz >= 130 && hz <= 520) {
+        lhSum += hm;
+        if (hm > lhPeak) lhPeak = hm;
+        lhCount++;
+      }
+      if (hz >= 520 && hz <= 1650) {
+        hhSum += hm;
+        if (hm > hhPeak) hhPeak = hm;
+        hhCount++;
+      }
+      if (hz >= 240 && hz <= 1350) {
+        wpSum += pm;
+        if (pm > wpPeak) wpPeak = pm;
+        wpCount++;
+      }
+      if (hz >= 1350 && hz <= 5600) {
+        cpSum += pm;
+        if (pm > cpPeak) cpPeak = pm;
+        cpCount++;
+      }
+      if (hz >= 1550 && hz <= 5600) {
+        hmSum += hm;
+        if (hm > hmPeak) {
+          hmPeak = hm;
+          hmPeakHz = hz;
+        }
+        const flux = hm - this.prevHMag[b];
+        if (flux > 0) {
+          hmFluxSum += flux;
+          if (flux > hmFluxPeak) hmFluxPeak = flux;
+        }
+        hmCount++;
+      }
+      if (hz >= 200 && hz <= 3200) {
+        harm200_3200 += hm;
+        if (hz >= 800) harm800_3200 += hm;
+      }
+      this.prevHMag[b] = hm;
+    }
 
     // Store current spectrum for next-frame half-wave rectified spectral flux
     for (let i = 0; i < freqBytes.length; i++) {
       this.prevSpectrum[i] = Math.pow(freqBytes[i] / 255, 1.15);
     }
 
-    // 2. Stereo L/R RMS, Binaural Pan, Side Spread, Zero-Crossing Rate & Mono Pitch Buffer
+    // 2. Stereo L/R RMS, Pre-emphasized Transient Antiphony, Side Spread, ZCR & Mono Buffers
     const len = Math.min(waveLeft.length, waveRight.length, this.monoScratch.length);
     let sumL = 0;
     let sumR = 0;
     let sumMid = 0;
     let sumSide = 0;
+    let sumDiffL = 0;
+    let sumDiffR = 0;
     let crossings = 0;
     let prevSample = 0;
+    let prevL = len > 0 ? waveLeft[0] : 0;
+    let prevR = len > 0 ? waveRight[0] : 0;
 
     for (let i = 0; i < len; i++) {
       const l = waveLeft[i];
       const r = waveRight[i];
       sumL += l * l;
       sumR += r * r;
+      if (i > 0) {
+        const dL = l - prevL;
+        const dR = r - prevR;
+        sumDiffL += dL * dL;
+        sumDiffR += dR * dR;
+      }
+      prevL = l;
+      prevR = r;
       const mid = (l + r) * 0.5;
       const side = (l - r) * 0.5;
       this.monoScratch[i] = mid;
@@ -665,6 +1088,8 @@ export class RhythmInstrumentTracker {
     const rmsR = Math.sqrt(sumR / Math.max(1, len));
     const rmsMid = Math.sqrt(sumMid / Math.max(1, len));
     const rmsSide = Math.sqrt(sumSide / Math.max(1, len));
+    const diffRmsL = Math.sqrt(sumDiffL / Math.max(1, len - 1));
+    const diffRmsR = Math.sqrt(sumDiffR / Math.max(1, len - 1));
     const totalRms = (rmsL + rmsR) * 0.5;
 
     const maxSpectralEnergy = Math.max(
@@ -686,21 +1111,194 @@ export class RhythmInstrumentTracker {
     this.smoothedSpread += (rawSpread - this.smoothedSpread) * clamp(dt * 10, 0.06, 0.5);
     this.smoothedZcr += (rawZcr - this.smoothedZcr) * clamp(dt * 14, 0.1, 0.6);
 
-    // 3. Harmonic-Percussive Separation (HPSS-lite) + Pitch / Voicing Tracking
+    const diffSum = diffRmsL + diffRmsR;
+    const rawTransientPan =
+      !isSilent && diffSum > 0.0012
+        ? clamp(((diffRmsR - diffRmsL) / diffSum) * 2.2, -1, 1)
+        : 0;
+    this.smoothedTransientPan +=
+      (rawTransientPan - this.smoothedTransientPan) * clamp(dt * 14, 0.1, 0.6);
+    if (isSilent && Math.abs(this.smoothedTransientPan) < 0.008) this.smoothedTransientPan = 0;
+
+    const diffMax = Math.max(diffRmsL, diffRmsR);
+    if (!isSilent && diffMax > 0.001) {
+      if (diffMax > this.diffPeakEma) {
+        this.diffPeakEma += (diffMax - this.diffPeakEma) * clamp(dt * 10, 0.08, 0.5);
+      } else {
+        this.diffPeakEma = Math.max(0.012, this.diffPeakEma * Math.exp(-dt * 0.35));
+      }
+    } else {
+      this.diffPeakEma = Math.max(0.012, this.diffPeakEma * Math.exp(-dt * 0.5));
+    }
+    const rawLeftAct = isSilent || diffSum <= 0.001 ? 0 : clamp(diffRmsL / Math.max(0.01, this.diffPeakEma), 0, 1);
+    const rawRightAct = isSilent || diffSum <= 0.001 ? 0 : clamp(diffRmsR / Math.max(0.01, this.diffPeakEma), 0, 1);
+    this.smoothedLeftActivity +=
+      (rawLeftAct - this.smoothedLeftActivity) * clamp(dt * (rawLeftAct > this.smoothedLeftActivity ? 28 : 10), 0.08, 0.75);
+    this.smoothedRightActivity +=
+      (rawRightAct - this.smoothedRightActivity) * clamp(dt * (rawRightAct > this.smoothedRightActivity ? 28 : 10), 0.08, 0.75);
+    if (this.smoothedLeftActivity < 0.008) this.smoothedLeftActivity = 0;
+    if (this.smoothedRightActivity < 0.008) this.smoothedRightActivity = 0;
+
+    // 3. 2D HPSS Range Envelopes + Bass-Immune Pitch / Harmonic Comb / Formant Tracking
     const midFlatness = clamp(vocal.flatness * 0.65 + percMid.flatness * 0.35, 0, 1);
     this.smoothedFlatness += (midFlatness - this.smoothedFlatness) * clamp(dt * 12, 0.08, 0.5);
+
+    const rawSubBass = subCount > 0 ? (subSum / subCount) * 0.55 + subPeak * 0.45 : 0;
+    const rawPitchedBass = pbCount > 0 ? (pbSum / pbCount) * 0.45 + pbPeak * 0.55 : 0;
+    const rawLowHarm = lhCount > 0 ? (lhSum / lhCount) * 0.55 + lhPeak * 0.45 : 0;
+    const rawHighHarm = hhCount > 0 ? (hhSum / hhCount) * 0.55 + hhPeak * 0.45 : 0;
+    const rawWoodPerc = wpCount > 0 ? (wpSum / wpCount) * 0.5 + wpPeak * 0.5 : 0;
+    const rawCrackPerc = cpCount > 0 ? (cpSum / cpCount) * 0.5 + cpPeak * 0.5 : 0;
+
+    this.stepRangeSlot(0, rawSubBass, dt, 36, 12, 0.032, 0.24, isSilent);
+    this.stepRangeSlot(1, rawPitchedBass, dt, 28, 9, 0.03, 0.22, isSilent);
+    this.stepRangeSlot(2, rawLowHarm, dt, 22, 7, 0.028, 0.22, isSilent);
+    this.stepRangeSlot(3, rawHighHarm, dt, 22, 7, 0.028, 0.22, isSilent);
+    this.stepRangeSlot(4, rawWoodPerc, dt, 42, 14, 0.035, 0.22, isSilent);
+    this.stepRangeSlot(5, rawCrackPerc, dt, 45, 16, 0.035, 0.22, isSilent);
+
+    const hmMean = hmCount > 0 ? hmSum / hmCount : 0;
+    const hmCrest = hmMean > 0.003 ? hmPeak / (hmMean + 1e-4) : 1;
+    const hmCrestFactor = clamp((hmCrest - 1.7) / 3.4, 0, 1);
+    const hmRawEnergy = clamp(hmPeak * (0.1 + 0.9 * hmCrestFactor), 0, 1);
+    const hmRawFlux = clamp(
+      ((hmFluxSum / Math.max(1, hmCount)) * 0.35 + hmFluxPeak * 0.65) * (0.15 + 0.85 * hmCrestFactor),
+      0,
+      1
+    );
+    const highMelodicFired = this.highMelodicDet.step(
+      hmRawEnergy,
+      hmRawFlux,
+      timeSec,
+      dt,
+      isSilent || hmCrestFactor < 0.22
+    );
+    if (!isSilent && hmRawEnergy > 0.04 && hmCrestFactor >= 0.25) {
+      const hmPitchTarget = clamp(Math.log2(hmPeakHz / 1550) / Math.log2(5600 / 1550), 0, 1);
+      this.smoothedHighMelodicPitch +=
+        (hmPitchTarget - this.smoothedHighMelodicPitch) * clamp(dt * 15, 0.12, 0.6);
+    } else if (isSilent) {
+      this.smoothedHighMelodicPitch = 0;
+    }
+
+    // Formant brightness (800-3200 Hz / 200-3200 Hz harmonic ratio)
+    const rawFormant =
+      !isSilent && harm200_3200 > 0.03
+        ? clamp(harm800_3200 / (harm200_3200 + 1e-4), 0, 1)
+        : 0;
+    this.smoothedFormantBrightness +=
+      (rawFormant - this.smoothedFormantBrightness) * clamp(dt * (isSilent ? 16 : 10), 0.08, 0.55);
+    if (this.smoothedFormantBrightness < 0.008) this.smoothedFormantBrightness = 0;
+
+    // Harmonic richness & register span from 64 log bands
+    let activeHarmBands = 0;
+    const hThresh = Math.max(0.055, maxH * 0.14);
+    for (let b = 0; b < HPSS_BANDS; b++) {
+      if (this.hMag[b] > hThresh) activeHarmBands++;
+    }
+    const rawHarmRich =
+      !isSilent && maxH > 0.05
+        ? clamp((activeHarmBands / 14) * clamp(1 - midFlatness * 0.55, 0.25, 1), 0, 1)
+        : 0;
+    this.smoothedHarmonicRichness +=
+      (rawHarmRich - this.smoothedHarmonicRichness) * clamp(dt * (isSilent ? 16 : 10), 0.08, 0.55);
+    if (this.smoothedHarmonicRichness < 0.008) this.smoothedHarmonicRichness = 0;
+
+    if (!isSilent && totalBandEnergy > 0.08) {
+      const lowTarget = totalBandEnergy * 0.1;
+      const highTarget = totalBandEnergy * 0.9;
+      let accum = 0;
+      let lowIdx = 0;
+      let highIdx = HPSS_BANDS - 1;
+      let foundLow = false;
+      for (let b = 0; b < HPSS_BANDS; b++) {
+        const prevAcc = accum;
+        const val = this.curLogBands[b];
+        accum += val;
+        if (!foundLow && accum >= lowTarget) {
+          const frac = val > 1e-5 ? clamp((lowTarget - prevAcc) / val, 0, 1) : 0;
+          lowIdx = b + frac;
+          foundLow = true;
+        }
+        if (accum >= highTarget) {
+          const frac = val > 1e-5 ? clamp((highTarget - prevAcc) / val, 0, 1) : 0;
+          highIdx = b + frac;
+          break;
+        }
+      }
+      const rawRegLow = clamp(lowIdx / (HPSS_BANDS - 1), 0, 1);
+      const rawRegHigh = clamp(highIdx / (HPSS_BANDS - 1), rawRegLow, 1);
+      const rawRegSpan = clamp(rawRegHigh - rawRegLow, 0, 1);
+      this.smoothedRegisterLow += (rawRegLow - this.smoothedRegisterLow) * clamp(dt * 12, 0.1, 0.55);
+      this.smoothedRegisterHigh += (rawRegHigh - this.smoothedRegisterHigh) * clamp(dt * 12, 0.1, 0.55);
+      this.smoothedRegisterSpan += (rawRegSpan - this.smoothedRegisterSpan) * clamp(dt * 12, 0.1, 0.55);
+    } else {
+      const decay = Math.exp(-dt * 16);
+      this.smoothedRegisterLow *= decay;
+      this.smoothedRegisterHigh *= decay;
+      this.smoothedRegisterSpan *= decay;
+      if (this.smoothedRegisterLow < 0.008) this.smoothedRegisterLow = 0;
+      if (this.smoothedRegisterHigh < 0.008) this.smoothedRegisterHigh = 0;
+      if (this.smoothedRegisterSpan < 0.008) this.smoothedRegisterSpan = 0;
+    }
 
     // Tonal peakiness in vocal/horn band (high crest + low flatness = solo voice/horn/lead!)
     const vocalTonality = clamp(1 - vocal.flatness * 1.35, 0, 1);
     const vocalCrestNorm = clamp((vocal.crest - 1.7) / 4.2, 0, 1);
     const harmTonality = clamp(1 - harmonyBand.flatness * 1.28, 0, 1);
 
-    const wavePitch = isSilent
-      ? { pitchHz: 0, voicing: 0 }
-      : this.estimateWaveformPitch(this.monoScratch, len, rmsMid, sr);
+    // 1-pole high-pass (~145 Hz) into monoHighScratch so 40-120 Hz sub-kicks/bass never mask 200-1000 Hz leads
+    const hpAlpha = 1 / (1 + (2 * Math.PI * 145) / sr);
+    let hpPrevIn = len > 0 ? this.monoScratch[0] : 0;
+    let hpPrevOut = 0;
+    let sumHighSq = 0;
+    if (len > 0) this.monoHighScratch[0] = 0;
+    for (let i = 1; i < len; i++) {
+      const x = this.monoScratch[i];
+      hpPrevOut = hpAlpha * (hpPrevOut + x - hpPrevIn);
+      hpPrevIn = x;
+      this.monoHighScratch[i] = hpPrevOut;
+      sumHighSq += hpPrevOut * hpPrevOut;
+    }
+    const rmsHigh = Math.sqrt(sumHighSq / Math.max(1, len));
+
+    if (isSilent) {
+      this.wavePitchHz = 0;
+      this.wavePitchVoicing = 0;
+    } else {
+      this.estimateWaveformPitch(this.monoHighScratch, len, rmsHigh, sr);
+    }
+
+    // Zero-alloc FFT Harmonic Comb / Subharmonic Summation (SHS) for Voice/Horn (155-1400 Hz) and Bass (36-240 Hz)
+    const binHz = sr / this.fftSize;
+    const nyquist = sr * 0.5;
+    let voiceCombHz = 0;
+    let voiceCombVoicing = 0;
+    let bassCombHz = 0;
+    let bassCombVoicing = 0;
+
+    if (!isSilent) {
+      this.computeHarmonicComb(freqBytes, this.voiceCombFreqs, binHz, nyquist, false);
+      voiceCombHz = this.combOutHz;
+      voiceCombVoicing = this.combOutVoicing;
+
+      this.computeHarmonicComb(freqBytes, this.bassCombFreqs, binHz, nyquist, true);
+      bassCombHz = this.combOutHz;
+      bassCombVoicing = this.combOutVoicing;
+    }
+
+    this.smoothedBassVoicing +=
+      (bassCombVoicing - this.smoothedBassVoicing) *
+      clamp(dt * (bassCombVoicing > this.smoothedBassVoicing ? 16 : 10), 0.08, 0.6);
+    if (this.smoothedBassVoicing < 0.01) this.smoothedBassVoicing = 0;
+
+    const bassPitchTarget =
+      !isSilent && bassCombVoicing > 0.28 && bassCombHz > 0
+        ? clamp(Math.log2(bassCombHz / 36) / Math.log2(240 / 36), 0, 1)
+        : rawBassCentroid;
+    this.smoothedBassPitch += (bassPitchTarget - this.smoothedBassPitch) * clamp(dt * 14, 0.1, 0.6);
 
     // Spectral fallback for pitch when waveform is quiet or complex polyphony masks time-domain F0
-    const binHz = sr / this.fftSize;
     const specPeakHz = vocal.peakBin * binHz;
     const specVoicing =
       !isSilent && vocal.peak > 0.14 && vocalTonality > 0.45 && vocalCrestNorm > 0.3
@@ -708,16 +1306,20 @@ export class RhythmInstrumentTracker {
         : 0;
 
     const activePitchHz =
-      wavePitch.voicing >= 0.42 && wavePitch.pitchHz > 0
-        ? wavePitch.pitchHz
-        : specVoicing >= 0.48 && specPeakHz >= 110 && specPeakHz <= 2400
+      this.wavePitchVoicing >= 0.45 && this.wavePitchHz >= 145
+        ? this.wavePitchHz
+        : voiceCombVoicing >= 0.38 && voiceCombHz > 0
+        ? voiceCombHz
+        : specVoicing >= 0.48 && specPeakHz >= 145 && specPeakHz <= 2400
         ? specPeakHz
         : 0;
-    const rawVoicing = isSilent ? 0 : Math.max(wavePitch.voicing, specVoicing * 0.88);
+    const rawVoicing = isSilent
+      ? 0
+      : Math.max(this.wavePitchVoicing, voiceCombVoicing * 0.96, specVoicing * 0.85);
     this.smoothedLeadVoicing +=
       (rawVoicing - this.smoothedLeadVoicing) * clamp(dt * (rawVoicing > this.smoothedLeadVoicing ? 16 : 9), 0.08, 0.6);
     if (this.smoothedLeadVoicing < 0.01) this.smoothedLeadVoicing = 0;
-    const rawWaveVoicing = isSilent ? 0 : wavePitch.voicing;
+    const rawWaveVoicing = isSilent ? 0 : this.wavePitchVoicing;
     this.smoothedWaveVoicing +=
       (rawWaveVoicing - this.smoothedWaveVoicing) * clamp(dt * 12, 0.08, 0.5);
     if (this.smoothedWaveVoicing < 0.01) this.smoothedWaveVoicing = 0;
@@ -1020,6 +1622,26 @@ export class RhythmInstrumentTracker {
     s.spectralFlatness = this.smoothedFlatness;
     s.ambientBedEnv = this.ambientBedEnv;
     s.dominantRole = this.dominantRole;
+    s.subBassEnv = this.rangeEnv[0];
+    s.pitchedBassEnv = this.rangeEnv[1];
+    s.bassVoicing = this.smoothedBassVoicing;
+    s.lowHarmonyEnv = this.rangeEnv[2];
+    s.highHarmonyEnv = this.rangeEnv[3];
+    s.highMelodicEnv = this.highMelodicDet.env;
+    s.highMelodicHit = this.highMelodicDet.hit;
+    s.highMelodicOnset = highMelodicFired;
+    s.highMelodicCount = this.highMelodicDet.count;
+    s.highMelodicPitchNorm = this.smoothedHighMelodicPitch;
+    s.woodPercEnv = this.rangeEnv[4];
+    s.crackPercEnv = this.rangeEnv[5];
+    s.formantBrightness = this.smoothedFormantBrightness;
+    s.harmonicRichness = this.smoothedHarmonicRichness;
+    s.registerLowNorm = this.smoothedRegisterLow;
+    s.registerHighNorm = this.smoothedRegisterHigh;
+    s.registerSpan = this.smoothedRegisterSpan;
+    s.transientPan = this.smoothedTransientPan;
+    s.leftActivity = this.smoothedLeftActivity;
+    s.rightActivity = this.smoothedRightActivity;
     return s;
   }
 
@@ -1144,6 +1766,25 @@ export class RhythmInstrumentTracker {
     s.spectralFlatness = 0;
     s.ambientBedEnv = 0;
     s.dominantRole = 'stillness';
+    s.subBassEnv = 0;
+    s.pitchedBassEnv = 0;
+    s.bassVoicing = 0;
+    s.lowHarmonyEnv = 0;
+    s.highHarmonyEnv = 0;
+    s.highMelodicEnv = 0;
+    s.highMelodicHit = 0;
+    s.highMelodicOnset = false;
+    s.highMelodicPitchNorm = 0;
+    s.woodPercEnv = 0;
+    s.crackPercEnv = 0;
+    s.formantBrightness = 0;
+    s.harmonicRichness = 0;
+    s.registerLowNorm = 0;
+    s.registerHighNorm = 0;
+    s.registerSpan = 0;
+    s.transientPan = 0;
+    s.leftActivity = 0;
+    s.rightActivity = 0;
     return s;
   }
 }
