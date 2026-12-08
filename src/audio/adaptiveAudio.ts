@@ -108,11 +108,42 @@ export interface AdaptiveAudioDirective {
 
 const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposition[]> = {
   stillness: ['adaptive_ensemble'],
-  voice_lead: ['adaptive_ensemble', 'nn_ceremonial_tapestry', 'nn_echo_trail'],
-  harmony_bed: ['adaptive_ensemble', 'nn_ceremonial_tapestry', 'nn_cross_corpus'],
-  percussion: ['adaptive_ensemble', 'nn_sacred_clusters', 'nn_contact_sheet'],
-  groove: ['adaptive_ensemble', 'nn_sacred_clusters', 'nn_cross_corpus'],
-  ensemble_climax: ['adaptive_ensemble', 'nn_global_atlas', 'nn_sacred_clusters', 'nn_ceremonial_tapestry'],
+  voice_lead: [
+    'adaptive_ensemble',
+    'inspo_lineage_spire',
+    'inspo_solar_river',
+    'nn_ceremonial_tapestry',
+    'nn_echo_trail',
+  ],
+  harmony_bed: [
+    'adaptive_ensemble',
+    'inspo_hollow_rosette',
+    'inspo_geodesic_map',
+    'nn_ceremonial_tapestry',
+    'nn_cross_corpus',
+  ],
+  percussion: [
+    'adaptive_ensemble',
+    'inspo_hollow_rosette',
+    'inspo_geodesic_map',
+    'nn_sacred_clusters',
+    'nn_contact_sheet',
+  ],
+  groove: [
+    'adaptive_ensemble',
+    'inspo_solar_river',
+    'inspo_vortex_plume',
+    'nn_sacred_clusters',
+    'nn_cross_corpus',
+  ],
+  ensemble_climax: [
+    'adaptive_ensemble',
+    'inspo_sanctuary_mural',
+    'inspo_phylogeny_cloud',
+    'inspo_vortex_plume',
+    'nn_global_atlas',
+    'nn_sacred_clusters',
+  ],
 };
 
 const PITCH_HISTORY_LEN = 12;

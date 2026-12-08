@@ -1,5 +1,10 @@
 import type { ArchiveCollectionId, PetroglyphArchive, V4CollectionId } from '../audio/petroglyphLib';
-import type { ArchivePlacement } from './archiveViewMorph';
+import type {
+  ArchiveEdgeOverlay,
+  ArchivePlacement,
+  ArchiveSceneOverlay,
+} from './archiveViewMorph';
+import { silhouetteDescriptor, silhouetteDistance } from './archiveMorphology';
 import {
   COUNTERWEIGHT_ANALYSIS,
   COUNTERWEIGHT_CURATED_WALKS,
@@ -24,6 +29,12 @@ export type CounterweightShape =
   | 'pedestal'
   | 'soaring_crown'
   | 'sanctuary'
+  | 'sanctuary_mural'
+  | 'solar_river'
+  | 'vortex_plume'
+  | 'lineage_spire'
+  | 'geodesic_constellation'
+  | 'hollow_rosette'
   | 'void';
 
 export interface CounterweightCue {
@@ -46,6 +57,8 @@ interface Pose {
   shade: 255;
   voice: number; // 0: sub/animals, 1: bass/new_global, 2: harmony/ships, 3: voice/humans, 4: perc/symbols, 5: highMelodic/highlight, 6: air/cross_corpus
   collection: V4CollectionId;
+  hollow?: boolean;
+  hollowWeight?: number;
 }
 
 export interface CounterweightEventFrame {
@@ -62,7 +75,7 @@ export interface CounterweightForm extends Pose {
 }
 
 /**
- * 101-cue through-composed 5-Act architectural cinema score directed directly
+ * 104-cue through-composed 5-Act architectural cinema score directed directly
  * against the 50 Hz 7-stem + stereo-pan analysis of `Mosseveien — Counterweight`
  * (268.04s, 100 BPM, D Minor).
  *
@@ -81,7 +94,7 @@ export const COUNTERWEIGHT_CUES: readonly CounterweightCue[] = [
   { at: 12.0, label: 'Act I · Left Antiphony Slam', shape: 'cantilever_left', count: 6, blend: 0.5, lean: -1, register: 0 },
   { at: 15.8, label: 'Act I · Dialogue Across Void', shape: 'antiphony', count: 6, blend: 1.4, lean: -1, register: 0 },
   { at: 18.75, label: 'Act I · Caesura Valley', shape: 'monolith', count: 1, blend: 0.8, lean: -1, register: 0 },
-  { at: 20.8, label: 'Act I · Totem Awakening', shape: 'pillar', count: 5, blend: 1.4, lean: -1, register: 0 },
+  { at: 20.8, label: 'Act I · Totem Lineage Spire', shape: 'lineage_spire', count: 16, blend: 1.4, lean: -1, register: 0 },
   { at: 23.6, label: 'Act I · Receding Left Frieze', shape: 'frieze', count: 5, blend: 1.2, lean: -1, register: -1 },
   { at: 25.5, label: 'Act I · Fading Horizon Echo', shape: 'whisper_horizon', count: 2, blend: 1.0, lean: -1, register: -1 },
   { at: 27.5, label: 'Act I · Breath Blackout', shape: 'void', count: 0, blend: 0 },
@@ -92,7 +105,7 @@ export const COUNTERWEIGHT_CUES: readonly CounterweightCue[] = [
   { at: 31.5, label: 'Act II · Right Suspended Vessel', shape: 'cantilever_right', count: 5, blend: 0.8, lean: 1, register: 1 },
   { at: 33.5, label: 'Act II · Sub-Bass Drop II — Pedestal', shape: 'pedestal', count: 7, blend: 0.5, lean: -1, register: -1 },
   { at: 36.2, label: 'Act II · Soaring Horn Crest I', shape: 'soaring_crown', count: 7, blend: 0.9, lean: 1, register: 1 },
-  { at: 39.5, label: 'Act II · Solo Horn — Left Frieze', shape: 'frieze', count: 7, blend: 1.4, lean: -1, register: 0 },
+  { at: 39.5, label: 'Act II · Solo Horn — Solar River', shape: 'solar_river', count: 18, blend: 1.4, lean: -1, register: 0 },
   { at: 43.0, label: 'Act II · Right Stereo Cantilever', shape: 'cantilever_right', count: 6, blend: 1.0, lean: 1, register: 0 },
   { at: 45.0, label: 'Act II · Counterweight Equilibrium', shape: 'counterweight', count: 7, blend: 1.5, lean: 0, register: 0 },
   { at: 48.0, label: 'Act II · Soaring Voice Crest II', shape: 'soaring_crown', count: 9, blend: 1.1, lean: 1, register: 1 },
@@ -122,13 +135,13 @@ export const COUNTERWEIGHT_CUES: readonly CounterweightCue[] = [
   { at: 105.0, label: 'Act III · Stereo Handclap Ping-Pong', shape: 'antiphony', count: 8, blend: 0.4, lean: 1, register: 0 },
   { at: 106.75, label: 'Act III · Percussion Micro-Blackout', shape: 'void', count: 0, blend: 0 },
   { at: 107.25, label: 'Act III · Micro-Blackout Rebound', shape: 'striae', count: 9, blend: 0, lean: -1, register: 0 },
-  { at: 109.5, label: 'Act III · Acoustic Antiphony', shape: 'antiphony', count: 10, blend: 0.8, lean: 1, register: 0 },
+  { at: 108.2, label: 'Act III · Suspended Hollow Chamber', shape: 'hollow_rosette', count: 20, blend: 0.7, lean: 1, register: 0 },
   { at: 112.0, label: 'Act III · Percussion Striae II', shape: 'striae', count: 17, blend: 1.0, lean: 0, register: 0 },
   { at: 113.5, label: 'Act III · Floor Tom Tectonic Drop', shape: 'pedestal', count: 7, blend: 0.5, lean: -1, register: -1 },
   { at: 116.0, label: 'Act III · Syncopated Pillar', shape: 'pillar', count: 7, blend: 1.0, lean: 1, register: 0 },
   { at: 119.0, label: 'Act III · Full Percussion Rails', shape: 'striae', count: 17, blend: 1.1, lean: 0, register: 0 },
   { at: 122.25, label: 'Act III · Air & Shimmer Lift', shape: 'soaring_crown', count: 5, blend: 1.0, lean: 1, register: 1 },
-  { at: 124.0, label: 'Act III · Midpoint Whisper Horizon', shape: 'whisper_horizon', count: 5, blend: 1.4, lean: 1, register: -1 },
+  { at: 123.5, label: 'Act III · Midpoint Geodesic Whisper', shape: 'geodesic_constellation', count: 17, blend: 1.3, lean: 1, register: 0 },
   { at: 126.0, label: 'Act III · Echoing Frieze Valley', shape: 'frieze', count: 5, blend: 1.2, lean: 0, register: -1 },
   { at: 128.5, label: 'Act III · Golden-Ratio Stillness', shape: 'monolith', count: 1, blend: 1.2, lean: 0, register: 0 },
 
@@ -138,23 +151,24 @@ export const COUNTERWEIGHT_CUES: readonly CounterweightCue[] = [
   { at: 135.5, label: 'Act IV · Awakening Diptych', shape: 'diptych', count: 2, blend: 0.7, lean: 1, register: 0 },
   { at: 138.5, label: 'Act IV · Left Answering Cantilever', shape: 'cantilever_left', count: 5, blend: 0.7, lean: -1, register: 0 },
   { at: 140.0, label: 'Act IV · Sub-Bass Drop VI — Pedestal', shape: 'pedestal', count: 7, blend: 0.4, lean: 0, register: -1 },
-  { at: 143.0, label: 'Act IV · Right High-Melodic Crest', shape: 'soaring_crown', count: 7, blend: 0.9, lean: 1, register: 1 },
+  { at: 141.2, label: 'Act IV · Ascending Lineage Spire', shape: 'lineage_spire', count: 16, blend: 0.7, lean: 1, register: 1 },
+  { at: 143.0, label: 'Act IV · Right High-Melodic Solar River', shape: 'solar_river', count: 18, blend: 0.9, lean: 1, register: 1 },
   { at: 146.0, label: 'Act IV · Left Counter-Phrase', shape: 'cantilever_left', count: 5, blend: 0.9, lean: -1, register: 0 },
   { at: 148.0, label: 'Act IV · Gathering Cathedral', shape: 'cathedral', count: 22, blend: 1.4, lean: 1, register: 0 },
   { at: 150.5, label: 'Act IV · Ceremonial Sanctuary', shape: 'sanctuary', count: 13, blend: 1.2, lean: 0, register: 0 },
   { at: 152.5, label: 'Act IV · Right Whispered Arc', shape: 'cantilever_right', count: 5, blend: 0.9, lean: 1, register: 1 },
   { at: 154.5, label: 'Act IV · Left Shadow Before Drop', shape: 'cantilever_left', count: 4, blend: 0.6, lean: -1, register: -1 },
   { at: 155.8, label: 'Act IV · Sub-Bass Tectonic Pedestal', shape: 'pedestal', count: 9, blend: 0, lean: 0, register: -1 },
-  { at: 159.8, label: 'Act IV · Right Soprano Ascent', shape: 'soaring_crown', count: 9, blend: 0.8, lean: 1, register: 1 },
+  { at: 159.8, label: 'Act IV · Right Soprano Vortex & Plume', shape: 'vortex_plume', count: 24, blend: 0.8, lean: 1, register: 1 },
   { at: 161.2, label: 'Act IV · Grand Climax — Rosettes', shape: 'rosettes', count: 37, blend: 1.0, lean: 1, register: 1 },
   { at: 164.0, label: 'Act IV · Soprano Peak — Crown', shape: 'soaring_crown', count: 11, blend: 0.8, lean: 1, register: 1 },
   { at: 166.5, label: 'Act IV · Ceremonial Tapestry III', shape: 'tapestry', count: 29, blend: 1.3, lean: 1, register: 0 },
-  { at: 170.25, label: 'Act IV · Left Breath Before Abyss', shape: 'cantilever_left', count: 3, blend: 0.7, lean: -1, register: -1 },
+  { at: 170.0, label: 'Act IV · Suspended Hollow Chamber', shape: 'hollow_rosette', count: 20, blend: 0.7, lean: -1, register: -1 },
   { at: 171.8, label: 'Act IV · Sub-Bass Cut — Pedestal', shape: 'pedestal', count: 7, blend: 0.4, lean: 0, register: -1 },
   { at: 174.5, label: 'Act IV · Right Drifting Frieze', shape: 'frieze', count: 5, blend: 1.2, lean: 1, register: 0 },
   { at: 178.8, label: 'Act IV · Sub-Bass Twilight Drop', shape: 'pedestal', count: 5, blend: 0.6, lean: 1, register: -1 },
   { at: 181.25, label: 'Act IV · Micro-Blackout', shape: 'void', count: 0, blend: 0 },
-  { at: 182.0, label: 'Act IV · Ghostly Pillar', shape: 'pillar', count: 3, blend: 1.0, lean: 1, register: 0 },
+  { at: 182.0, label: 'Act IV · Binaural Ghost Constellation', shape: 'geodesic_constellation', count: 17, blend: 1.0, lean: 1, register: 0 },
   { at: 184.0, label: 'Act IV · Fading Right Horizon', shape: 'whisper_horizon', count: 4, blend: 1.1, lean: 1, register: 0 },
   { at: 186.25, label: 'Act IV · Last Whisper Before Void', shape: 'monolith', count: 1, blend: 1.3, lean: 0, register: -1 },
   { at: 190.25, label: 'Act IV · The Great Blackout', shape: 'void', count: 0, blend: 0 },
@@ -162,19 +176,20 @@ export const COUNTERWEIGHT_CUES: readonly CounterweightCue[] = [
   // ACT V — Rebirth, Apotheosis, Cliff-Edge & Farewell (193.00s .. 268.04s)
   { at: 193.0, label: 'Act V · Final Act Rebirth — Pedestal', shape: 'pedestal', count: 5, blend: 0, lean: 0, register: -1 },
   { at: 194.25, label: 'Act V · Rebirth Diptych', shape: 'diptych', count: 2, blend: 0.4, lean: 0, register: 0 },
-  { at: 196.25, label: 'Act V · Rebuilding Counterweight', shape: 'counterweight', count: 9, blend: 1.4, lean: -1, register: 0 },
+  { at: 196.0, label: 'Act V · Rebuilding Lineage Spire', shape: 'lineage_spire', count: 16, blend: 1.4, lean: -1, register: 0 },
   { at: 199.75, label: 'Act V · Final Tapestry', shape: 'tapestry', count: 25, blend: 1.5, lean: -1, register: 0 },
-  { at: 202.5, label: 'Act V · Right Shimmering Cantilever', shape: 'cantilever_right', count: 6, blend: 0.9, lean: 1, register: 1 },
+  { at: 201.5, label: 'Act V · Right Shimmering Solar River', shape: 'solar_river', count: 18, blend: 0.9, lean: 1, register: 1 },
   { at: 204.25, label: 'Act V · Sanctuary Gathering', shape: 'sanctuary', count: 13, blend: 1.2, lean: 0, register: 0 },
   { at: 209.85, label: 'Act V · Tectonic Sub Apotheosis', shape: 'pedestal', count: 9, blend: 0.4, lean: 1, register: -1 },
   { at: 211.2, label: 'Act V · Soaring Apotheosis Crest', shape: 'soaring_crown', count: 11, blend: 0.8, lean: 0, register: 1 },
   { at: 213.5, label: 'Act V · Apotheosis I — Cathedral', shape: 'cathedral', count: 32, blend: 1.1, lean: 0, register: 0 },
-  { at: 217.0, label: 'Act V · Soprano Apotheosis Crown', shape: 'soaring_crown', count: 11, blend: 0.8, lean: 1, register: 1 },
+  { at: 217.0, label: 'Act V · Soprano Vortex & Plume', shape: 'vortex_plume', count: 24, blend: 0.8, lean: 1, register: 1 },
   { at: 220.5, label: 'Act V · Apotheosis II — Pantheon', shape: 'rosettes', count: 41, blend: 1.4, lean: 0, register: 0 },
-  { at: 226.0, label: 'Act V · Full Ensemble Sanctuary', shape: 'sanctuary', count: 13, blend: 1.2, lean: 0, register: 0 },
+  { at: 227.0, label: 'Act V · Pre-Tableau Geodesic Constellation', shape: 'geodesic_constellation', count: 17, blend: 1.2, lean: 0, register: 0 },
   { at: 231.8, label: 'Act V · Supreme Soaring Crest', shape: 'soaring_crown', count: 11, blend: 0.9, lean: 1, register: 1 },
   { at: 234.75, label: 'Act V · Supreme Cathedral Convergence', shape: 'cathedral', count: 35, blend: 0.9, lean: 0, register: 0 },
   { at: 237.0, label: 'Act V · Supreme Peak — Archival Tableau', shape: 'tableau', count: 42, blend: 0.8, lean: 1, register: 0 },
+  { at: 238.5, label: 'Act V · Supreme Peak — Sanctuary Mural', shape: 'sanctuary_mural', count: 44, blend: 0.8, lean: 1, register: 0 },
   { at: 242.0, label: 'Act V · Cliff-Edge Cut', shape: 'monolith', count: 1, blend: 0, lean: 1, register: 0 },
   { at: 244.6, label: 'Act V · Epilogue — Left Soaring Echo', shape: 'soaring_crown', count: 5, blend: 1.2, lean: -1, register: 1 },
   { at: 247.5, label: 'Act V · Epilogue — Counterweight', shape: 'counterweight', count: 5, blend: 1.4, lean: -1, register: 0 },
@@ -283,11 +298,44 @@ export function getCounterweightEvent(t: number): CounterweightEventFrame {
   return COUNTERWEIGHT_FRAMES[Math.max(0, lo - 1)];
 }
 
+type EdgeSpec = {
+  fromIdx: number;
+  toIdx: number;
+  rgb: string;
+  alpha: number;
+  width: number;
+  dashed?: boolean;
+  measureDistance?: boolean;
+};
+
+interface LayoutWithTopology {
+  nodes: Pose[];
+  edges: EdgeSpec[];
+}
+
+function hasClearance(
+  nodes: readonly Pose[],
+  x: number,
+  y: number,
+  size: number,
+  w: number,
+  h: number,
+  factor = 0.46
+): boolean {
+  const pad = size * 0.54;
+  if (x < pad || x > w - pad || y < pad || y > h - pad) return false;
+  for (let i = 0; i < nodes.length; i++) {
+    const b = nodes[i];
+    if (Math.hypot(x - b.x, y - b.y) < (size + b.size) * factor) return false;
+  }
+  return true;
+}
+
 /**
  * Generates strictly upright (`rot = 0`), generously spaced, museum-grade architectural layouts
  * tailored to both widescreen cinema (`16:9`) and vertical OLED (`9:19`).
  */
-function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
+function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTopology {
   const d = Math.min(w, h);
   const cx = w * 0.5;
   const cy = h * 0.5;
@@ -295,6 +343,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
   const lean = cue.lean ?? 0;
   const reg = cue.register ?? 0;
   const nodes: Pose[] = [];
+  const edges: EdgeSpec[] = [];
 
   const add = (
     x: number,
@@ -302,9 +351,10 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
     size: number,
     voice: number,
     collection: V4CollectionId,
-    flip = false
+    flip = false,
+    hollow = false,
+    hollowWeight?: number
   ) => {
-    // Enforce crisp minimum legibility floor so carvings NEVER turn into tiny unreadable pixel dust!
     const safeSize = Math.max(d * 0.068, size);
     const pad = safeSize * 0.55;
     nodes.push({
@@ -317,10 +367,11 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       shade: 255,
       voice: ((voice % 7) + 7) % 7,
       collection,
+      ...(hollow ? { hollow: true, hollowWeight: hollowWeight ?? 1.2 } : {}),
     });
   };
 
-  if (cue.shape === 'void' || cue.count === 0) return nodes;
+  if (cue.shape === 'void' || cue.count === 0) return { nodes, edges };
 
   if (cue.shape === 'monolith') {
     const heroSz = d * (portrait ? 0.34 : 0.32);
@@ -336,7 +387,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx - dx, cy, sideSz, 2, 'ships', false);
       add(cx + dx, cy, sideSz, 2, 'ships', true);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'whisper_horizon') {
@@ -361,7 +412,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
         lean > 0 || i > (n - 1) / 2
       );
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'cantilever_left' || cue.shape === 'cantilever_right') {
@@ -370,7 +421,6 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
     const oppX = cx - side * w * (portrait ? 0.27 : 0.33);
     const regY = -reg * h * 0.07;
 
-    // Weighted primary monolith
     const heroSz = d * (portrait ? 0.22 : 0.24);
     add(
       anchorX,
@@ -381,11 +431,9 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       side > 0
     );
 
-    // Distant lightweight opposite counterweight across black canyon
     const oppSz = d * (portrait ? 0.12 : 0.13);
     add(oppX, cy - regY * 0.8, oppSz, 2, 'ships', side < 0);
 
-    // Vertical companions on weighted side
     const wingSz = d * (portrait ? 0.13 : 0.14);
     if (cue.count >= 3) {
       add(anchorX, cy - h * (portrait ? 0.26 : 0.27), wingSz, 6, 'symbols', side > 0);
@@ -400,11 +448,10 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
     if (cue.count >= 6) {
       add(oppX, cy - h * 0.24, d * 0.105, 5, 'entire_corpus_highlight', side < 0);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'pedestal') {
-    // Sub-bass tectonic drop architecture: cohesive 2-tier stepped stone plinth supporting elevated hero figure
     const heroX = cx + lean * w * (portrait ? 0.05 : 0.08);
     const heroSz = d * (portrait ? 0.25 : 0.27);
     add(heroX, h * 0.40, heroSz, 3, 'humans', lean > 0);
@@ -435,11 +482,10 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx - stepDx, h * 0.59, stepSz, 2, 'ships', false);
       add(cx + stepDx, h * 0.59, stepSz, 2, 'ships', true);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'soaring_crown') {
-    // High-register soprano/horn vaulted crown with crisp stereo lean counterweight
     const archCount = portrait
       ? Math.min(5, Math.max(3, cue.count - 2))
       : Math.min(7, Math.max(5, cue.count - 2));
@@ -463,7 +509,6 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(px, py, baseSz * (isApex ? 1.24 : 0.96), voice, col, lean > 0 || u > 0);
     }
 
-    // Grounded counter-fulcrum in opposite hemisphere
     const fulcrumX = cx - lean * w * (portrait ? 0.18 : 0.24);
     add(fulcrumX, h * 0.76, d * (portrait ? 0.19 : 0.20), 3, 'humans', lean > 0);
 
@@ -473,11 +518,10 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(counterX, h * 0.54, d * 0.115, 2, 'ships', false);
       add(wingX, h * 0.68, d * 0.12, 2, 'ships', true);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'sanctuary') {
-    // Serene spacious 5-voice architectural alcove
     add(cx, h * 0.16, d * (portrait ? 0.125 : 0.13), 6, 'symbols', false);
     add(cx, cy, d * (portrait ? 0.22 : 0.24), 3, 'humans', false);
     add(cx, h * 0.84, d * (portrait ? 0.13 : 0.14), 0, 'animals', false);
@@ -497,7 +541,384 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx - outerDx, cy + h * 0.33, outerSz, 1, 'new_global', false);
       add(cx + outerDx, cy + h * 0.33, outerSz, 1, 'new_global', true);
     }
-    return nodes;
+    return { nodes, edges };
+  }
+
+  if (cue.shape === 'sanctuary_mural') {
+    // Central Hero inside a strict circular #000000 negative-space halo (r >= 0.21*d clear moat),
+    // encircled by halo guardians and a symmetric full-frame zero-overlap Tanum rock wall!
+    const heroX = cx;
+    const heroY = portrait ? h * 0.46 : h * 0.48;
+    const heroSz = d * 0.23;
+    add(heroX, heroY, heroSz, 5, 'entire_corpus_highlight', false);
+
+    const haloR = d * 0.292;
+    const guardCount = portrait ? 10 : 14;
+    const guardSz = d * 0.072;
+    for (let k = 0; k < guardCount; k++) {
+      const a = -Math.PI * 0.5 + (k / guardCount) * TAU;
+      const gx = heroX + Math.cos(a) * haloR;
+      const gy = heroY + Math.sin(a) * haloR;
+      if (hasClearance(nodes, gx, gy, guardSz, w, h, 0.45)) {
+        add(gx, gy, guardSz, k % 2 === 0 ? 3 : 6, k % 2 === 0 ? 'humans' : 'symbols', Math.cos(a) > 0);
+      }
+    }
+
+    const cols = portrait ? 5 : 9;
+    const rows = portrait ? 8 : 6;
+    const wallCap = portrait ? 44 : 54;
+    const wallCols: V4CollectionId[] = [
+      'ships',
+      'animals',
+      'humans',
+      'symbols',
+      'new_global',
+      'cross_corpus_matches',
+    ];
+    const wallVoices = [2, 0, 3, 4, 1, 6];
+    const padX = w * 0.065;
+    const padY = h * 0.075;
+    const cellW = (w - padX * 2) / cols;
+    const cellH = (h - padY * 2) / rows;
+    const minHeroClear = d * 0.365;
+
+    for (let r = 0; r < rows && nodes.length < wallCap; r++) {
+      for (let c = 0; c < cols && nodes.length < wallCap; c++) {
+        const stagger = r % 2 === 1 ? cellW * 0.22 : -cellW * 0.14;
+        const px = padX + (c + 0.5) * cellW + stagger * 0.5;
+        const py = padY + (r + 0.5) * cellH + ((c % 2) - 0.5) * cellH * 0.16;
+        if (Math.hypot(px - heroX, py - heroY) < minHeroClear) continue;
+        const idx = (r * cols + c) % wallCols.length;
+        const col = wallCols[idx];
+        const sz = col === 'ships' ? d * 0.092 : d * (0.072 + ((r + c) % 3) * 0.008);
+        if (hasClearance(nodes, px, py, sz, w, h, 0.48)) {
+          add(px, py, sz, wallVoices[idx], col, c >= cols / 2);
+        }
+      }
+    }
+    return { nodes, edges };
+  }
+
+  if (cue.shape === 'solar_river') {
+    // Diagonal S-curve of solar wheels + central longship surfing the lower bend,
+    // preserving vast untouched #000000 void in upper-left and lower-right corners.
+    const curvePt = (u: number) => ({
+      x: w * (0.14 + 0.72 * u + 0.065 * Math.sin(u * TAU)),
+      y: h * (0.86 - 0.72 * u + 0.045 * Math.sin(u * TAU)),
+    });
+
+    // Large centerpiece longship at lower-left bend
+    const shipP = curvePt(0.18);
+    add(shipP.x + w * 0.03, shipP.y + h * 0.02, d * (portrait ? 0.19 : 0.20), 2, 'ships', false);
+
+    // 7 graduated solar wheels along diagonal spine
+    const wheelU = [0.34, 0.46, 0.58, 0.69, 0.79, 0.88, 0.96];
+    for (let i = 0; i < wheelU.length; i++) {
+      const u = wheelU[i];
+      const p = curvePt(u);
+      const sz = d * (0.135 - i * 0.0095);
+      if (hasClearance(nodes, p.x, p.y, sz, w, h, 0.46)) {
+        add(p.x, p.y, sz, i < 3 ? 5 : 6, i % 2 === 0 ? 'symbols' : 'entire_corpus_highlight', false);
+      }
+    }
+
+    // Flanking animals & humans along riverbanks (never entering upper-left or lower-right void!)
+    const bankOffsets: Array<{ u: number; nx: number; ny: number; col: V4CollectionId; voice: number; sz: number }> = [
+      { u: 0.10, nx: -0.05, ny: -0.11, col: 'animals', voice: 0, sz: 0.105 },
+      { u: 0.28, nx: -0.14, ny: -0.08, col: 'humans', voice: 3, sz: 0.095 },
+      { u: 0.36, nx: 0.12, ny: 0.11, col: 'animals', voice: 1, sz: 0.095 },
+      { u: 0.50, nx: -0.13, ny: -0.10, col: 'animals', voice: 0, sz: 0.09 },
+      { u: 0.56, nx: 0.13, ny: 0.09, col: 'humans', voice: 3, sz: 0.088 },
+      { u: 0.72, nx: -0.12, ny: -0.08, col: 'humans', voice: 3, sz: 0.082 },
+      { u: 0.76, nx: 0.12, ny: 0.08, col: 'animals', voice: 0, sz: 0.082 },
+      { u: 0.86, nx: -0.10, ny: -0.06, col: 'symbols', voice: 6, sz: 0.076 },
+      { u: 0.92, nx: 0.08, ny: 0.09, col: 'humans', voice: 5, sz: 0.075 },
+    ];
+    for (const b of bankOffsets) {
+      const p = curvePt(b.u);
+      const bx = p.x + b.nx * w * (portrait ? 1.1 : 0.85);
+      const by = p.y + b.ny * h * (portrait ? 0.75 : 0.95);
+      // Guard upper-left and lower-right pure void corners
+      if (bx < w * 0.36 && by < h * 0.34) continue;
+      if (bx > w * 0.64 && by > h * 0.66) continue;
+      const sz = d * b.sz;
+      if (hasClearance(nodes, bx, by, sz, w, h, 0.46)) {
+        add(bx, by, sz, b.voice, b.col, b.nx > 0);
+      }
+    }
+    return { nodes, edges };
+  }
+
+  if (cue.shape === 'vortex_plume') {
+    // Upright concentric spiral sanctuary in lower-left/center erupting into a 1-o'clock comet plume,
+    // leaving upper-left pure #000000 void!
+    const vx = portrait ? w * 0.42 : w * 0.35;
+    const vy = portrait ? h * 0.67 : h * 0.62;
+
+    // Eye core
+    add(vx, vy, d * 0.088, 6, 'symbols', false);
+
+    // Inner ring
+    const r1 = d * 0.125;
+    const n1 = 5;
+    for (let i = 0; i < n1; i++) {
+      const a = -Math.PI * 0.35 + (i / n1) * TAU;
+      const px = vx + Math.cos(a) * r1;
+      const py = vy + Math.sin(a) * r1;
+      const sz = d * 0.072;
+      if (hasClearance(nodes, px, py, sz, w, h, 0.45)) {
+        add(px, py, sz, i % 2 === 0 ? 0 : 6, i % 2 === 0 ? 'animals' : 'symbols', Math.cos(a) > 0);
+      }
+    }
+
+    // Outer sanctuary ring (warriors + bottom rim longships)
+    const r2 = d * 0.255;
+    const n2 = portrait ? 8 : 10;
+    for (let i = 0; i < n2; i++) {
+      const a = -Math.PI * 0.25 + (i / n2) * TAU;
+      const px = vx + Math.cos(a) * r2;
+      const py = vy + Math.sin(a) * r2;
+      if (px < w * 0.34 && py < h * 0.34) continue;
+      const isBottomShip = Math.sin(a) > 0.55;
+      const sz = d * (isBottomShip ? 0.095 : 0.08);
+      if (hasClearance(nodes, px, py, sz, w, h, 0.45)) {
+        add(px, py, sz, isBottomShip ? 2 : 3, isBottomShip ? 'ships' : 'humans', Math.cos(a) > 0);
+      }
+    }
+
+    // Ascending 1-o'clock soprano comet plume
+    const plumeSteps = portrait ? 7 : 8;
+    const startX = vx + d * 0.18;
+    const startY = vy - d * 0.18;
+    const endX = w * 0.87;
+    const endY = h * 0.10;
+    for (let i = 0; i < plumeSteps; i++) {
+      const u = i / Math.max(1, plumeSteps - 1);
+      const px = startX + (endX - startX) * u + Math.sin(u * Math.PI) * w * 0.04;
+      const py = startY + (endY - startY) * u - Math.sin(u * Math.PI) * h * 0.03;
+      const sz = d * (0.11 - u * 0.036);
+      const col: V4CollectionId = i % 3 === 0 ? 'entire_corpus_highlight' : i % 2 === 0 ? 'humans' : 'symbols';
+      const voice = i % 3 === 0 ? 5 : i % 2 === 0 ? 3 : 6;
+      if (hasClearance(nodes, px, py, sz, w, h, 0.46)) {
+        add(px, py, sz, voice, col, i % 2 === 1);
+      }
+    }
+    return { nodes, edges };
+  }
+
+  if (cue.shape === 'lineage_spire') {
+    // Monumental foundation vessel -> hero + beasts -> mid vessel + dancers -> branching hub -> zig-zag spire!
+    // Indices 0..15 mapped explicitly for crisp genealogical edge wiring.
+    const shipSz = d * (portrait ? 0.20 : 0.18);
+    add(cx, h * 0.885, shipSz, 2, 'ships', false); // 0: foundation ship
+
+    const t1Y = h * 0.715;
+    const t1Dx = portrait ? w * 0.28 : Math.min(w * 0.18, d * 0.26);
+    add(cx, t1Y, d * 0.15, 3, 'humans', false); // 1: tier 1 hero
+    add(cx - t1Dx, t1Y, d * 0.125, 0, 'animals', false); // 2: tier 1 left animal
+    add(cx + t1Dx, t1Y, d * 0.125, 0, 'animals', true); // 3: tier 1 right animal
+
+    const t2Y = h * 0.55;
+    const t2Dx = portrait ? w * 0.25 : Math.min(w * 0.16, d * 0.22);
+    add(cx, t2Y, d * 0.125, 2, 'ships', false); // 4: tier 2 mid ship
+    add(cx - t2Dx, t2Y, d * 0.098, 3, 'humans', false); // 5: tier 2 left figure
+    add(cx + t2Dx, t2Y, d * 0.098, 0, 'animals', true); // 6: tier 2 right beast
+
+    const t3Y = h * 0.405;
+    const t3Dx = portrait ? w * 0.22 : Math.min(w * 0.13, d * 0.18);
+    add(cx, t3Y, d * 0.12, 5, 'entire_corpus_highlight', false); // 7: branching hub
+    add(cx - t3Dx, t3Y, d * 0.085, 4, 'cross_corpus_matches', false); // 8: left hybrid
+    add(cx + t3Dx, t3Y, d * 0.085, 4, 'cross_corpus_matches', true); // 9: right hybrid
+
+    // Zig-zag ascending spire (indices 10..15)
+    const spireCount = 6;
+    for (let i = 0; i < spireCount; i++) {
+      const u = i / (spireCount - 1);
+      const side = i % 2 === 0 ? -1 : 1;
+      const sx = cx + side * (w * (portrait ? 0.13 : 0.09) * (1 - u * 0.68));
+      const sy = h * (0.29 - u * 0.21);
+      const ssz = d * (0.086 - u * 0.016);
+      const col: V4CollectionId = i % 3 === 0 ? 'entire_corpus_highlight' : i % 2 === 0 ? 'symbols' : 'humans';
+      const voice = i % 3 === 0 ? 5 : i % 2 === 0 ? 6 : 3;
+      add(sx, sy, ssz, voice, col, side > 0);
+    }
+
+    const whiteEdge = (a: number, b: number) =>
+      edges.push({ fromIdx: a, toIdx: b, rgb: '255,255,255', alpha: 0.78, width: 1.05 });
+
+    whiteEdge(0, 1);
+    whiteEdge(1, 2);
+    whiteEdge(1, 3);
+    whiteEdge(1, 4);
+    whiteEdge(2, 5);
+    whiteEdge(3, 6);
+    whiteEdge(4, 5);
+    whiteEdge(4, 6);
+    whiteEdge(4, 7);
+    whiteEdge(5, 7);
+    whiteEdge(6, 7);
+    whiteEdge(7, 8);
+    whiteEdge(7, 9);
+    whiteEdge(7, 10);
+    for (let i = 10; i < 10 + spireCount - 1; i++) {
+      whiteEdge(i, i + 1);
+    }
+    return { nodes, edges };
+  }
+
+  if (cue.shape === 'geodesic_constellation') {
+    // 5 spacious island clusters with Prim MST measured-distance edges + dashed crimson cross-cluster links
+    const specs: Array<{ x: number; y: number; sz: number; col: V4CollectionId; voice: number; cluster: number }> = portrait
+      ? [
+          // Cluster 0: Upper-left humans
+          { x: 0.20, y: 0.26, sz: 0.095, col: 'humans', voice: 3, cluster: 0 },
+          { x: 0.14, y: 0.40, sz: 0.082, col: 'humans', voice: 3, cluster: 0 },
+          { x: 0.28, y: 0.41, sz: 0.088, col: 'humans', voice: 3, cluster: 0 },
+          // Cluster 1: Center-left animals
+          { x: 0.46, y: 0.30, sz: 0.092, col: 'animals', voice: 0, cluster: 1 },
+          { x: 0.38, y: 0.18, sz: 0.080, col: 'animals', voice: 0, cluster: 1 },
+          // Cluster 2: Center ships
+          { x: 0.56, y: 0.50, sz: 0.115, col: 'ships', voice: 2, cluster: 2 },
+          { x: 0.78, y: 0.47, sz: 0.098, col: 'ships', voice: 2, cluster: 2 },
+          { x: 0.64, y: 0.63, sz: 0.092, col: 'ships', voice: 2, cluster: 2 },
+          // Cluster 3: Upper-right symbols
+          { x: 0.76, y: 0.14, sz: 0.092, col: 'symbols', voice: 6, cluster: 3 },
+          { x: 0.86, y: 0.27, sz: 0.082, col: 'entire_corpus_highlight', voice: 5, cluster: 3 },
+          { x: 0.65, y: 0.24, sz: 0.082, col: 'symbols', voice: 6, cluster: 3 },
+          // Cluster 4: Lower pendant
+          { x: 0.32, y: 0.64, sz: 0.092, col: 'new_global', voice: 1, cluster: 4 },
+          { x: 0.28, y: 0.78, sz: 0.084, col: 'cross_corpus_matches', voice: 4, cluster: 4 },
+          { x: 0.44, y: 0.89, sz: 0.082, col: 'new_global', voice: 1, cluster: 4 },
+        ]
+      : [
+          // Cluster 0: Left humans
+          { x: 0.10, y: 0.42, sz: 0.092, col: 'humans', voice: 3, cluster: 0 },
+          { x: 0.18, y: 0.28, sz: 0.082, col: 'humans', voice: 3, cluster: 0 },
+          { x: 0.22, y: 0.48, sz: 0.100, col: 'humans', voice: 3, cluster: 0 },
+          { x: 0.15, y: 0.66, sz: 0.084, col: 'humans', voice: 3, cluster: 0 },
+          // Cluster 1: Center-left animals
+          { x: 0.38, y: 0.24, sz: 0.092, col: 'animals', voice: 0, cluster: 1 },
+          { x: 0.41, y: 0.41, sz: 0.096, col: 'animals', voice: 0, cluster: 1 },
+          { x: 0.34, y: 0.56, sz: 0.086, col: 'animals', voice: 0, cluster: 1 },
+          // Cluster 2: Center ships
+          { x: 0.54, y: 0.48, sz: 0.110, col: 'ships', voice: 2, cluster: 2 },
+          { x: 0.65, y: 0.42, sz: 0.098, col: 'ships', voice: 2, cluster: 2 },
+          { x: 0.60, y: 0.64, sz: 0.092, col: 'ships', voice: 2, cluster: 2 },
+          // Cluster 3: Upper-right symbols
+          { x: 0.78, y: 0.16, sz: 0.092, col: 'symbols', voice: 6, cluster: 3 },
+          { x: 0.89, y: 0.22, sz: 0.084, col: 'entire_corpus_highlight', voice: 5, cluster: 3 },
+          { x: 0.74, y: 0.32, sz: 0.088, col: 'symbols', voice: 6, cluster: 3 },
+          { x: 0.86, y: 0.42, sz: 0.082, col: 'symbols', voice: 6, cluster: 3 },
+          // Cluster 4: Lower pendant
+          { x: 0.36, y: 0.73, sz: 0.090, col: 'new_global', voice: 1, cluster: 4 },
+          { x: 0.36, y: 0.88, sz: 0.082, col: 'cross_corpus_matches', voice: 4, cluster: 4 },
+          { x: 0.52, y: 0.84, sz: 0.084, col: 'new_global', voice: 1, cluster: 4 },
+        ];
+
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      add(sp.x * w, sp.y * h, d * sp.sz, sp.voice, sp.col, sp.x > 0.55);
+    }
+
+    // Prim's MST over spatial coordinates
+    const n = nodes.length;
+    const inTree = new Array<boolean>(n).fill(false);
+    inTree[0] = true;
+    const mstSet = new Set<string>();
+    for (let step = 0; step < n - 1; step++) {
+      let bestU = -1;
+      let bestV = -1;
+      let bestD = Infinity;
+      for (let u = 0; u < n; u++) {
+        if (!inTree[u]) continue;
+        for (let v = 0; v < n; v++) {
+          if (inTree[v]) continue;
+          const dd = Math.hypot(nodes[u].x - nodes[v].x, nodes[u].y - nodes[v].y);
+          if (dd < bestD) {
+            bestD = dd;
+            bestU = u;
+            bestV = v;
+          }
+        }
+      }
+      if (bestU >= 0 && bestV >= 0) {
+        inTree[bestV] = true;
+        const a = Math.min(bestU, bestV);
+        const b = Math.max(bestU, bestV);
+        mstSet.add(`${a}:${b}`);
+        edges.push({
+          fromIdx: bestU,
+          toIdx: bestV,
+          rgb: '224,228,234',
+          alpha: 0.84,
+          width: 1.55,
+          measureDistance: true,
+        });
+      }
+    }
+
+    // Subtle dashed crimson cross-cluster triangulation links
+    const candidates: Array<{ u: number; v: number; d: number }> = [];
+    for (let u = 0; u < n; u++) {
+      for (let v = u + 1; v < n; v++) {
+        if (specs[u].cluster === specs[v].cluster) continue;
+        if (mstSet.has(`${u}:${v}`)) continue;
+        const dd = Math.hypot(nodes[u].x - nodes[v].x, nodes[u].y - nodes[v].y);
+        if (dd >= d * 0.18 && dd <= d * 0.55) {
+          candidates.push({ u, v, d: dd });
+        }
+      }
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    for (let i = 0; i < Math.min(5, candidates.length); i++) {
+      edges.push({
+        fromIdx: candidates[i].u,
+        toIdx: candidates[i].v,
+        rgb: '172,78,74',
+        alpha: 0.48,
+        width: 0.95,
+        dashed: true,
+      });
+    }
+    return { nodes, edges };
+  }
+
+  if (cue.shape === 'hollow_rosette') {
+    // Upright concentric hollow-contour sacred mandala (rot=0, shade=255, hollow=true)
+    const innerCount = 8;
+    const r1 = d * (portrait ? 0.24 : 0.225);
+    const sz1 = d * (portrait ? 0.132 : 0.145);
+    for (let i = 0; i < innerCount; i++) {
+      const a = -Math.PI * 0.5 + (i / innerCount) * TAU;
+      add(
+        cx + Math.cos(a) * r1,
+        cy + Math.sin(a) * r1,
+        sz1,
+        i % 2 === 0 ? 5 : 6,
+        i % 2 === 0 ? 'entire_corpus_highlight' : 'symbols',
+        false,
+        true,
+        1.4
+      );
+    }
+
+    const outerCount = portrait ? 8 : 12;
+    const r2 = d * (portrait ? 0.42 : 0.415);
+    const sz2 = d * (portrait ? 0.082 : 0.086);
+    for (let i = 0; i < outerCount; i++) {
+      const a = -Math.PI * 0.5 + ((i + 0.5) / outerCount) * TAU;
+      add(
+        cx + Math.cos(a) * r2,
+        cy + Math.sin(a) * r2,
+        sz2,
+        i % 2 === 0 ? 4 : 6,
+        i % 2 === 0 ? 'cross_corpus_matches' : 'symbols',
+        false,
+        true,
+        0.95
+      );
+    }
+    return { nodes, edges };
   }
 
   if (cue.shape === 'diptych') {
@@ -511,7 +932,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx - dx, cy, sz, 3, 'humans', false);
       add(cx + dx, cy, sz, 3, 'humans', true);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'counterweight') {
@@ -537,7 +958,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx + wingX, h * 0.24, crownSz * 0.95, 5, 'cross_corpus_matches', true);
       add(cx - wingX, h * 0.76, crownSz * 0.95, 1, 'new_global', false);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'pillar') {
@@ -552,7 +973,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       const py = cy - spanH * 0.5 + i * stepY;
       add(anchorX, py, sz * (i === Math.floor(n / 2) ? 1.12 : 1), voices[i % voices.length], cols[i % cols.length], lean > 0);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'frieze') {
@@ -580,7 +1001,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
         add(px, lineY, sz * (center ? 1.18 : 0.96), voices[i % voices.length], cols[i % cols.length], i > n / 2);
       }
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'antiphony') {
@@ -611,7 +1032,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
         add(sx, sy, satSz, isRight ? (j % 2 === 0 ? 5 : 6) : j % 2 === 0 ? 2 : 0, col, isRight);
       }
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'striae') {
@@ -654,7 +1075,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx, h * 0.24, mainSz * 0.88, 6, 'symbols', false);
       add(cx, h * 0.76, mainSz * 0.88, 0, 'animals', false);
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'tapestry') {
@@ -700,7 +1121,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
         add(cx + outerDx, py, colSz * 0.86, voiceB, colB, true);
       }
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'rosettes') {
@@ -778,18 +1199,15 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
         add(sp.x + Math.cos(a) * ringR, sp.y + Math.sin(a) * ringR, satSz, sp.voice, sp.ringCol, false);
       }
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   if (cue.shape === 'cathedral') {
-    // True vertical architectural cathedral: spire apex -> pointed vaulted nave -> flying buttresses -> grounded plinth
-    // Central towering nave spine
     add(cx, h * 0.11, d * (portrait ? 0.115 : 0.12), 6, 'symbols', false);
     add(cx, h * 0.28, d * (portrait ? 0.135 : 0.14), 5, 'entire_corpus_highlight', false);
     add(cx, h * 0.48, d * (portrait ? 0.21 : 0.23), 3, 'humans', false);
     add(cx, h * 0.69, d * (portrait ? 0.135 : 0.14), 2, 'ships', false);
 
-    // Pointed vaulted arch ribs tapering upward toward the spire
     const ribTopDx = portrait ? w * 0.20 : Math.min(w * 0.14, d * 0.22);
     const ribMidDx = portrait ? w * 0.27 : Math.min(w * 0.21, d * 0.32);
     add(cx - ribTopDx, h * 0.23, d * 0.11, 5, 'entire_corpus_highlight', false);
@@ -797,7 +1215,6 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
     add(cx - ribMidDx, h * 0.46, d * (portrait ? 0.13 : 0.14), 3, 'humans', false);
     add(cx + ribMidDx, h * 0.46, d * (portrait ? 0.13 : 0.14), 3, 'humans', true);
 
-    // Sweeping lower flying buttresses (tapering pyramid silhouette)
     const buttressDx = portrait ? w * 0.34 : Math.min(w * 0.32, d * 0.48);
     add(cx - buttressDx, h * 0.65, d * (portrait ? 0.12 : 0.13), 2, 'ships', false);
     add(cx + buttressDx, h * 0.65, d * (portrait ? 0.12 : 0.13), 2, 'ships', true);
@@ -811,7 +1228,6 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       add(cx + innerAltarDx, h * 0.69, d * 0.11, 4, 'symbols', true);
     }
 
-    // Wide grounded stone plinth across base
     const plinthN = portrait ? 5 : cue.count >= 28 ? 7 : 5;
     const spanW = w * (portrait ? 0.80 : 0.84);
     const stepX = spanW / Math.max(1, plinthN - 1);
@@ -827,7 +1243,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
         i > (plinthN - 1) / 2
       );
     }
-    return nodes;
+    return { nodes, edges };
   }
 
   // 'tableau' — Supreme Climactic Museum Wall (42 crisp, generously spaced, bilaterally mirrored carvings)
@@ -862,25 +1278,28 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): Pose[] {
       );
     }
   }
-  return nodes;
+  return { nodes, edges };
 }
 
 let cachedW = 0;
 let cachedH = 0;
 let cachedLayouts: Pose[][] = [];
+let cachedEdges: EdgeSpec[][] = [];
 
 function prepareChoreography(w: number, h: number): void {
   if (w === cachedW && h === cachedH && cachedLayouts.length) return;
   cachedW = w;
   cachedH = h;
   cachedLayouts = [];
+  cachedEdges = [];
 
   for (let ci = 0; ci < COUNTERWEIGHT_CUES.length; ci++) {
-    const next = buildLayout(COUNTERWEIGHT_CUES[ci], w, h);
-    for (let j = 0; j < next.length; j++) {
-      next[j].key = ci * 64 + j;
+    const built = buildLayout(COUNTERWEIGHT_CUES[ci], w, h);
+    for (let j = 0; j < built.nodes.length; j++) {
+      built.nodes[j].key = ci * 64 + j;
     }
-    cachedLayouts.push(next);
+    cachedLayouts.push(built.nodes);
+    cachedEdges.push(built.edges);
   }
 }
 
@@ -942,6 +1361,81 @@ export function counterweightPlacements(
       rot: 0,
       flip: n.flip,
       shade: 255,
+      ...(n.hollow ? { hollow: true, hollowWeight: n.hollowWeight } : {}),
     };
   });
+}
+
+const descriptorCache = new WeakMap<PetroglyphArchive, Map<number, Float32Array>>();
+
+function getArchiveDescriptor(archive: PetroglyphArchive, index: number): Float32Array {
+  let map = descriptorCache.get(archive);
+  if (!map) {
+    map = new Map();
+    descriptorCache.set(archive, map);
+  }
+  const hit = map.get(index);
+  if (hit) return hit;
+  const desc = silhouetteDescriptor(archive.getGlyph(index).contours);
+  map.set(index, desc);
+  return desc;
+}
+
+/**
+ * Returns crisp genealogical / geodesic constellation edge overlays for `lineage_spire`
+ * and `geodesic_constellation` cues, using real measured `silhouetteDistance` labels.
+ */
+export function counterweightOverlays(
+  archive: PetroglyphArchive,
+  t: number,
+  w: number,
+  h: number,
+  layoutStep = NEUTRAL_SEPARATION_STEP,
+  activeCollection: ArchiveCollectionId = 'all'
+): ArchiveSceneOverlay {
+  prepareChoreography(w, h);
+  const frame = getCounterweightEvent(t);
+  const cue = COUNTERWEIGHT_CUES[frame.cue];
+  if (!cue || (cue.shape !== 'lineage_spire' && cue.shape !== 'geodesic_constellation')) {
+    return { edges: [], badges: [] };
+  }
+
+  const specs = cachedEdges[frame.cue] ?? [];
+  const forms = makeCounterweightFrame(t, w, h, layoutStep);
+  const resolvedIndices = new Map<number, number>();
+  const resolveAt = (idx: number) => {
+    let r = resolvedIndices.get(idx);
+    if (r !== undefined) return r;
+    const f = forms[idx];
+    r =
+      activeCollection !== 'all' && typeof archive.resolveInCollection === 'function'
+        ? archive.resolveInCollection(f.index, activeCollection)
+        : f.index;
+    resolvedIndices.set(idx, r);
+    return r;
+  };
+
+  const edges: ArchiveEdgeOverlay[] = [];
+  for (const sp of specs) {
+    const a = forms[sp.fromIdx];
+    const b = forms[sp.toIdx];
+    if (!a || !b) continue;
+    let label: string | undefined;
+    if (sp.measureDistance) {
+      const dA = getArchiveDescriptor(archive, resolveAt(sp.fromIdx));
+      const dB = getArchiveDescriptor(archive, resolveAt(sp.toIdx));
+      label = String(Math.max(4, Math.round(silhouetteDistance(dA, dB) * 100)));
+    }
+    edges.push({
+      fromKey: a.key,
+      toKey: b.key,
+      rgb: sp.rgb,
+      alpha: sp.alpha,
+      width: sp.width,
+      ...(sp.dashed ? { dashed: true } : {}),
+      ...(label !== undefined ? { label } : {}),
+    });
+  }
+
+  return { edges, badges: [] };
 }

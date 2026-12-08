@@ -1,8 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   COUNTERWEIGHT_CUES,
   COUNTERWEIGHT_FRAMES,
+  counterweightOverlays,
+  counterweightPlacements,
   getCounterweightCue,
   getCounterweightEvent,
   makeCounterweightFrame,
@@ -11,10 +15,27 @@ import {
   COUNTERWEIGHT_ANALYSIS,
   COUNTERWEIGHT_CURATED_WALKS,
 } from '../audio/counterweightAnalysis';
+import {
+  createPetroglyphArchive,
+  type RawPetroglyphPayload,
+  type RawV4CollectionsPayload,
+} from '../audio/petroglyphLib';
+
+if (typeof (globalThis as unknown as { Path2D?: unknown }).Path2D === 'undefined') {
+  class MockPath2D {
+    moveTo() {}
+    quadraticCurveTo() {}
+    closePath() {}
+  }
+  (globalThis as unknown as { Path2D: unknown }).Path2D = MockPath2D;
+}
 
 describe('counterweightScore', () => {
   it('defines strictly sorted cues spanning the full 268s work with exact silence blackouts', () => {
-    assert.ok(COUNTERWEIGHT_CUES.length >= 90 && COUNTERWEIGHT_CUES.length <= 105, `expected 90..105 cues, got ${COUNTERWEIGHT_CUES.length}`);
+    assert.ok(
+      COUNTERWEIGHT_CUES.length >= 90 && COUNTERWEIGHT_CUES.length <= 105,
+      `expected 90..105 cues, got ${COUNTERWEIGHT_CUES.length}`
+    );
     assert.equal(COUNTERWEIGHT_CUES[0].at, 0);
     assert.equal(COUNTERWEIGHT_CUES[0].shape, 'monolith');
     assert.equal(COUNTERWEIGHT_CUES[1].shape, 'whisper_horizon');
@@ -165,6 +186,95 @@ describe('counterweightScore', () => {
           }
         }
       }
+    }
+  });
+
+  it('includes all 6 inspiration-counterpart shapes with sanctuary halo clearance and hollow rosettes', () => {
+    const shapes = new Set(COUNTERWEIGHT_CUES.map((c) => c.shape));
+    for (const req of [
+      'sanctuary_mural',
+      'solar_river',
+      'vortex_plume',
+      'lineage_spire',
+      'geodesic_constellation',
+      'hollow_rosette',
+    ] as const) {
+      assert.ok(shapes.has(req), `expected ${req} cue in COUNTERWEIGHT_CUES`);
+    }
+
+    // Sanctuary mural strict dark halo clearance around hero
+    for (const [w, h] of [
+      [1440, 900],
+      [390, 844],
+    ] as const) {
+      const forms = makeCounterweightFrame(238.8, w, h);
+      assert.ok(forms.length >= (w > h ? 38 : 26), `expected rich sanctuary_mural wall on ${w}x${h}`);
+      const hero = forms[0];
+      const minClear = Math.min(w, h) * 0.21;
+      for (let i = 1; i < forms.length; i++) {
+        const dHero = Math.hypot(forms[i].x - hero.x, forms[i].y - hero.y);
+        assert.ok(
+          dHero >= minClear,
+          `sanctuary_mural halo violation on ${w}x${h}: form ${i} at dist ${dHero.toFixed(1)} < ${minClear.toFixed(1)}`
+        );
+      }
+
+      // Hollow rosette keeps hollow: true, rot: 0, shade: 255
+      const hollowForms = makeCounterweightFrame(108.5, w, h);
+      assert.ok(hollowForms.length >= 16);
+      for (const f of hollowForms) {
+        assert.equal(f.hollow, true);
+        assert.equal(f.rot, 0);
+        assert.equal(f.shade, 255);
+      }
+    }
+  });
+
+  it('emits valid counterweightOverlays with live silhouetteDistance labels for lineage_spire and geodesic_constellation', () => {
+    const lib = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'public/lib.json'), 'utf8')
+    ) as RawPetroglyphPayload;
+    const v4 = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'public/v4-collections.json'), 'utf8')
+    ) as RawV4CollectionsPayload;
+    const archive = createPetroglyphArchive(lib, v4);
+
+    for (const [w, h] of [
+      [1440, 900],
+      [390, 844],
+    ] as const) {
+      // lineage_spire (20.8s)
+      const spirePlacements = counterweightPlacements(archive, 21.0, w, h, 12, 'all');
+      const spireKeys = new Set(spirePlacements.map((p) => p.key));
+      const spireOverlay = counterweightOverlays(archive, 21.0, w, h, 12, 'all');
+      assert.ok(spireOverlay.edges.length >= 10, 'expected genealogical edges on lineage_spire');
+      for (const e of spireOverlay.edges) {
+        assert.ok(spireKeys.has(e.fromKey), `missing spire fromKey ${e.fromKey}`);
+        assert.ok(spireKeys.has(e.toKey), `missing spire toKey ${e.toKey}`);
+      }
+
+      // geodesic_constellation (182.0s & 227.0s)
+      for (const t of [182.2, 227.5]) {
+        const placements = counterweightPlacements(archive, t, w, h, 12, 'all');
+        const keys = new Set(placements.map((p) => p.key));
+        const overlay = counterweightOverlays(archive, t, w, h, 12, 'all');
+        const labeled = overlay.edges.filter((e) => e.label !== undefined);
+        const dashed = overlay.edges.filter((e) => e.dashed === true);
+        assert.ok(labeled.length >= placements.length - 1, 'expected MST labeled edges');
+        assert.ok(dashed.length >= 3, 'expected dashed crimson cross-cluster links');
+        for (const e of overlay.edges) {
+          assert.ok(keys.has(e.fromKey), `missing constellation fromKey ${e.fromKey}`);
+          assert.ok(keys.has(e.toKey), `missing constellation toKey ${e.toKey}`);
+          if (e.label !== undefined) {
+            const val = Number(e.label);
+            assert.ok(Number.isFinite(val) && val >= 4, `invalid distance label "${e.label}"`);
+          }
+        }
+      }
+
+      // Non-overlay cues emit empty edges
+      assert.equal(counterweightOverlays(archive, 0.0, w, h, 12, 'all').edges.length, 0);
+      assert.equal(counterweightOverlays(archive, 27.7, w, h, 12, 'all').edges.length, 0);
     }
   });
 

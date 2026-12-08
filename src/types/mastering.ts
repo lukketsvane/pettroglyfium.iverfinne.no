@@ -21,6 +21,13 @@ export type MusicalRegime =
 
 export type PetroglyphSceneComposition =
   | 'adaptive_ensemble'
+  | 'inspo_sanctuary_mural'
+  | 'inspo_solar_river'
+  | 'inspo_vortex_plume'
+  | 'inspo_lineage_spire'
+  | 'inspo_phylogeny_cloud'
+  | 'inspo_hollow_rosette'
+  | 'inspo_geodesic_map'
   | VjSceneId
   | 'nn_monolith'
   | 'nn_kaleidoscope'

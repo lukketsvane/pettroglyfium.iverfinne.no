@@ -18,11 +18,17 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, VJ_SCENES } from './vjScenes';
-import type { ArchivePlacement } from './archiveViewMorph';
+import type { ArchivePlacement, ArchiveSceneOverlay } from './archiveViewMorph';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import { getKammerCue, kammerPlacements } from './kammerkonsertScore';
-import { counterweightPlacements, getCounterweightCue, getCounterweightEvent } from './counterweightScore';
+import {
+  counterweightOverlays,
+  counterweightPlacements,
+  getCounterweightCue,
+  getCounterweightEvent,
+} from './counterweightScore';
+import { buildInspoSceneFrame, isInspoScene } from './inspoScenes';
 import { DEFAULT_SOUND_SEPARATION, LiveSoundVoices, measuredSoundVoices, measuredSoundStructure, measuredSoundFrames } from './soundEmbodiment';
 import { AdaptiveAudioDirector } from '../audio/adaptiveAudio';
 import { drawAdaptiveEnsembleScene, type AdaptiveDirectiveCompat } from './adaptiveEnsemble';
@@ -773,6 +779,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     const adaptiveDirector=new AdaptiveAudioDirector();
     let lastAttrSyncMs=0;
     let captured:ArchivePlacement[]=[];
+    let activeOverlays: ArchiveSceneOverlay = { edges: [], badges: [] };
     let captureScale=1;
     const emit=(placement:ArchivePlacement)=>captured.push(placement);
 
@@ -826,11 +833,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       size: number,
       rotation: number,
       flip: boolean,
-      look: PetroglyphLookSpec
+      look: PetroglyphLookSpec,
+      shade = 255
     ) => {
       const bounds = getGlyphBounds(glyph);
       if (!bounds) return;
       const k = size / bounds[2];
+      const shadeAlpha = clamp(shade / 255, 0.08, 1);
 
       if (look.isLightPaper) {
         ctx.save();
@@ -838,10 +847,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ctx.rotate(rotation);
         ctx.scale(flip ? -k : k, k);
         ctx.translate(-bounds[0], -bounds[1]);
-        ctx.fillStyle = `rgba(${look.ghost}, 0.36)`;
+        ctx.fillStyle = `rgba(${look.ghost}, ${0.36 * shadeAlpha})`;
         ctx.fill(glyph.path, 'evenodd');
         ctx.restore();
-      } else {
+      } else if (shade > 140) {
         // Deep dark under-etch bevel using look.fleck so light ink remains razor-sharp across bright horizon bands
         const offsets: ReadonlyArray<[number, number, number]> = [
           [1.4, 1.4, 0.82],
@@ -855,7 +864,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           ctx.rotate(rotation);
           ctx.scale(flip ? -k : k, k);
           ctx.translate(-bounds[0], -bounds[1]);
-          ctx.fillStyle = `rgba(${look.fleck}, ${oa})`;
+          ctx.fillStyle = `rgba(${look.fleck}, ${oa * shadeAlpha})`;
           ctx.fill(glyph.path, 'evenodd');
           ctx.restore();
         }
@@ -866,8 +875,62 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       ctx.rotate(rotation);
       ctx.scale(flip ? -k : k, k);
       ctx.translate(-bounds[0], -bounds[1]);
-      ctx.fillStyle = `rgb(${look.ink})`;
+      ctx.fillStyle = shade >= 254 ? `rgb(${look.ink})` : `rgba(${look.ink}, ${shadeAlpha})`;
       ctx.fill(glyph.path, 'evenodd');
+      ctx.restore();
+    };
+
+    const drawHollowCompositedGlyph = (
+      glyph: BuiltGlyph,
+      x: number,
+      y: number,
+      size: number,
+      rotation: number,
+      flip: boolean,
+      shade: number,
+      hollowWeight: number,
+      activeLookId: PetroglyphLookId,
+      look: PetroglyphLookSpec
+    ) => {
+      const bounds = getGlyphBounds(glyph);
+      if (!bounds) return;
+      const k = size / bounds[2];
+      const shadeAlpha = clamp(shade / 255, 0.08, 1);
+      const lineW = Math.max(1.0, (1.75 * hollowWeight) / Math.max(0.15, k));
+
+      if (activeLookId !== 'void' && !look.isLightPaper && shade > 160) {
+        const offsets: ReadonlyArray<[number, number]> = [
+          [1.2, 1.2],
+          [-1.0, -1.0],
+        ];
+        for (const [ox, oy] of offsets) {
+          ctx.save();
+          ctx.translate(x + ox, y + oy);
+          ctx.rotate(rotation);
+          ctx.scale(flip ? -k : k, k);
+          ctx.translate(-bounds[0], -bounds[1]);
+          ctx.strokeStyle = `rgba(${look.fleck}, ${0.72 * shadeAlpha})`;
+          ctx.lineWidth = lineW;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.stroke(glyph.path);
+          ctx.restore();
+        }
+      }
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rotation);
+      ctx.scale(flip ? -k : k, k);
+      ctx.translate(-bounds[0], -bounds[1]);
+      ctx.strokeStyle =
+        activeLookId === 'void'
+          ? `rgb(${shade},${shade},${shade})`
+          : `rgba(${look.ink}, ${shadeAlpha})`;
+      ctx.lineWidth = lineW;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke(glyph.path);
       ctx.restore();
     };
 
@@ -887,6 +950,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, w, h);
         return;
+      }
+      if (isInspoScene(activeComp)) {
+        // Inspiration plates render on the active atmospheric look (never forced to paper/void overrides)
       }
       if (look.verticalStops) {
         // Nordic Fjord sky-to-midnight-water horizon (3E9CFA2A.png)
@@ -1326,6 +1392,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
       captured=[];
+      activeOverlays = { edges: [], badges: [] };
       captureScale=dpr;
 
       // Backdrop & composited carvings are rendered once right before drawing final `forms`.
@@ -1407,6 +1474,21 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             currentCollection,
             drawSolidArchival
           );
+        } else if (isInspoScene(activeComp)) {
+          const inspo = buildInspoSceneFrame(
+            activeComp,
+            w,
+            h,
+            archive,
+            adaptiveDirective,
+            playing,
+            effectiveUserScale,
+            currentCollection
+          );
+          for (const p of inspo.placements) {
+            emit(p);
+          }
+          activeOverlays = { edges: inspo.edges, badges: inspo.badges };
         } else if (isVjScene(activeComp)) {
           const vjClock = playing
             ? adaptiveDirective.tempoClock * 0.48 + adaptiveDirective.melodicFlow * 0.34
@@ -3226,6 +3308,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       let forms:ArchivePlacement[]=[];
       if(archive&&counterweightAuto){
         forms=counterweightPlacements(archive,trackTime,w,h,layout,currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
+        activeOverlays = counterweightOverlays(archive, trackTime, w, h, layout, currentCollection);
       }else if(archive&&kammerAuto){
         forms=kammerPlacements(archive,trackTime,w,h,layout).map((n,idx)=>{
           const mapped=currentCollection!=='all'&&typeof archive.resolveInCollection==='function'
@@ -3245,13 +3328,125 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
         forms=captured.map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
       }else if(silence)sequence.clear();
-      for(const n of forms){
-        if(n.size<.35||n.x+n.size<0||n.x-n.size>w||n.y+n.size<0||n.y-n.size>h)continue;
-        if (activeLookId === 'void') {
-          drawGlyph(ctx, n.glyph, n.x, n.y, n.size, n.rot, n.flip, 255);
-        } else {
-          drawLookCompositedGlyph(n.glyph, n.x, n.y, n.size, n.rot, n.flip, look);
+      const byKey = new Map<number, ArchivePlacement>(forms.map((f) => [f.key, f]));
+      const onScreen = (n: ArchivePlacement) =>
+        n.size >= 0.35 &&
+        n.x + n.size >= 0 &&
+        n.x - n.size <= w &&
+        n.y + n.size >= 0 &&
+        n.y - n.size <= h;
+
+      // 1. Render graph / genealogical edge overlays underneath carvings
+      if (activeOverlays.edges.length > 0) {
+        const resolveEdgeColor = (rgb: string, alpha: number) => {
+          if (activeLookId === 'void') return `rgba(${rgb}, ${alpha})`;
+          if (look.isLightPaper) {
+            const parts = rgb.split(',').map((s) => Number(s.trim()));
+            const avg = parts.length === 3 ? (parts[0] + parts[1] + parts[2]) / 3 : 255;
+            if (avg > 175) {
+              return `rgba(${look.ink}, ${(alpha * 0.72).toFixed(3)})`;
+            }
+            const dark = parts.map((c) => Math.round(c * 0.62)).join(',');
+            return `rgba(${dark}, ${Math.min(1, alpha * 1.15).toFixed(3)})`;
+          }
+          return `rgba(${rgb}, ${alpha})`;
+        };
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.font = '500 9.5px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (const edge of activeOverlays.edges) {
+          const a = byKey.get(edge.fromKey);
+          const b = byKey.get(edge.toKey);
+          if (!a || !b || !onScreen(a) || !onScreen(b)) continue;
+
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          const rA = a.size * 0.44;
+          const rB = b.size * 0.44;
+          if (dist <= rA + rB + 4) continue;
+
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const x1 = a.x + ux * rA;
+          const y1 = a.y + uy * rA;
+          const x2 = b.x - ux * rB;
+          const y2 = b.y - uy * rB;
+          const trimLen = dist - rA - rB;
+          const strokeColor = resolveEdgeColor(edge.rgb, edge.alpha);
+
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = edge.width;
+          ctx.setLineDash(edge.dashed ? [4, 4] : []);
+
+          if (edge.label && trimLen >= 26) {
+            const mx = (x1 + x2) * 0.5;
+            const my = (y1 + y2) * 0.5;
+            const gapHalf = 10;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(mx - ux * gapHalf, my - uy * gapHalf);
+            ctx.moveTo(mx + ux * gapHalf, my + uy * gapHalf);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+
+            ctx.setLineDash([]);
+            ctx.fillStyle = resolveEdgeColor(edge.rgb, Math.min(1, edge.alpha + 0.14));
+            ctx.fillText(edge.label, mx, my);
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          }
         }
+        ctx.restore();
+      }
+
+      // 2. Render pure archive carvings (hollow contour or solid/composited print)
+      for (const n of forms) {
+        if (!onScreen(n)) continue;
+        const shade = n.shade ?? 255;
+        if (n.hollow) {
+          drawHollowCompositedGlyph(
+            n.glyph,
+            n.x,
+            n.y,
+            n.size,
+            n.rot,
+            n.flip,
+            shade,
+            n.hollowWeight ?? 1,
+            activeLookId,
+            look
+          );
+        } else if (activeLookId === 'void') {
+          drawGlyph(ctx, n.glyph, n.x, n.y, n.size, n.rot, n.flip, shade);
+        } else {
+          drawLookCompositedGlyph(n.glyph, n.x, n.y, n.size, n.rot, n.flip, look, shade);
+        }
+      }
+
+      // 3. Render hub node badges on top
+      if (activeOverlays.badges && activeOverlays.badges.length > 0) {
+        ctx.save();
+        ctx.font = '600 10.5px "IBM Plex Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = activeLookId === 'void' ? 'rgba(255,255,255,0.9)' : `rgba(${look.ink}, 0.92)`;
+        for (const badge of activeOverlays.badges) {
+          const node = byKey.get(badge.key);
+          if (!node || !onScreen(node)) continue;
+          const bx = node.x + (badge.dxFrac ?? 0.56) * node.size;
+          const by = node.y + (badge.dyFrac ?? 0.12) * node.size;
+          if (bx < 0 || bx > w || by < 0 || by > h) continue;
+          ctx.fillText(badge.text, bx, by);
+        }
+        ctx.restore();
       }
 
       // 6. Subtle red recording dot in top-right ONLY while actively recording video

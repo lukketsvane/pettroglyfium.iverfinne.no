@@ -178,6 +178,13 @@ export const LOOK_LIST: PetroglyphLookSpec[] = [
 export const COMPOSITION_MODES: Array<{ id: PetroglyphComposition; label: string }> = [
   { id: 'auto', label: 'Adaptive Source Choreography' },
   { id: 'adaptive_ensemble', label: 'Living Instrument Chorus (Adaptive)' },
+  { id: 'inspo_sanctuary_mural', label: 'Solar Sanctuary Mural' },
+  { id: 'inspo_solar_river', label: 'Celestial S-Curve Solar River' },
+  { id: 'inspo_vortex_plume', label: 'Archimedean Vortex & Plume' },
+  { id: 'inspo_lineage_spire', label: 'Perspektival Lineage Spire' },
+  { id: 'inspo_phylogeny_cloud', label: 'Morphological Phylogeny Cloud' },
+  { id: 'inspo_hollow_rosette', label: 'Hollow Contour Ghost Rosette' },
+  { id: 'inspo_geodesic_map', label: 'Geodesic Archive Constellation' },
   ...VJ_SCENES,
   { id: 'nn_monolith', label: 'NN-Walk Monolith' },
   { id: 'nn_kaleidoscope', label: 'NN-Walk Sacred Mandala' },
@@ -219,8 +226,15 @@ const TRANSPARENT_MASTER_PARAMS: MasteringParams = {
   outputGainDb: 0,
 };
 
-const SUITE_SCENES: TrackDefinition['scenes'] = [
+export const SUITE_SCENES: TrackDefinition['scenes'] = [
   { look: 'void', composition: 'adaptive_ensemble' },
+  { look: 'void', composition: 'inspo_sanctuary_mural' },
+  { look: 'void', composition: 'inspo_solar_river' },
+  { look: 'void', composition: 'inspo_vortex_plume' },
+  { look: 'void', composition: 'inspo_lineage_spire' },
+  { look: 'void', composition: 'inspo_phylogeny_cloud' },
+  { look: 'void', composition: 'inspo_hollow_rosette' },
+  { look: 'void', composition: 'inspo_geodesic_map' },
   { look: 'void', composition: 'nn_sacred_clusters' },
   { look: 'void', composition: 'nn_twin_vortex' },
   { look: 'void', composition: 'nn_ceremonial_tapestry' },

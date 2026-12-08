@@ -10,6 +10,30 @@ export type ArchivePlacement = {
   rot: number;
   flip: boolean;
   shade: number;
+  hollow?: boolean;
+  hollowWeight?: number;
+};
+
+export type ArchiveEdgeOverlay = {
+  fromKey: number;
+  toKey: number;
+  rgb: string;
+  alpha: number;
+  width: number;
+  dashed?: boolean;
+  label?: string;
+};
+
+export type ArchiveNodeBadge = {
+  key: number;
+  text: string;
+  dxFrac?: number;
+  dyFrac?: number;
+};
+
+export type ArchiveSceneOverlay = {
+  edges: ArchiveEdgeOverlay[];
+  badges?: ArchiveNodeBadge[];
 };
 
 export type ArchiveEmitter = (placement: ArchivePlacement) => void;

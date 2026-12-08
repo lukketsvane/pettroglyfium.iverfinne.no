@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AdaptiveAudioDirector } from './adaptiveAudio';
 import { RhythmInstrumentTracker } from './rhythmSync';
-import { PRELOADED_TRACKS, SUITE_TRACK } from './tracks';
-import type { RhythmSyncState } from '../types/mastering';
+import {
+  COMPOSITION_MODES,
+  PRELOADED_TRACKS,
+  SUITE_SCENES,
+  SUITE_TRACK,
+} from './tracks';
+import type { MusicalRegime, PetroglyphSceneComposition, RhythmSyncState } from '../types/mastering';
 
 const SR = 44100;
 const FFT_SIZE = 2048;
@@ -342,4 +347,71 @@ test('AdaptiveAudioDirector exits stillness cleanly even when dominantRole alter
   }
   assert.notEqual(dir.regime, 'stillness', 'Director must exit stillness under sustained alternating active roles');
   assert.ok((dir.phraseChapter ?? 0) >= 1, 'phraseChapter increments upon exiting stillness');
+});
+
+test('All 7 inspo scenes are registered in COMPOSITION_MODES, SUITE_SCENES, and reachable via AdaptiveAudioDirector', () => {
+  const expectedInspo: Array<{ id: PetroglyphSceneComposition; label: string }> = [
+    { id: 'inspo_sanctuary_mural', label: 'Solar Sanctuary Mural' },
+    { id: 'inspo_solar_river', label: 'Celestial S-Curve Solar River' },
+    { id: 'inspo_vortex_plume', label: 'Archimedean Vortex & Plume' },
+    { id: 'inspo_lineage_spire', label: 'Perspektival Lineage Spire' },
+    { id: 'inspo_phylogeny_cloud', label: 'Morphological Phylogeny Cloud' },
+    { id: 'inspo_hollow_rosette', label: 'Hollow Contour Ghost Rosette' },
+    { id: 'inspo_geodesic_map', label: 'Geodesic Archive Constellation' },
+  ];
+
+  for (const entry of expectedInspo) {
+    const mode = COMPOSITION_MODES.find((m) => m.id === entry.id);
+    assert.ok(mode, `Expected ${entry.id} in COMPOSITION_MODES`);
+    assert.equal(mode.label, entry.label);
+
+    const suiteCue = SUITE_SCENES.find((s) => s.composition === entry.id);
+    assert.ok(suiteCue, `Expected ${entry.id} in SUITE_SCENES`);
+    assert.equal(suiteCue.look, 'void');
+    assert.ok(
+      SUITE_TRACK.scenes.some((s) => s.composition === entry.id),
+      `Expected ${entry.id} in SUITE_TRACK.scenes`
+    );
+  }
+
+  const tracker = new RhythmInstrumentTracker(FFT_SIZE);
+  const base = tracker.readStandby(0);
+  const director = new AdaptiveAudioDirector();
+  const dt = 0.05;
+  const reached = new Set<PetroglyphSceneComposition>();
+
+  const driveRegime = (role: MusicalRegime, durationSec: number, withDrop = false) => {
+    const steps = Math.ceil(durationSec / dt);
+    for (let i = 0; i < steps; i++) {
+      const d = director.step(
+        {
+          ...base,
+          audioActivity: 0.85,
+          rhythmActivity: 0.72,
+          dropImpact: withDrop && i === steps - 1 ? 0.65 : 0,
+          dominantRole: role,
+        },
+        dt,
+        true,
+        1.15,
+        'inspo-reach-test'
+      );
+      reached.add(d.autoComposition);
+    }
+  };
+
+  // Cycle through regimes and 24s phrase rotations to reach every inspo_* scene
+  for (const role of ['voice_lead', 'harmony_bed', 'groove', 'ensemble_climax'] as const) {
+    driveRegime(role, 2.0, false);
+    for (let rot = 0; rot < 4; rot++) {
+      driveRegime(role, 24.5, true);
+    }
+  }
+
+  for (const { id } of expectedInspo) {
+    assert.ok(
+      reached.has(id),
+      `Expected AdaptiveAudioDirector regime rotations to reach ${id}, got [${[...reached].join(', ')}]`
+    );
+  }
 });
