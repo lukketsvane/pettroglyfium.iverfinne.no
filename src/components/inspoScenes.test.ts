@@ -181,15 +181,45 @@ describe('inspoScenes', () => {
     }
   });
 
-  it('emits hollow contour flags on inspo_hollow_rosette with 3 shade tiers, full containment, and zero overlap', () => {
+  it('emits hollow contour flags on inspo_hollow_rosette with unified nested-chamber smoothness, full containment, and zero overlap', () => {
     const dir = makeDirective();
     for (const [w, h] of VIEWPORTS) {
       const frame = buildInspoSceneFrame('inspo_hollow_rosette', w, h, archive, dir, true);
       assert.equal(frame.placements.length, 40);
       const shades = new Set<number>();
+      const unifiedGlyph = frame.placements[0].glyph;
+      assert.ok(
+        unifiedGlyph.contours.length >= 2 && unifiedGlyph.contours.length <= 4,
+        `expected 2..4 nested contours on rosette glyph, got ${unifiedGlyph.contours.length}`
+      );
+      // Verify disjointCount === 0 (every secondary contour nests inside main contour bbox)
+      const bboxes = unifiedGlyph.contours.map((c) => {
+        let minX = 100, maxX = 0, minY = 100, maxY = 0;
+        for (let k = 0; k < c.length; k += 2) {
+          if (c[k] < minX) minX = c[k];
+          if (c[k] > maxX) maxX = c[k];
+          if (c[k + 1] < minY) minY = c[k + 1];
+          if (c[k + 1] > maxY) maxY = c[k + 1];
+        }
+        return { minX, maxX, minY, maxY, area: (maxX - minX) * (maxY - minY) };
+      });
+      bboxes.sort((a, b) => b.area - a.area);
+      const main = bboxes[0];
+      for (let k = 1; k < bboxes.length; k++) {
+        const sub = bboxes[k];
+        assert.ok(
+          sub.minX >= main.minX - 2 &&
+            sub.maxX <= main.maxX + 2 &&
+            sub.minY >= main.minY - 2 &&
+            sub.maxY <= main.maxY + 2,
+          'hollow rosette motif must have disjointCount === 0'
+        );
+      }
+
       for (const p of frame.placements) {
         assert.equal(p.hollow, true);
         assert.ok((p.hollowWeight ?? 0) > 0);
+        assert.equal(p.glyph, unifiedGlyph, 'all 3 rings must echo the unified nested-chamber motif');
         assert.ok(p.x - p.size * 0.5 >= 0 && p.x + p.size * 0.5 <= w, `rosette glyph x clipped on ${w}x${h}`);
         assert.ok(p.y - p.size * 0.5 >= 0 && p.y + p.size * 0.5 <= h, `rosette glyph y clipped on ${w}x${h}`);
         shades.add(p.shade);
@@ -218,13 +248,39 @@ describe('inspoScenes', () => {
     }
   });
 
-  it('emits valid genealogical edges on inspo_lineage_spire, 3-stratum badges on inspo_phylogeny_cloud, and numeric MST labels on inspo_geodesic_map', () => {
+  it('emits diagonal pyramid edges and zero switchback overlap on inspo_lineage_spire, 3-stratum badges on inspo_phylogeny_cloud, and 2-digit MST labels with >= 0.52 clearance on inspo_geodesic_map', () => {
     const dir = makeDirective();
     for (const [w, h] of VIEWPORTS) {
       // Lineage Spire
       const spire = buildInspoSceneFrame('inspo_lineage_spire', w, h, archive, dir, true);
-      assert.ok(spire.edges.length >= 35, `expected >= 35 spire edges, got ${spire.edges.length}`);
+      assert.ok(spire.edges.length >= 30, `expected >= 30 spire edges, got ${spire.edges.length}`);
       assert.ok(spire.edges.every((e) => e.rgb === '255,255,255'));
+      const spireByKey = new Map(spire.placements.map((p) => [p.key, p]));
+      for (const e of spire.edges) {
+        const a = spireByKey.get(e.fromKey)!;
+        const b = spireByKey.get(e.toKey)!;
+        const isVertical = Math.abs(a.x - b.x) < 1;
+        const isDiagonal = Math.abs(a.y - b.y) >= h * 0.008;
+        assert.ok(
+          isVertical || isDiagonal,
+          `lineage_spire edge (${e.fromKey}->${e.toKey}) must be vertical or diagonal, not flat horizontal`
+        );
+      }
+      // Switchback trail starts at placement index 10 (after 10 lower pyramid nodes)
+      const switchbacks = spire.placements.slice(10);
+      assert.ok(switchbacks.length >= 22 && switchbacks.length <= 26, `expected 22..26 switchbacks, got ${switchbacks.length}`);
+      for (let i = 0; i < switchbacks.length; i++) {
+        for (let j = i + 1; j < switchbacks.length; j++) {
+          const a = switchbacks[i];
+          const b = switchbacks[j];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          const minSep = (a.size + b.size) * 0.44;
+          assert.ok(
+            d >= minSep,
+            `lineage_spire switchback overlap on ${w}x${h} between ${i} and ${j}: d=${d.toFixed(1)} < ${minSep.toFixed(1)}`
+          );
+        }
+      }
 
       // Phylogeny Cloud
       const cloud = buildInspoSceneFrame('inspo_phylogeny_cloud', w, h, archive, dir, true);
@@ -248,14 +304,27 @@ describe('inspoScenes', () => {
         geo.placements.length >= 38 && geo.placements.length <= 44,
         `expected 38..44 geodesic nodes, got ${geo.placements.length}`
       );
+      for (let i = 0; i < geo.placements.length; i++) {
+        for (let j = i + 1; j < geo.placements.length; j++) {
+          const a = geo.placements[i];
+          const b = geo.placements[j];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          const minSep = (a.size + b.size) * 0.52;
+          assert.ok(
+            d >= minSep,
+            `geodesic_map overlap on ${w}x${h} between ${i} and ${j}: d=${d.toFixed(1)} < ${minSep.toFixed(1)}`
+          );
+        }
+      }
       const mstEdges = geo.edges.filter((e) => !e.dashed);
       const crimsonEdges = geo.edges.filter((e) => e.dashed);
       assert.equal(mstEdges.length, geo.placements.length - 1, 'MST must have N-1 edges');
       assert.ok(crimsonEdges.length >= 8, 'expected dashed crimson secondary triangles');
       for (const e of mstEdges) {
         assert.equal(e.rgb, '224,228,234');
-        assert.ok(e.label !== undefined && /^\d+$/.test(e.label), `expected numeric distance label, got ${e.label}`);
-        assert.ok(Number(e.label) >= 4);
+        assert.ok(e.label !== undefined && /^\d{2}$/.test(e.label), `expected 2-digit distance label, got ${e.label}`);
+        const val = Number(e.label);
+        assert.ok(val >= 12 && val <= 94, `expected label in 12..94, got ${val}`);
       }
       for (const e of crimsonEdges) {
         assert.equal(e.rgb, '172,78,74');

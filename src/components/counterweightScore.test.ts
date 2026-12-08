@@ -219,13 +219,18 @@ describe('counterweightScore', () => {
         );
       }
 
-      // Hollow rosette keeps hollow: true, rot: 0, shade: 255
+      // Hollow rosette keeps hollow: true, rot: 0, shade: 255, unified echoing rings
       const hollowForms = makeCounterweightFrame(108.5, w, h);
       assert.ok(hollowForms.length >= 16);
       for (const f of hollowForms) {
         assert.equal(f.hollow, true);
         assert.equal(f.rot, 0);
         assert.equal(f.shade, 255);
+      }
+      // Inner 8 petals share unified motif; outer ring shares unified motif
+      const innerIdx = hollowForms[0].index;
+      for (let i = 1; i < 8; i++) {
+        assert.equal(hollowForms[i].index, innerIdx, 'hollow_rosette inner ring must echo unified carving');
       }
     }
   });
@@ -245,12 +250,28 @@ describe('counterweightScore', () => {
     ] as const) {
       // lineage_spire (20.8s)
       const spirePlacements = counterweightPlacements(archive, 21.0, w, h, 12, 'all');
-      const spireKeys = new Set(spirePlacements.map((p) => p.key));
+      const spireByKey = new Map(spirePlacements.map((p) => [p.key, p]));
       const spireOverlay = counterweightOverlays(archive, 21.0, w, h, 12, 'all');
       assert.ok(spireOverlay.edges.length >= 10, 'expected genealogical edges on lineage_spire');
       for (const e of spireOverlay.edges) {
-        assert.ok(spireKeys.has(e.fromKey), `missing spire fromKey ${e.fromKey}`);
-        assert.ok(spireKeys.has(e.toKey), `missing spire toKey ${e.toKey}`);
+        const pa = spireByKey.get(e.fromKey);
+        const pb = spireByKey.get(e.toKey);
+        assert.ok(pa, `missing spire fromKey ${e.fromKey}`);
+        assert.ok(pb, `missing spire toKey ${e.toKey}`);
+        assert.ok(
+          Math.abs(pa.y - pb.y) >= 12,
+          `lineage_spire edge (${e.fromKey}->${e.toKey}) must be diagonal/vertical, not a flat horizontal bar`
+        );
+      }
+
+      // hollow_rosette placements use smooth multi-contour carvings (2..4 contours)
+      const hollowPlacements = counterweightPlacements(archive, 108.5, w, h, 12, 'all');
+      for (const hp of hollowPlacements) {
+        assert.equal(hp.hollow, true);
+        assert.ok(
+          hp.glyph.contours.length >= 2 && hp.glyph.contours.length <= 4,
+          `expected smooth 2..4 contour glyph in hollow_rosette, got ${hp.glyph.contours.length}`
+        );
       }
 
       // geodesic_constellation (182.0s & 227.0s)

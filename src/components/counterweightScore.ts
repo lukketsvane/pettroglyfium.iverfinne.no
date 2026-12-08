@@ -59,6 +59,7 @@ interface Pose {
   collection: V4CollectionId;
   hollow?: boolean;
   hollowWeight?: number;
+  walkOffset?: number;
 }
 
 export interface CounterweightEventFrame {
@@ -353,7 +354,8 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
     collection: V4CollectionId,
     flip = false,
     hollow = false,
-    hollowWeight?: number
+    hollowWeight?: number,
+    walkOffset?: number
   ) => {
     const safeSize = Math.max(d * 0.068, size);
     const pad = safeSize * 0.55;
@@ -368,6 +370,7 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
       voice: ((voice % 7) + 7) % 7,
       collection,
       ...(hollow ? { hollow: true, hollowWeight: hollowWeight ?? 1.2 } : {}),
+      ...(walkOffset !== undefined ? { walkOffset } : {}),
     });
   };
 
@@ -545,16 +548,19 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
   }
 
   if (cue.shape === 'sanctuary_mural') {
-    // Central Hero inside a strict circular #000000 negative-space halo (r >= 0.21*d clear moat),
-    // encircled by halo guardians and a symmetric full-frame zero-overlap Tanum rock wall!
+    // True Circular-Halo Bronze Age Rock Wall:
+    // Iconic Hero inside strict circular #000000 negative-space halo (r >= 0.21*d),
+    // tightly encircled by 10-12 upright guardians (r = 0.265*d), surrounded by organic
+    // multi-scale circle-packed ships, animals, humans, and symbols (zero rectangular grid!).
     const heroX = cx;
-    const heroY = portrait ? h * 0.46 : h * 0.48;
-    const heroSz = d * 0.23;
+    const heroY = cy * 0.96;
+    const heroSz = d * 0.22;
     add(heroX, heroY, heroSz, 5, 'entire_corpus_highlight', false);
 
-    const haloR = d * 0.292;
-    const guardCount = portrait ? 10 : 14;
-    const guardSz = d * 0.072;
+    // Tight circular guardian ring directly around the dark halo
+    const haloR = d * 0.265;
+    const guardCount = portrait ? 10 : 12;
+    const guardSz = d * (portrait ? 0.078 : 0.088);
     for (let k = 0; k < guardCount; k++) {
       const a = -Math.PI * 0.5 + (k / guardCount) * TAU;
       const gx = heroX + Math.cos(a) * haloR;
@@ -564,36 +570,80 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
       }
     }
 
-    const cols = portrait ? 5 : 9;
-    const rows = portrait ? 8 : 6;
-    const wallCap = portrait ? 44 : 54;
-    const wallCols: V4CollectionId[] = [
-      'ships',
-      'animals',
-      'humans',
-      'symbols',
-      'new_global',
-      'cross_corpus_matches',
-    ];
-    const wallVoices = [2, 0, 3, 4, 1, 6];
-    const padX = w * 0.065;
-    const padY = h * 0.075;
-    const cellW = (w - padX * 2) / cols;
-    const cellH = (h - padY * 2) / rows;
-    const minHeroClear = d * 0.365;
+    const minOuterClear = d * 0.365;
+    const halton = (idx: number, base: number) => {
+      let f = 1;
+      let r = 0;
+      let n = idx;
+      while (n > 0) {
+        f /= base;
+        r += f * (n % base);
+        n = Math.floor(n / base);
+      }
+      return r;
+    };
 
-    for (let r = 0; r < rows && nodes.length < wallCap; r++) {
-      for (let c = 0; c < cols && nodes.length < wallCap; c++) {
-        const stagger = r % 2 === 1 ? cellW * 0.22 : -cellW * 0.14;
-        const px = padX + (c + 0.5) * cellW + stagger * 0.5;
-        const py = padY + (r + 0.5) * cellH + ((c % 2) - 0.5) * cellH * 0.16;
-        if (Math.hypot(px - heroX, py - heroY) < minHeroClear) continue;
-        const idx = (r * cols + c) % wallCols.length;
-        const col = wallCols[idx];
-        const sz = col === 'ships' ? d * 0.092 : d * (0.072 + ((r + c) % 3) * 0.008);
-        if (hasClearance(nodes, px, py, sz, w, h, 0.48)) {
-          add(px, py, sz, wallVoices[idx], col, c >= cols / 2);
-        }
+    // Pass 1: Large flanking horizontal ships in organic pockets
+    const shipPockets = portrait
+      ? [
+          [0.24, 0.14],
+          [0.76, 0.15],
+          [0.22, 0.85],
+          [0.78, 0.84],
+          [0.50, 0.91],
+        ]
+      : [
+          [0.14, 0.20],
+          [0.86, 0.21],
+          [0.13, 0.78],
+          [0.87, 0.77],
+          [0.24, 0.87],
+          [0.76, 0.87],
+          [0.25, 0.12],
+          [0.75, 0.12],
+        ];
+    for (let i = 0; i < shipPockets.length; i++) {
+      const [fx, fy] = shipPockets[i];
+      const sx = fx * w;
+      const sy = fy * h;
+      const ssz = d * (portrait ? 0.105 : 0.118);
+      if (
+        Math.hypot(sx - heroX, sy - heroY) >= minOuterClear &&
+        hasClearance(nodes, sx, sy, ssz, w, h, 0.47)
+      ) {
+        add(sx, sy, ssz, 2, 'ships', fx > 0.5);
+      }
+    }
+
+    // Pass 2: Medium animals & humans via deterministic Halton + golden-angle organic scatter
+    const targetMid = portrait ? 24 : 36;
+    for (let i = 1; i <= 140 && nodes.length < targetMid; i++) {
+      const u = halton(i, 2);
+      const v = halton(i, 3);
+      const px = w * (0.07 + 0.86 * u);
+      const py = h * (0.07 + 0.86 * v);
+      if (Math.hypot(px - heroX, py - heroY) < minOuterClear) continue;
+      const isAnimal = i % 2 === 0;
+      const sz = d * (0.086 + (i % 3) * 0.007);
+      if (hasClearance(nodes, px, py, sz, w, h, 0.48)) {
+        add(px, py, sz, isAnimal ? 0 : 3, isAnimal ? 'animals' : 'humans', px > cx);
+      }
+    }
+
+    // Pass 3: Smaller symbols & new_global filling remaining organic pockets
+    const targetAll = portrait ? 34 : 48;
+    const fineCols: V4CollectionId[] = ['symbols', 'new_global', 'cross_corpus_matches'];
+    const fineVoices = [4, 1, 6];
+    for (let i = 141; i <= 360 && nodes.length < targetAll; i++) {
+      const u = halton(i, 2);
+      const v = halton(i, 3);
+      const px = w * (0.065 + 0.87 * u);
+      const py = h * (0.065 + 0.87 * v);
+      if (Math.hypot(px - heroX, py - heroY) < minOuterClear) continue;
+      const k = i % fineCols.length;
+      const sz = d * (0.070 + (i % 3) * 0.004);
+      if (hasClearance(nodes, px, py, sz, w, h, 0.47)) {
+        add(px, py, sz, fineVoices[k], fineCols[k], px > cx);
       }
     }
     return { nodes, edges };
@@ -707,37 +757,34 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
   }
 
   if (cue.shape === 'lineage_spire') {
-    // Monumental foundation vessel -> hero + beasts -> mid vessel + dancers -> branching hub -> zig-zag spire!
-    // Indices 0..15 mapped explicitly for crisp genealogical edge wiring.
+    // Diagonal pyramid/diamond genealogical tree (ZERO flat horizontal bar edges!)
+    // Foundation vessel -> Tier 1 Hero -> diagonal diamond wings -> Tier 2 vessel -> diagonal wings -> hub -> generous zig-zag spire.
     const shipSz = d * (portrait ? 0.20 : 0.18);
-    add(cx, h * 0.885, shipSz, 2, 'ships', false); // 0: foundation ship
+    add(cx, h * 0.89, shipSz, 2, 'ships', false); // 0: foundation ship
 
-    const t1Y = h * 0.715;
+    add(cx, h * 0.74, d * 0.142, 3, 'humans', false); // 1: tier 1 hero
     const t1Dx = portrait ? w * 0.28 : Math.min(w * 0.18, d * 0.26);
-    add(cx, t1Y, d * 0.15, 3, 'humans', false); // 1: tier 1 hero
-    add(cx - t1Dx, t1Y, d * 0.125, 0, 'animals', false); // 2: tier 1 left animal
-    add(cx + t1Dx, t1Y, d * 0.125, 0, 'animals', true); // 3: tier 1 right animal
+    add(cx - t1Dx, h * 0.655, d * 0.122, 0, 'animals', false); // 2: tier 1 left animal
+    add(cx + t1Dx, h * 0.655, d * 0.122, 0, 'animals', true); // 3: tier 1 right animal
 
-    const t2Y = h * 0.55;
-    const t2Dx = portrait ? w * 0.25 : Math.min(w * 0.16, d * 0.22);
-    add(cx, t2Y, d * 0.125, 2, 'ships', false); // 4: tier 2 mid ship
-    add(cx - t2Dx, t2Y, d * 0.098, 3, 'humans', false); // 5: tier 2 left figure
-    add(cx + t2Dx, t2Y, d * 0.098, 0, 'animals', true); // 6: tier 2 right beast
+    add(cx, h * 0.56, d * 0.126, 2, 'ships', false); // 4: tier 2 mid ship
+    const t2Dx = portrait ? w * 0.24 : Math.min(w * 0.155, d * 0.215);
+    add(cx - t2Dx, h * 0.48, d * 0.096, 3, 'humans', false); // 5: tier 2 left figure
+    add(cx + t2Dx, h * 0.48, d * 0.096, 0, 'animals', true); // 6: tier 2 right beast
 
-    const t3Y = h * 0.405;
-    const t3Dx = portrait ? w * 0.22 : Math.min(w * 0.13, d * 0.18);
-    add(cx, t3Y, d * 0.12, 5, 'entire_corpus_highlight', false); // 7: branching hub
-    add(cx - t3Dx, t3Y, d * 0.085, 4, 'cross_corpus_matches', false); // 8: left hybrid
-    add(cx + t3Dx, t3Y, d * 0.085, 4, 'cross_corpus_matches', true); // 9: right hybrid
+    add(cx, h * 0.395, d * 0.115, 5, 'entire_corpus_highlight', false); // 7: branching hub
+    const t3Dx = portrait ? w * 0.21 : Math.min(w * 0.135, d * 0.19);
+    add(cx - t3Dx, h * 0.33, d * 0.082, 4, 'cross_corpus_matches', false); // 8: left upper branch
+    add(cx + t3Dx, h * 0.33, d * 0.082, 4, 'cross_corpus_matches', true); // 9: right upper branch
 
-    // Zig-zag ascending spire (indices 10..15)
+    // Generous single-file zig-zag ascending spire (indices 10..15)
     const spireCount = 6;
     for (let i = 0; i < spireCount; i++) {
       const u = i / (spireCount - 1);
-      const side = i % 2 === 0 ? -1 : 1;
-      const sx = cx + side * (w * (portrait ? 0.13 : 0.09) * (1 - u * 0.68));
-      const sy = h * (0.29 - u * 0.21);
-      const ssz = d * (0.086 - u * 0.016);
+      const side = i % 2 === 0 ? 1 : -1;
+      const sx = cx + side * (w * (portrait ? 0.13 : 0.095) * (1 - u * 0.62));
+      const sy = h * (0.245 - u * 0.17);
+      const ssz = d * (0.082 - u * 0.013);
       const col: V4CollectionId = i % 3 === 0 ? 'entire_corpus_highlight' : i % 2 === 0 ? 'symbols' : 'humans';
       const voice = i % 3 === 0 ? 5 : i % 2 === 0 ? 6 : 3;
       add(sx, sy, ssz, voice, col, side > 0);
@@ -747,19 +794,18 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
       edges.push({ fromIdx: a, toIdx: b, rgb: '255,255,255', alpha: 0.78, width: 1.05 });
 
     whiteEdge(0, 1);
-    whiteEdge(1, 2);
-    whiteEdge(1, 3);
-    whiteEdge(1, 4);
-    whiteEdge(2, 5);
-    whiteEdge(3, 6);
-    whiteEdge(4, 5);
-    whiteEdge(4, 6);
-    whiteEdge(4, 7);
-    whiteEdge(5, 7);
-    whiteEdge(6, 7);
-    whiteEdge(7, 8);
-    whiteEdge(7, 9);
-    whiteEdge(7, 10);
+    whiteEdge(1, 2); // diagonal up-left
+    whiteEdge(1, 3); // diagonal up-right
+    whiteEdge(2, 4); // diagonal up-inward (diamond!)
+    whiteEdge(3, 4); // diagonal up-inward (diamond!)
+    whiteEdge(4, 5); // diagonal up-left
+    whiteEdge(4, 6); // diagonal up-right
+    whiteEdge(5, 7); // diagonal up-inward (diamond!)
+    whiteEdge(6, 7); // diagonal up-inward (diamond!)
+    whiteEdge(7, 8); // diagonal up-left
+    whiteEdge(7, 9); // diagonal up-right
+    whiteEdge(8, 10);
+    whiteEdge(9, 10);
     for (let i = 10; i < 10 + spireCount - 1; i++) {
       whiteEdge(i, i + 1);
     }
@@ -884,26 +930,27 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
   }
 
   if (cue.shape === 'hollow_rosette') {
-    // Upright concentric hollow-contour sacred mandala (rot=0, shade=255, hollow=true)
+    // Upright concentric hollow-contour sacred mandala with unified echoing rings (rot=0, shade=255, hollow=true)
     const innerCount = 8;
-    const r1 = d * (portrait ? 0.24 : 0.225);
-    const sz1 = d * (portrait ? 0.132 : 0.145);
+    const r1 = d * (portrait ? 0.23 : 0.22);
+    const sz1 = d * (portrait ? 0.135 : 0.145);
     for (let i = 0; i < innerCount; i++) {
       const a = -Math.PI * 0.5 + (i / innerCount) * TAU;
       add(
         cx + Math.cos(a) * r1,
         cy + Math.sin(a) * r1,
         sz1,
-        i % 2 === 0 ? 5 : 6,
-        i % 2 === 0 ? 'entire_corpus_highlight' : 'symbols',
+        6,
+        'symbols',
         false,
         true,
-        1.4
+        1.4,
+        0
       );
     }
 
     const outerCount = portrait ? 8 : 12;
-    const r2 = d * (portrait ? 0.42 : 0.415);
+    const r2 = d * (portrait ? 0.415 : 0.41);
     const sz2 = d * (portrait ? 0.082 : 0.086);
     for (let i = 0; i < outerCount; i++) {
       const a = -Math.PI * 0.5 + ((i + 0.5) / outerCount) * TAU;
@@ -911,11 +958,12 @@ function buildLayout(cue: CounterweightCue, w: number, h: number): LayoutWithTop
         cx + Math.cos(a) * r2,
         cy + Math.sin(a) * r2,
         sz2,
-        i % 2 === 0 ? 4 : 6,
-        i % 2 === 0 ? 'cross_corpus_matches' : 'symbols',
+        6,
+        'symbols',
         false,
         true,
-        0.95
+        0.95,
+        1
       );
     }
     return { nodes, edges };
@@ -1327,6 +1375,7 @@ export function makeCounterweightFrame(
 
   return nodes.map((n) => {
     const separated = separateArchivePlacement(n, w, h, layoutStep);
+    const walkSeed = n.walkOffset !== undefined ? n.walkOffset : n.key;
     return {
       ...n,
       x: separated.x,
@@ -1334,9 +1383,26 @@ export function makeCounterweightFrame(
       size: separated.size,
       rot: 0 as const,
       shade: 255 as const,
-      index: counterweightGlyphIndex(n.collection, n.key, frame.steps[n.voice] ?? 0, layoutStep),
+      index: counterweightGlyphIndex(n.collection, walkSeed, frame.steps[n.voice] ?? 0, layoutStep),
     };
   });
+}
+
+const hollowPoolCache = new WeakMap<PetroglyphArchive, number[]>();
+
+function getSmoothHollowPool(archive: PetroglyphArchive): number[] {
+  const cached = hollowPoolCache.get(archive);
+  if (cached) return cached;
+  const pool: number[] = [];
+  for (const idx of COUNTERWEIGHT_CURATED_WALKS.symbols) {
+    const contours = archive.getGlyph(idx).contours;
+    if (contours.length >= 2 && contours.length <= 4) {
+      pool.push(idx);
+    }
+  }
+  const finalPool = pool.length > 0 ? pool : [...COUNTERWEIGHT_CURATED_WALKS.symbols];
+  hollowPoolCache.set(archive, finalPool);
+  return finalPool;
 }
 
 export function counterweightPlacements(
@@ -1347,11 +1413,19 @@ export function counterweightPlacements(
   layoutStep: number,
   activeCollection: ArchiveCollectionId = 'all'
 ): ArchivePlacement[] {
+  const frame = getCounterweightEvent(t);
   return makeCounterweightFrame(t, w, h, layoutStep).map((n, idx) => {
+    let baseIndex = n.index;
+    if (n.hollow && activeCollection === 'all') {
+      const pool = getSmoothHollowPool(archive);
+      const step = frame.steps[n.voice] ?? 0;
+      const pos = ((step + (n.walkOffset ?? 0) + layoutStep) % pool.length + pool.length) % pool.length;
+      baseIndex = pool[pos];
+    }
     const resolvedIdx =
       activeCollection !== 'all' && typeof archive.resolveInCollection === 'function'
-        ? archive.resolveInCollection(n.index, activeCollection)
-        : n.index;
+        ? archive.resolveInCollection(baseIndex, activeCollection)
+        : baseIndex;
     return {
       key: n.key,
       glyph: archive.getGlyph(resolvedIdx ?? idx),
