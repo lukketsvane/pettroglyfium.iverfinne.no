@@ -11,6 +11,15 @@ export const CONFLUENCE_VIEWS = [
   'view_mosaic',
   'view_globe',
   'view_stack',
+  'view_helix',
+  'view_herd',
+  'view_pendulum',
+  'view_script',
+  'view_carousel',
+  'view_ripple',
+  'view_atom',
+  'view_sea',
+  'view_bloom',
 ] as const;
 export type ConfluenceViewId = (typeof CONFLUENCE_VIEWS)[number];
 
@@ -18,7 +27,24 @@ export function isConfluenceView(id: string): id is ConfluenceViewId {
   return (CONFLUENCE_VIEWS as readonly string[]).includes(id);
 }
 
+export const FIXED_VIEWS: ReadonlySet<string> = new Set<ConfluenceViewId>([
+  'view_globe',
+  'view_stack',
+  'view_helix',
+  'view_herd',
+  'view_pendulum',
+  'view_script',
+  'view_carousel',
+  'view_ripple',
+  'view_atom',
+  'view_sea',
+  'view_bloom',
+]);
+
 type Pick = (index: number) => BuiltGlyph;
+type Depth = { z: number; p: ArchivePlacement };
+
+const backToFront = (parts: Depth[]) => parts.sort((a, b) => a.z - b.z).map((q) => q.p);
 
 const frac = (v: number) => v - Math.floor(v);
 const hash = (i: number) => frac(Math.sin(i * 127.1 + 311.7) * 43758.5453);
@@ -184,7 +210,7 @@ function globe(w: number, h: number, pick: Pick, t: number, step: number, speed:
   const tilt = 0.38 + 0.12 * Math.sin(t * 0.13);
   const ct = Math.cos(tilt);
   const stl = Math.sin(tilt);
-  const parts: Array<{ z: number; p: ArchivePlacement }> = [];
+  const parts: Depth[] = [];
   for (let i = 0; i < n; i++) {
     const y0 = 1 - (2 * (i + 0.5)) / n;
     const r0 = Math.sqrt(1 - y0 * y0);
@@ -199,7 +225,7 @@ function globe(w: number, h: number, pick: Pick, t: number, step: number, speed:
     const p = place(i, glyph, w / 2 + x0 * radius * k, h / 2 + y1 * radius * k, radius * 0.34 * k, Math.round(255 * (0.3 + 0.7 * near * near)));
     parts.push({ z: z1, p: z1 < 0 ? { ...p, flip: true } : p });
   }
-  return parts.sort((a, b) => a.z - b.z).map((q) => q.p);
+  return backToFront(parts);
 }
 
 function stack(w: number, h: number, pick: Pick, t: number, beat: number): ArchivePlacement[] {
@@ -223,6 +249,210 @@ function stack(w: number, h: number, pick: Pick, t: number, beat: number): Archi
   return out;
 }
 
+function helix(w: number, h: number, pick: Pick, t: number, speed: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const tall = h >= w;
+  const span = tall ? h : w;
+  const radius = (tall ? w : h) * 0.3;
+  const gap = m * 0.1;
+  const scroll = t * m * 0.1 * speed;
+  const spin = t * 0.5 * speed;
+  const base = Math.floor(scroll / gap);
+  const parts: Depth[] = [];
+  for (let i = base - 1; i <= base + Math.ceil(span / gap) + 1; i++) {
+    const along = i * gap - scroll;
+    for (let s = 0; s < 2; s++) {
+      const a = (i / 10) * Math.PI * 2 + spin + s * Math.PI;
+      const z = Math.cos(a);
+      const k = 3 / (3 - z * 0.9);
+      const across = Math.sin(a) * radius * k;
+      const near = (z + 1) / 2;
+      const shade = Math.round(255 * (0.28 + 0.72 * near * near));
+      const p = place(i * 2 + s, pick(i * 2 + s), tall ? w / 2 + across : along, tall ? along : h / 2 + across, m * 0.1 * k, shade);
+      parts.push({ z, p: z < 0 ? { ...p, flip: true } : p });
+    }
+  }
+  return backToFront(parts);
+}
+
+function herd(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const lanes = h > w * 1.3 ? 7 : 5;
+  const hop = Math.exp(-since * 5);
+  const out: ArchivePlacement[] = [];
+  for (let l = 0; l < lanes; l++) {
+    const d = l / (lanes - 1);
+    const depth = 0.55 + 0.45 * d;
+    const size = m * 0.2 * depth;
+    const y = h * (0.14 + 0.74 * d);
+    const spacing = size * (1.7 + 0.8 * hash(l + 1));
+    const off = t * m * 0.11 * depth * speed * (0.85 + 0.3 * hash(l + 5)) + hash(l + 9) * spacing * 4;
+    const last = Math.floor((w + size - off) / spacing);
+    for (let i = Math.ceil((-size - off) / spacing); i <= last; i++) {
+      const gait = Math.abs(Math.sin(t * 5 * speed + i * 1.7 + l));
+      const lift = size * (0.06 * gait + 0.3 * hop * (0.5 + 0.5 * hash(i * 7 + l)));
+      const jitter = size * 0.18 * (hash(i * 3 + l) - 0.5);
+      out.push(place(l * 1000 + i, pick(l * 977 + i * 13), i * spacing + off, y - lift + jitter, size * (0.9 + 0.2 * hash(i + l * 31)), Math.round(255 * (0.45 + 0.55 * depth))));
+    }
+  }
+  return out;
+}
+
+function pendulum(w: number, h: number, pick: Pick, t: number, step: number, speed: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const tall = h >= w;
+  const n = h > w * 1.3 ? 11 : 9;
+  const span = tall ? h : w;
+  const amp = (tall ? w : h) * 0.34;
+  const gap = (span * 0.86) / (n - 1);
+  const size = Math.min(gap * 0.85, m * 0.2);
+  const out: ArchivePlacement[] = [];
+  for (let i = 0; i < n; i++) {
+    const swing = Math.sin((2 * Math.PI * (18 + i) * t * speed) / 30);
+    const along = span * 0.07 + i * gap;
+    const p = place(i, pick(i * 13 + Math.floor((step + i * 0.5) / 4)), tall ? w / 2 + amp * swing : along, tall ? along : h / 2 + amp * swing, size);
+    out.push({ ...p, rot: -0.3 * swing });
+  }
+  return out;
+}
+
+function script(w: number, h: number, pick: Pick, beat: number): ArchivePlacement[] {
+  const cols = w > h * 1.2 ? 7 : w >= h * 0.8 ? 5 : 4;
+  const rows = Math.max(3, Math.round((cols * h) / w));
+  const cell = Math.min(w / (cols + 0.6), h / (rows + 0.6));
+  const x0 = (w - cell * cols) / 2;
+  const y0 = (h - cell * rows) / 2;
+  const per = cols * rows;
+  const done = Math.floor(beat);
+  const grow = beat - done;
+  const page = Math.floor(done / per);
+  const at = done - page * per;
+  const out: ArchivePlacement[] = [];
+  for (let c = 0; c < per; c++) {
+    const x = x0 + ((c % cols) + 0.5) * cell;
+    const y = y0 + (Math.floor(c / cols) + 0.5) * cell;
+    const carve = (g: number, size: number, shade: number) => {
+      const p = place(g, pick(g * 11 + 5), x + cell * 0.08 * (hash(g * 3) - 0.5), y + cell * 0.08 * (hash(g * 5) - 0.5), size, shade);
+      out.push({ ...p, rot: 0.16 * (hash(g * 7) - 0.5) });
+    };
+    if (c <= at) {
+      carve(page * per + c, cell * 0.64, c === at ? 255 : 215);
+    } else {
+      const fading = c === at + 1 ? 1 - grow : 1;
+      if (fading > 0) carve((page - 1) * per + c, cell * 0.64, Math.round(70 * fading));
+      if (c === at + 1 && grow > 0) carve(page * per + c, cell * 0.64 * grow, 255);
+    }
+  }
+  return out;
+}
+
+function carousel(w: number, h: number, pick: Pick, beat: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const tall = h >= w;
+  const big = m * 0.55;
+  const parts: Depth[] = [];
+  const mid = Math.round(beat);
+  for (let j = mid - 4; j <= mid + 4; j++) {
+    const d = j - beat;
+    const along = big * (0.62 * d + 0.25 * Math.tanh(2 * d));
+    const size = big * (0.42 + 0.58 * Math.exp(-d * d));
+    const shade = Math.round(255 * (0.35 + 0.65 * Math.exp(-d * d * 0.7)));
+    parts.push({ z: -Math.abs(d), p: place(j, pick(j * 5 + 1), tall ? w / 2 : w / 2 + along, tall ? h / 2 + along : h / 2, size, shade) });
+  }
+  return backToFront(parts);
+}
+
+function ripple(w: number, h: number, pick: Pick, t: number, beat: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const cell = m * 0.19;
+  const cols = Math.ceil(w / cell) + 1;
+  const rows = Math.ceil(h / (cell * 0.87)) + 1;
+  const front = (since / 1.1) * (Math.hypot(w, h) / 2);
+  const fade = Math.exp(-since * 1.1);
+  const kicks = Math.ceil(beat - 1e-6);
+  const out: ArchivePlacement[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = w / 2 + (c - (cols - 1) / 2 + (r % 2 ? 0.25 : -0.25)) * cell;
+      const y = h / 2 + (r - (rows - 1) / 2) * cell * 0.87;
+      const dist = Math.hypot(x - w / 2, y - h / 2);
+      const crest = Math.exp(-(((dist - front) / (m * 0.13)) ** 2)) * fade;
+      const id = r * 97 + c;
+      const size = cell * 0.5 * (1 + 1.1 * crest) * (1 + 0.04 * Math.sin(t * 2 + dist * 0.02));
+      out.push(place(id, pick(id * 7 + (dist < front ? kicks : kicks - 1) * 31), x, y, size, Math.round(110 + 145 * crest)));
+    }
+  }
+  return out;
+}
+
+function atom(w: number, h: number, pick: Pick, t: number, step: number, beat: number, speed: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const radius = m * 0.3;
+  const stretch = 1 + 0.5 * Math.max(0, h / w - 1);
+  const parts: Depth[] = [{ z: 0, p: place(0, pick(Math.ceil(beat - 1e-6) * 3), w / 2, h / 2, m * 0.26) }];
+  const tilt = 1.2;
+  for (let o = 0; o < 3; o++) {
+    const turn = (o * Math.PI) / 3 + t * 0.07 * speed;
+    const ct = Math.cos(turn);
+    const sn = Math.sin(turn);
+    for (let j = 0; j < 6; j++) {
+      const a = t * (0.55 + 0.12 * o) * speed + (j * Math.PI) / 3 + o;
+      const x0 = Math.cos(a);
+      const y0 = Math.sin(a) * Math.cos(tilt);
+      const z = Math.sin(a) * Math.sin(tilt);
+      const k = 3 / (3 - z);
+      const near = (z + 1) / 2;
+      const x = w / 2 + (x0 * ct - y0 * sn) * radius * k;
+      const y = h / 2 + (x0 * sn + y0 * ct) * radius * k * stretch;
+      parts.push({ z, p: place(1 + o * 10 + j, pick(o * 101 + j * 7 + Math.floor(step / 4)), x, y, m * 0.12 * k, Math.round(255 * (0.3 + 0.7 * near))) });
+    }
+  }
+  return backToFront(parts);
+}
+
+function sea(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const rows = h > w * 1.3 ? 6 : 4;
+  const swell = 1 + 0.7 * Math.exp(-since * 3);
+  const out: ArchivePlacement[] = [];
+  for (let r = 0; r < rows; r++) {
+    const d = r / (rows - 1);
+    const depth = 0.5 + 0.5 * d;
+    const size = m * 0.22 * depth;
+    const spacing = size * 1.6;
+    const kx = (Math.PI * 2) / (m * (0.9 + 0.4 * hash(r + 2)));
+    const amp = size * 0.32 * swell;
+    const drift = t * m * 0.05 * depth * speed * (r % 2 ? -1 : 1);
+    const last = Math.floor((w + size - drift) / spacing);
+    for (let i = Math.ceil((-size - drift) / spacing); i <= last; i++) {
+      const x = i * spacing + drift;
+      const ph = kx * x - 1.3 * speed * t + r * 1.3;
+      const p = place(r * 1000 + i, pick(r * 613 + i * 11), x, h * (0.16 + 0.72 * d) + amp * Math.sin(ph), size, Math.round(255 * (0.45 + 0.55 * depth)));
+      out.push({ ...p, rot: Math.atan(amp * kx * Math.cos(ph)) * 0.8, flip: r % 2 === 1 });
+    }
+  }
+  return out;
+}
+
+function bloom(w: number, h: number, pick: Pick, t: number, beat: number, since: number): ArchivePlacement[] {
+  const n = 48;
+  const c = (Math.min(w, h) * 0.47) / Math.sqrt(n);
+  const pulse = 1 + 0.08 * Math.exp(-since * 4);
+  const spin = t * 0.06;
+  const top = Math.floor(beat) + 1;
+  const out: ArchivePlacement[] = [];
+  for (let j = top - n; j <= top; j++) {
+    const q = beat - j;
+    const fade = Math.min(1, (n - q) / 6);
+    if (q < 0 || fade <= 0) continue;
+    const r = c * Math.sqrt(q + 0.35) * pulse;
+    const a = j * 2.399963 + spin;
+    const size = c * 1.75 * Math.min(1, q * 1.5) * (0.75 + 0.25 * Math.min(1, q / 10));
+    out.push(place(j, pick(j * 3 + 7), w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r, size, Math.round(255 * fade)));
+  }
+  return out;
+}
+
 export function buildConfluenceView(
   id: ConfluenceViewId,
   w: number,
@@ -232,7 +462,8 @@ export function buildConfluenceView(
   step: number,
   collection: ArchiveCollectionId,
   speed = 1,
-  beat = step
+  beat = step,
+  since = 1
 ): ArchivePlacement[] {
   const pick: Pick = (index) => archive.getCollectionGlyph(collection, index);
   switch (id) {
@@ -254,6 +485,24 @@ export function buildConfluenceView(
       return globe(w, h, pick, t, step, speed);
     case 'view_stack':
       return stack(w, h, pick, t, beat);
+    case 'view_helix':
+      return helix(w, h, pick, t, speed);
+    case 'view_herd':
+      return herd(w, h, pick, t, speed, since);
+    case 'view_pendulum':
+      return pendulum(w, h, pick, t, step, speed);
+    case 'view_script':
+      return script(w, h, pick, beat);
+    case 'view_carousel':
+      return carousel(w, h, pick, beat);
+    case 'view_ripple':
+      return ripple(w, h, pick, t, beat, since);
+    case 'view_atom':
+      return atom(w, h, pick, t, step, beat, speed);
+    case 'view_sea':
+      return sea(w, h, pick, t, speed, since);
+    case 'view_bloom':
+      return bloom(w, h, pick, t, beat, since);
   }
 }
 

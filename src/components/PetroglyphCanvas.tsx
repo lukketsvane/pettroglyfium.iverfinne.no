@@ -18,7 +18,7 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
-import { applyFrame, buildConfluenceView, frameFit, inflate, isConfluenceView, spaceOut } from './confluenceViews';
+import { applyFrame, buildConfluenceView, FIXED_VIEWS, frameFit, inflate, isConfluenceView, spaceOut } from './confluenceViews';
 import type { FrameFit } from './confluenceViews';
 import {
   COLLECTION_BLIND_SCENES,
@@ -29,8 +29,8 @@ import {
   getConfluenceShot,
 } from './confluenceScore';
 
-const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings', 'view_globe', 'view_stack']);
-const AS_DRAWN = new Set<string>(['view_globe', 'view_stack']);
+const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings']);
+const IDLE_VIEWS = ['view_rings', 'view_bloom', 'view_globe', 'view_helix', 'view_sea'] as const;
 
 const SQUARE_STAGE =
   typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);
@@ -708,6 +708,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     confluenceCueAt: -1,
     confluenceKicks: 0,
     kickCount: 0,
+    dissolveAt: -10,
+    dissolveDur: 0,
+    idleComp: '',
     confluenceBlinkUntil: 0,
     frames: [] as Array<FrameFit & { comp: string }>,
     lastAutoCutTime: 0,
@@ -794,6 +797,20 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const snap = document.createElement('canvas');
+    const dissolveFrom = (dur: number, at: number) => {
+      if (snap.width !== canvas.width || snap.height !== canvas.height) {
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+      }
+      const sctx = snap.getContext('2d');
+      if (!sctx) return;
+      sctx.clearRect(0, 0, snap.width, snap.height);
+      sctx.drawImage(canvas, 0, 0);
+      stateRef.current.dissolveAt = at;
+      stateRef.current.dissolveDur = dur;
+    };
 
     const grainCanvas = createGrainCanvas();
     const grainPattern = ctx.createPattern(grainCanvas, 'repeat');
@@ -1218,6 +1235,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       if (confluenceCue && st.confluenceCueAt !== confluenceCue.at) {
         st.confluenceCueAt = confluenceCue.at;
         st.confluenceKicks = 0;
+        if (confluenceCue.dissolve && (playing || trackTime > 0.2)) dissolveFrom(confluenceCue.dissolve, timeSec);
       }
       const adaptiveDirective = adaptiveDirector.step(r, dt, playing, react, activeTrack.id);
 
@@ -1269,7 +1287,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           : confluenceCue
           ? playing || trackTime > 0.2
             ? confluenceComposition(confluenceCue, st.confluenceKicks)
-            : 'view_rings'
+            : IDLE_VIEWS[Math.floor(timeSec / 9) % IDLE_VIEWS.length]
           : kammerAuto
           ? getKammerCue(trackTime).composition
           : fraktalAuto
@@ -1284,6 +1302,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             : activeTrack.defaultComposition
           : compMode;
 
+      if (confluenceCue && !(playing || trackTime > 0.2) && st.idleComp !== activeComp) {
+        if (st.idleComp) dissolveFrom(1.4, timeSec);
+        st.idleComp = activeComp;
+      }
       if (st.lastLook !== activeLookId || st.lastComp !== activeComp) {
         st.chapterFade = 0.68;
       }
@@ -1527,18 +1549,20 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         const first = captured.length;
         if(counterweightAuto||fraktalAuto||kammerAuto||confluenceBlackout) {
         } else if (isConfluenceView(activeComp)) {
+          const live = playing || trackTime > 0.2;
+          const since = live ? timeSec - st.lastOnsetTime : ((timeSec * 0.8) % 1) / 0.8;
+          const kicks = live ? st.kickCount : Math.floor(timeSec * 0.8) + 1;
           for (const p of buildConfluenceView(
             activeComp,
             w,
             h,
             archive,
-            playing || trackTime > 0.2 ? trackTime : timeSec,
-            playing || trackTime > 0.2 ? Math.floor(st.kickWalkF) : Math.floor(timeSec * 1.5),
+            live ? trackTime : timeSec,
+            live ? Math.floor(st.kickWalkF) : Math.floor(timeSec * 1.5),
             currentCollection,
             react / 1.15,
-            playing || trackTime > 0.2
-              ? st.kickCount - Math.pow(1 - clamp((timeSec - st.lastOnsetTime) / 0.22, 0, 1), 3)
-              : timeSec * 0.8
+            kicks - Math.pow(1 - clamp(since / 0.22, 0, 1), 3),
+            since
           )) {
             emit(p);
           }
@@ -3434,9 +3458,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(archive&&!silence){
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
-        const spaced=(list:ArchivePlacement[],fw:number,fh:number,comp:string)=>DENSE_BY_DESIGN.has(comp)?list:spaceOut(isConfluenceView(comp)?list:inflate(list,fw,fh));
+        const spaced=(list:ArchivePlacement[],fw:number,fh:number,comp:string)=>DENSE_BY_DESIGN.has(comp)||FIXED_VIEWS.has(comp)?list:spaceOut(isConfluenceView(comp)?list:inflate(list,fw,fh));
         const framed=(list:ArchivePlacement[],slot:number,fw:number,fh:number,comp:string)=>{
-          const target=AS_DRAWN.has(comp)?{s:1,cx:fw/2,cy:fh/2}:frameFit(list,fw,fh,comp==='view_warp'?0:0.085);
+          const target=FIXED_VIEWS.has(comp)?{s:1,cx:fw/2,cy:fh/2}:frameFit(list,fw,fh,comp==='view_warp'?0:0.085);
           const prev=st.frames[slot];
           const k=!prev||prev.comp!==comp?1:1-Math.exp(-dt/0.8);
           const next={
@@ -3537,6 +3561,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         });
       } else {
         for (const n of forms) if (onScreen(n)) drawForm(n);
+      }
+      const fadeLeft = st.dissolveDur > 0 ? 1 - (timeSec - st.dissolveAt) / st.dissolveDur : 0;
+      if (fadeLeft > 0 && fadeLeft <= 1) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = fadeLeft * fadeLeft * (3 - 2 * fadeLeft);
+        ctx.drawImage(snap, 0, 0);
+        ctx.restore();
       }
 
       if (confluenceShot) {

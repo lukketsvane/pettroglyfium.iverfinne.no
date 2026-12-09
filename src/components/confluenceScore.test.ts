@@ -156,3 +156,15 @@ test('globe draws back to front and stack centres the current glyph', async () =
   assert.ok(front && front.size === 195 && Math.abs(front.x - 195) < 1e-9 && front.shade === 255);
   assert.ok(stack.every((p) => p.key <= 5));
 });
+
+test('every view builds finite placements on phone and square frames', async () => {
+  const { buildConfluenceView, CONFLUENCE_VIEWS } = await import('./confluenceViews');
+  const archive = { getCollectionGlyph: (_c: string, i: number) => ({ archiveIndex: i }) } as unknown as Parameters<typeof buildConfluenceView>[3];
+  for (const id of CONFLUENCE_VIEWS) {
+    for (const [w, h] of [[390, 844], [540, 540], [1440, 900]]) {
+      const list = buildConfluenceView(id, w, h, archive, 37.5, 41, 'world', 1, 12.4, 0.3);
+      assert.ok(list.length >= 6, `${id} ${w}x${h}`);
+      assert.ok(list.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && p.size >= 0 && p.size < Math.max(w, h)), `${id} ${w}x${h}`);
+    }
+  }
+});
