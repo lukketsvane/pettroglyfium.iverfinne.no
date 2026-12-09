@@ -30,7 +30,7 @@ import {
 } from './confluenceScore';
 
 const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings']);
-const IDLE_VIEWS = ['view_rings', 'view_bloom', 'view_globe', 'view_helix', 'view_sea'] as const;
+const IDLE_VIEWS = ['view_rings', 'view_bloom', 'view_globe', 'view_spirograph', 'view_helix', 'view_wallpaper', 'view_sea'] as const;
 
 const SQUARE_STAGE =
   typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);

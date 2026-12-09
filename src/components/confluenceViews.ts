@@ -20,6 +20,11 @@ export const CONFLUENCE_VIEWS = [
   'view_atom',
   'view_sea',
   'view_bloom',
+  'view_cairn',
+  'view_wallpaper',
+  'view_spirograph',
+  'view_school',
+  'view_burst',
 ] as const;
 export type ConfluenceViewId = (typeof CONFLUENCE_VIEWS)[number];
 
@@ -39,6 +44,11 @@ export const FIXED_VIEWS: ReadonlySet<string> = new Set<ConfluenceViewId>([
   'view_atom',
   'view_sea',
   'view_bloom',
+  'view_cairn',
+  'view_wallpaper',
+  'view_spirograph',
+  'view_school',
+  'view_burst',
 ]);
 
 type Pick = (index: number) => BuiltGlyph;
@@ -436,7 +446,7 @@ function sea(w: number, h: number, pick: Pick, t: number, speed: number, since: 
 
 function bloom(w: number, h: number, pick: Pick, t: number, beat: number, since: number): ArchivePlacement[] {
   const n = 48;
-  const c = (Math.min(w, h) * 0.47) / Math.sqrt(n);
+  const c = (Math.min(w, h) * 0.42) / Math.sqrt(n);
   const pulse = 1 + 0.08 * Math.exp(-since * 4);
   const spin = t * 0.06;
   const top = Math.floor(beat) + 1;
@@ -450,6 +460,137 @@ function bloom(w: number, h: number, pick: Pick, t: number, beat: number, since:
     const size = c * 1.75 * Math.min(1, q * 1.5) * (0.75 + 0.25 * Math.min(1, q / 10));
     out.push(place(j, pick(j * 3 + 7), w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r, size, Math.round(255 * fade)));
   }
+  return out;
+}
+
+function cairn(w: number, h: number, pick: Pick, beat: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const cols = w > h * 1.2 ? 5 : 3;
+  const lane = w / cols;
+  const size = Math.min(lane * 0.62, m * 0.24);
+  const rise = size * 0.8;
+  const cycle = cols * 9;
+  const kicks = Math.ceil(beat - 1e-6);
+  const stack = (from: number, to: number, drop: number) => {
+    const level = new Array<number>(cols).fill(1);
+    const out: ArchivePlacement[] = [];
+    for (let c = 0; c < cols; c++) {
+      const g = Math.floor(from / cycle) * cols + c;
+      out.push(place(-1 - g, pick(g * 5 + 3), (c + 0.5) * lane, h - size * 0.62 + drop, size * 1.15));
+    }
+    for (let k = from; k <= to; k++) {
+      const a = Math.floor(hash(k) * cols);
+      const b = Math.floor(hash(k + 0.5) * cols);
+      const c = level[a] <= level[b] ? a : b;
+      const y = h - size * 0.62 - level[c] * rise;
+      level[c] += 1;
+      const fall = k === to && drop === 0 ? Math.min(1, since / 0.3) : 1;
+      const x = (c + 0.5) * lane + size * 0.16 * (hash(k * 3) - 0.5);
+      const p = place(k, pick(k * 7 + 2), x, y - (1 - fall * fall) * h * 0.7 + drop, size * (0.85 + 0.25 * hash(k * 5)));
+      out.push({ ...p, rot: 0.24 * (hash(k * 9) - 0.5) });
+    }
+    return out;
+  };
+  const base = Math.floor(kicks / cycle) * cycle;
+  const now = stack(base, kicks, 0);
+  if (kicks === base && since < 0.6) return [...stack(base - cycle, base - 1, (since / 0.6) ** 2 * h), ...now];
+  return now;
+}
+
+function wallpaper(w: number, h: number, pick: Pick, t: number, beat: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const cell = m * 0.42 * (1 + 0.05 * Math.exp(-since * 4));
+  const turn = t * 0.03;
+  const ct = Math.cos(turn);
+  const sn = Math.sin(turn);
+  const motif = pick(Math.floor(beat / 4) * 13 + 1);
+  const core = pick(Math.floor((beat + 2) / 4) * 17 + 4);
+  const reach = Math.hypot(w, h) / 2 + cell;
+  const n = Math.ceil(reach / cell);
+  const out: ArchivePlacement[] = [];
+  for (let gy = -n; gy <= n; gy++) {
+    for (let gx = -n; gx <= n; gx++) {
+      const ux = gx * cell + (t * m * 0.02) % cell;
+      const uy = gy * cell;
+      if (Math.hypot(ux, uy) > reach) continue;
+      const cx = w / 2 + ux * ct - uy * sn;
+      const cy = h / 2 + ux * sn + uy * ct;
+      const id = (gy + n) * 101 + gx + n;
+      out.push({ ...place(id * 5, core, cx, cy, cell * 0.3), rot: turn });
+      for (let q = 0; q < 4; q++) {
+        const a = turn + (q * Math.PI) / 2 + Math.PI / 4;
+        const r = cell * 0.35;
+        out.push({ ...place(id * 5 + q + 1, motif, cx + Math.cos(a) * r, cy + Math.sin(a) * r, cell * 0.34), rot: turn + (q * Math.PI) / 2, flip: q % 2 === 1 });
+      }
+    }
+  }
+  return out;
+}
+
+function spirograph(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const big = 5;
+  const small = 3;
+  const arm = 4.4 + 0.8 * Math.sin(t * 0.11);
+  const scale = (m * 0.4) / (big - small + arm);
+  const stretch = 1 + 0.35 * Math.max(0, h / w - 1);
+  const turn = t * 0.05;
+  const period = Math.PI * 2 * small;
+  const n = 44;
+  const pulse = 1 + 0.25 * Math.exp(-since * 5);
+  const out: ArchivePlacement[] = [];
+  for (let i = 0; i < n; i++) {
+    const u = (i / n) * period + t * 0.22 * speed;
+    const k = (big - small) / small;
+    const px = (big - small) * Math.cos(u) + arm * Math.cos(k * u);
+    const py = (big - small) * Math.sin(u) - arm * Math.sin(k * u);
+    const dx = -(big - small) * Math.sin(u) - arm * k * Math.sin(k * u);
+    const x = (px * Math.cos(turn) - py * Math.sin(turn)) * scale;
+    const y = (px * Math.sin(turn) + py * Math.cos(turn)) * scale * stretch;
+    out.push({ ...place(i, pick(i * 9 + 6), w / 2 + x, h / 2 + y, m * 0.09 * pulse), flip: dx < 0 });
+  }
+  return out;
+}
+
+function school(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const n = 34;
+  const scare = 1 + 0.5 * Math.exp(-since * 4);
+  const out: ArchivePlacement[] = [];
+  const centre = (s: number) => [w / 2 + w * 0.22 * Math.sin(s * 0.23), h / 2 + h * 0.22 * Math.sin(s * 0.31 + 1)];
+  for (let i = 0; i < n; i++) {
+    const lag = hash(i + 3) * 6;
+    const s = t * speed - lag;
+    const [x0, y0] = centre(s);
+    const [x1, y1] = centre(s + 0.05);
+    const head = Math.atan2(y1 - y0, x1 - x0);
+    const side = (hash(i + 7) - 0.5) * m * 0.62 * scare;
+    const wob = Math.sin(t * 3 + i) * m * 0.015;
+    const x = x0 - Math.sin(head) * side + Math.cos(head) * wob;
+    const y = y0 + Math.cos(head) * side + Math.sin(head) * wob;
+    const p = place(i, pick(i * 23 + 9), x, y, m * (0.085 + 0.04 * hash(i + 11)));
+    out.push({ ...p, flip: Math.cos(head) < 0, rot: Math.atan(Math.tan(head)) * 0.4 });
+  }
+  return out;
+}
+
+function burst(w: number, h: number, pick: Pick, beat: number, since: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const kicks = Math.ceil(beat - 1e-6);
+  const out: ArchivePlacement[] = [];
+  for (let j = 3; j >= 0; j--) {
+    const age = since + j * 0.5;
+    const fade = 1 - age / 1.8;
+    if (fade <= 0) continue;
+    const reach = m * (0.1 + 0.62 * (1 - Math.exp(-age * 2.6)));
+    const k = kicks - j;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + k * 2.399963;
+      const stretch = h > w * 1.3 ? 1.5 : 1;
+      out.push(place(k * 20 + i, pick(k * 17 + i), w / 2 + Math.cos(a) * reach, h / 2 + Math.sin(a) * reach * stretch, m * 0.1 * (0.6 + 0.5 * fade), Math.round(255 * fade)));
+    }
+  }
+  out.push(place(-1, pick(kicks * 3 + 1), w / 2, h / 2, m * 0.24 * (1 + 0.15 * Math.exp(-since * 6))));
   return out;
 }
 
@@ -503,6 +644,16 @@ export function buildConfluenceView(
       return sea(w, h, pick, t, speed, since);
     case 'view_bloom':
       return bloom(w, h, pick, t, beat, since);
+    case 'view_cairn':
+      return cairn(w, h, pick, beat, since);
+    case 'view_wallpaper':
+      return wallpaper(w, h, pick, t, beat, since);
+    case 'view_spirograph':
+      return spirograph(w, h, pick, t, speed, since);
+    case 'view_school':
+      return school(w, h, pick, t, speed, since);
+    case 'view_burst':
+      return burst(w, h, pick, beat, since);
   }
 }
 
