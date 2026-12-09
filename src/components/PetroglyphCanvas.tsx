@@ -18,7 +18,8 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
-import { buildConfluenceView, isConfluenceView, spaceOut } from './confluenceViews';
+import { applyFrame, buildConfluenceView, frameFit, isConfluenceView, spaceOut } from './confluenceViews';
+import type { FrameFit } from './confluenceViews';
 import {
   COLLECTION_BLIND_SCENES,
   CONFLUENCE_TRACK_ID,
@@ -706,6 +707,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     confluenceCueAt: -1,
     confluenceKicks: 0,
     confluenceBlinkUntil: 0,
+    frames: [] as Array<FrameFit & { comp: string }>,
     lastAutoCutTime: 0,
     strands: buildMineralStrands(92),
     ghostSlots: buildGhostChorusSlots(),
@@ -3425,6 +3427,19 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }else if(archive&&!silence){
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
         const spaced=(list:ArchivePlacement[])=>DENSE_BY_DESIGN.has(activeComp)?list:spaceOut(list);
+        const framed=(list:ArchivePlacement[],slot:number,fw:number,fh:number,comp:string)=>{
+          const target=frameFit(list,fw,fh);
+          const prev=st.frames[slot];
+          const k=!prev||prev.comp!==comp?1:1-Math.exp(-dt/0.8);
+          const next={
+            s:(prev?.s??target.s)+(target.s-(prev?.s??target.s))*k,
+            cx:(prev?.cx??target.cx)+(target.cx-(prev?.cx??target.cx))*k,
+            cy:(prev?.cy??target.cy)+(target.cy-(prev?.cy??target.cy))*k,
+            comp,
+          };
+          st.frames[slot]=next;
+          return applyFrame(list,fw,fh,next);
+        };
         if(confluenceSplit&&confluenceShot){
           const pw=stacked?w:w/2,ph=stacked?h/2:h;
           const travel=confluenceSplit.merge?confluenceShot.progress/2:0;
@@ -3441,14 +3456,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
                 offY:stacked?(index===0?travel*ph:ph-travel*ph):0,
               });
           };
-          const first=panel(spaced(captured.slice(0,splitIndex)),0);
+          const first=panel(framed(spaced(captured.slice(0,splitIndex)),1,pw,ph,activeComp),0);
           const second=confluenceSplit.mirror
             ? first.map(f=>({...f,key:f.key+100000,x:w-f.x,y:stacked?f.y+ph-2*travel*ph:f.y,rot:-f.rot,flip:!f.flip}))
-            : panel(spaced(captured.slice(splitIndex)),1);
+            : panel(framed(spaced(captured.slice(splitIndex)),2,pw,ph,confluenceSplit.composition??activeComp),1);
           splitCount=first.length;
           forms=[...first,...second];
         }else{
-          forms=spaced(captured).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+          forms=framed(spaced(captured),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
           if(confluenceShot)forms=directPlacements(forms,w,h,{
             angle:confluenceShot.angle,
             depth:confluenceShot.depth,

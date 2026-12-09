@@ -221,3 +221,43 @@ export function spaceOut<T extends { x: number; y: number; size: number }>(list:
   }
   return list.map((f, i) => (scale[i] < 1 ? { ...f, size: scale[i] < 0.3 ? 0 : f.size * scale[i] } : f));
 }
+
+export interface FrameFit {
+  s: number;
+  cx: number;
+  cy: number;
+}
+
+export function frameFit<T extends { x: number; y: number; size: number }>(
+  list: readonly T[],
+  w: number,
+  h: number,
+  margin = 0.06,
+  maxScale = 1.7
+): FrameFit {
+  const live = list.filter((f) => f.size > 0);
+  if (live.length < 3) return { s: 1, cx: w / 2, cy: h / 2 };
+  const xs = live.map((f) => f.x).sort((a, b) => a - b);
+  const ys = live.map((f) => f.y).sort((a, b) => a - b);
+  const sizes = live.map((f) => f.size).sort((a, b) => a - b);
+  const q = (a: number[], p: number) => a[Math.round(p * (a.length - 1))];
+  const pad = q(sizes, 0.5) * 0.55;
+  const x0 = q(xs, 0.03) - pad;
+  const x1 = q(xs, 0.97) + pad;
+  const y0 = q(ys, 0.03) - pad;
+  const y1 = q(ys, 0.97) + pad;
+  const fit = Math.min((w * (1 - 2 * margin)) / Math.max(1, x1 - x0), (h * (1 - 2 * margin)) / Math.max(1, y1 - y0));
+  const s = Math.min(maxScale, Math.max(1, fit));
+  const pull = Math.min(1, (s - 1) * 4);
+  return { s, cx: w / 2 + ((x0 + x1) / 2 - w / 2) * pull, cy: h / 2 + ((y0 + y1) / 2 - h / 2) * pull };
+}
+
+export function applyFrame<T extends { x: number; y: number; size: number }>(
+  list: readonly T[],
+  w: number,
+  h: number,
+  f: FrameFit
+): T[] {
+  if (Math.abs(f.s - 1) < 1e-3 && Math.abs(f.cx - w / 2) < 0.5 && Math.abs(f.cy - h / 2) < 0.5) return list as T[];
+  return list.map((n) => ({ ...n, x: w / 2 + (n.x - f.cx) * f.s, y: h / 2 + (n.y - f.cy) * f.s, size: n.size * f.s }));
+}

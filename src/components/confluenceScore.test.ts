@@ -121,3 +121,13 @@ test('montage, orbit and spacing helpers behave', async () => {
   assert.equal(hero[0].size, 300);
   assert.equal(hero[1].size, 0);
 });
+
+test('frameFit zooms a small centred cluster to fill the frame and leaves full layouts alone', async () => {
+  const { frameFit } = await import('./confluenceViews');
+  const cluster = Array.from({ length: 12 }, (_, i) => ({ x: 180 + (i % 4) * 10, y: 400 + Math.floor(i / 4) * 10, size: 8 }));
+  const tight = frameFit(cluster, 390, 844);
+  assert.equal(tight.s, 1.7);
+  assert.ok(Math.abs(tight.cx - 195) < 1 && Math.abs(tight.cy - 410) < 1);
+  const full = Array.from({ length: 20 }, (_, i) => ({ x: 20 + (i % 5) * 87, y: 40 + Math.floor(i / 5) * 250, size: 60 }));
+  assert.equal(frameFit(full, 390, 844).s, 1);
+});
