@@ -28,7 +28,7 @@ import {
   getConfluenceShot,
 } from './confluenceScore';
 
-const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp']);
+const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings']);
 
 const SQUARE_STAGE =
   typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);
@@ -1210,6 +1210,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const confluenceShot = confluenceCue && (playing || trackTime > 0.2) ? getConfluenceShot(trackTime) : null;
       const react = st.smoothReactivity * (confluenceShot?.energy ?? 1);
       const confluenceSplit = confluenceShot && confluenceCue?.split ? confluenceCue.split : null;
+      const stacked = h > w * 1.1;
       if (confluenceCue && st.confluenceCueAt !== confluenceCue.at) {
         st.confluenceCueAt = confluenceCue.at;
         st.confluenceKicks = 0;
@@ -3374,10 +3375,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         if (confluenceSplit) {
           const rightCollection =
             (chosenCollection ?? 'all') === 'all' ? confluenceSplit.collection : currentCollection;
-          if (confluenceSplit.solo !== 'right') runScene(activeComp, currentCollection, w / 2, h);
+          const pw = stacked ? w : w / 2;
+          const ph = stacked ? h / 2 : h;
+          if (confluenceSplit.solo !== 'right') runScene(activeComp, currentCollection, pw, ph);
           splitIndex = captured.length;
           if (!confluenceSplit.mirror && confluenceSplit.solo !== 'left') {
-            runScene(confluenceSplit.composition ?? activeComp, rightCollection, w / 2, h);
+            runScene(confluenceSplit.composition ?? activeComp, rightCollection, pw, ph);
           }
           activeOverlays = { edges: [], badges: [] };
         } else {
@@ -3423,20 +3426,35 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
         const spaced=(list:ArchivePlacement[])=>DENSE_BY_DESIGN.has(activeComp)?list:spaceOut(list);
         if(confluenceSplit&&confluenceShot){
-          const half=w/2;
-          const merge=confluenceSplit.merge?confluenceShot.progress*half/2:0;
-          const panel=(list:ArchivePlacement[],offset:number,sign:number)=>directPlacements(
-            list.map(n=>cameraPlacement(separateArchivePlacement(n,half,h,layout),half,h,zoom)),half,h,confluenceShot,sign,offset
-          );
-          const left=panel(spaced(captured.slice(0,splitIndex)),merge,1);
-          const right=confluenceSplit.mirror
-            ? left.map(f=>({...f,key:f.key+100000,x:w-f.x,rot:-f.rot,flip:!f.flip}))
-            : panel(spaced(captured.slice(splitIndex)),half-merge,-1);
-          splitCount=left.length;
-          forms=[...left,...right];
+          const pw=stacked?w:w/2,ph=stacked?h/2:h;
+          const travel=confluenceSplit.merge?confluenceShot.progress/2:0;
+          const converge=confluenceCue?.camera==='converge';
+          const panel=(list:ArchivePlacement[],index:number)=>{
+            const sign=index===0?1:-1;
+            return directPlacements(
+              list.map(n=>cameraPlacement(separateArchivePlacement(n,pw,ph,layout),pw,ph,zoom)),pw,ph,{
+                angle:confluenceShot.angle*(stacked?1:sign),
+                depth:confluenceShot.depth,
+                dx:stacked&&converge?0:confluenceShot.panX*pw*sign,
+                dy:stacked&&converge?confluenceShot.panX*ph*sign:confluenceShot.panY*ph,
+                offX:stacked?0:index===0?travel*pw:pw-travel*pw,
+                offY:stacked?(index===0?travel*ph:ph-travel*ph):0,
+              });
+          };
+          const first=panel(spaced(captured.slice(0,splitIndex)),0);
+          const second=confluenceSplit.mirror
+            ? first.map(f=>({...f,key:f.key+100000,x:w-f.x,y:stacked?f.y+ph-2*travel*ph:f.y,rot:-f.rot,flip:!f.flip}))
+            : panel(spaced(captured.slice(splitIndex)),1);
+          splitCount=first.length;
+          forms=[...first,...second];
         }else{
           forms=spaced(captured).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
-          if(confluenceShot)forms=directPlacements(forms,w,h,confluenceShot);
+          if(confluenceShot)forms=directPlacements(forms,w,h,{
+            angle:confluenceShot.angle,
+            depth:confluenceShot.depth,
+            dx:confluenceShot.panX*w,
+            dy:confluenceShot.panY*h,
+          });
         }
       }else if(silence)sequence.clear();
       const onScreen = (n: ArchivePlacement) =>
@@ -3469,20 +3487,26 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         }
       };
       if (confluenceSplit && !confluenceSplit.merge) {
-        const half = w / 2;
-        const gap = Math.max(2, w * 0.006);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, 0, half - gap / 2, h);
-        ctx.clip();
-        for (let i = 0; i < splitCount; i++) if (onScreen(forms[i])) drawForm(forms[i]);
-        ctx.restore();
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(half + gap / 2, 0, half - gap / 2, h);
-        ctx.clip();
-        for (let i = splitCount; i < forms.length; i++) if (onScreen(forms[i])) drawForm(forms[i]);
-        ctx.restore();
+        const gap = Math.max(2, Math.min(w, h) * 0.006);
+        const panes = stacked
+          ? [
+              [0, 0, w, h / 2 - gap / 2],
+              [0, h / 2 + gap / 2, w, h / 2 - gap / 2],
+            ]
+          : [
+              [0, 0, w / 2 - gap / 2, h],
+              [w / 2 + gap / 2, 0, w / 2 - gap / 2, h],
+            ];
+        panes.forEach(([px, py, pw, ph], pane) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(px, py, pw, ph);
+          ctx.clip();
+          const from = pane === 0 ? 0 : splitCount;
+          const to = pane === 0 ? splitCount : forms.length;
+          for (let i = from; i < to; i++) if (onScreen(forms[i])) drawForm(forms[i]);
+          ctx.restore();
+        });
       } else {
         for (const n of forms) if (onScreen(n)) drawForm(n);
       }
@@ -3498,8 +3522,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           ctx.fillRect(0, 0, w, h);
         }
         if (confluenceShot.iris < 0.999) {
-          const cx = confluenceShot.irisX * w;
-          const cy = confluenceShot.irisY * h;
+          const solo = stacked && confluenceSplit?.solo;
+          const cx = (solo ? 0.5 : confluenceShot.irisX) * w;
+          const cy = (solo ? confluenceShot.irisX : confluenceShot.irisY) * h;
           const reach = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
           ctx.fillStyle = '#000000';
           ctx.beginPath();

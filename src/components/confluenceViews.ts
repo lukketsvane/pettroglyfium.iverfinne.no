@@ -1,7 +1,7 @@
 import type { ArchiveCollectionId, BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchivePlacement } from './archiveViewMorph';
 
-export const CONFLUENCE_VIEWS = ['view_grid', 'view_frieze', 'view_rain', 'view_warp'] as const;
+export const CONFLUENCE_VIEWS = ['view_grid', 'view_frieze', 'view_rain', 'view_warp', 'view_rings', 'view_column', 'view_mosaic'] as const;
 export type ConfluenceViewId = (typeof CONFLUENCE_VIEWS)[number];
 
 export function isConfluenceView(id: string): id is ConfluenceViewId {
@@ -110,6 +110,62 @@ function warp(w: number, h: number, pick: Pick, t: number, speed: number): Archi
   return parts.sort((a, b) => b.z - a.z).map((q) => q.p);
 }
 
+function rings(w: number, h: number, pick: Pick, t: number, step: number, speed: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const out: ArchivePlacement[] = [place(0, pick(Math.floor(step / 4)), w / 2, h / 2, m * 0.2)];
+  const reach = Math.hypot(w, h) / 2;
+  const shift = Math.floor(step / 2);
+  for (let k = 0; k < 9; k++) {
+    const r = m * (0.24 + 0.15 * k);
+    if (r > reach + m * 0.1) break;
+    const size = m * (0.075 + 0.012 * k);
+    const n = Math.max(6, Math.floor((Math.PI * 2 * r) / (size * 1.55)));
+    const spin = (k % 2 === 0 ? 1 : -1) * (0.22 - 0.015 * k) * speed * t;
+    for (let j = 0; j < n; j++) {
+      const a = spin + (j / n) * Math.PI * 2;
+      out.push(place(1 + k * 100 + j, pick(k * 131 + j + shift), w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r, size));
+    }
+  }
+  return out;
+}
+
+function column(w: number, h: number, pick: Pick, t: number, speed: number): ArchivePlacement[] {
+  const big = Math.min(w * 0.5, h * 0.22);
+  const small = big * 0.38;
+  return [
+    ...stream(h, w / 2, big, -big * 0.32 * speed, t, 17, pick, 0, false),
+    ...stream(h, w / 2 - big * 0.95, small, small * 0.6 * speed, t, 503, pick, 200, false),
+    ...stream(h, w / 2 + big * 0.95, small, small * 0.6 * speed, t, 907, pick, 400, false),
+  ];
+}
+
+const mosaicCache = new Map<string, Array<{ x: number; y: number; r: number }>>();
+
+function mosaicLayout(w: number, h: number) {
+  const id = `${Math.round(w)}x${Math.round(h)}`;
+  const hit = mosaicCache.get(id);
+  if (hit) return hit;
+  const m = Math.min(w, h);
+  const discs: Array<{ x: number; y: number; r: number }> = [{ x: w / 2, y: h / 2, r: m * 0.2 }];
+  let seed = 1;
+  for (const r of [0.12, 0.095, 0.075, 0.06, 0.048, 0.038]) {
+    for (let tries = 0; tries < 900; tries++) {
+      const rr = r * m;
+      const x = rr + hash(seed++) * (w - 2 * rr);
+      const y = rr + hash(seed++) * (h - 2 * rr);
+      if (discs.every((d) => Math.hypot(d.x - x, d.y - y) > d.r + rr + m * 0.025)) discs.push({ x, y, r: rr });
+    }
+  }
+  mosaicCache.set(id, discs);
+  return discs;
+}
+
+function mosaic(w: number, h: number, pick: Pick, step: number): ArchivePlacement[] {
+  return mosaicLayout(w, h).map((d, i) =>
+    place(i, pick(i * 37 + Math.floor((step + Math.floor(hash(i + 5) * 8)) / 8)), d.x, d.y, d.r * 1.7)
+  );
+}
+
 export function buildConfluenceView(
   id: ConfluenceViewId,
   w: number,
@@ -130,6 +186,12 @@ export function buildConfluenceView(
       return rain(w, h, pick, t, speed);
     case 'view_warp':
       return warp(w, h, pick, t, speed);
+    case 'view_rings':
+      return rings(w, h, pick, t, step, speed);
+    case 'view_column':
+      return column(w, h, pick, t, speed);
+    case 'view_mosaic':
+      return mosaic(w, h, pick, step);
   }
 }
 

@@ -142,7 +142,7 @@ export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
   cue(166.35, 'IV · Fase', 'vj_phase_field', 'all', { camera: 'drift', zoom: 1.2, energy: 1.3, jump: [1, 1.4], jumpEvery: 4 }),
   cue(174.75, 'IV · Kaleidoskop', 'kaleidoscope', 'world', { camera: 'push', span: 0.25, energy: 1.3, spin: 0.1 }),
   cue(182.79, 'IV · Oppstiging', 'diagonal_ascent', 'humans', { camera: 'rise', energy: 1.25, depth: 0.8 }),
-  cue(188.78, 'IV · Søyler', 'nn_totem_pillar', 'animals', { split: twin('world'), camera: 'rise', energy: 0.95 }),
+  cue(188.78, 'IV · Søyle', 'view_column', 'world', { camera: 'hold', energy: 0.95 }),
   dark(195.51, 'IV · Pust'),
   cue(196.05, 'IV · Krasj', 'radial_ring', 'symbols', { camera: 'pull', span: 0.5, energy: 0.9, hit: 0.22, flash: 0.75, spin: 0.2 }),
 
@@ -151,7 +151,7 @@ export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
   cue(223.1, 'V · Flokk', 'lattice', 'world', { look: paper, camera: 'push', span: 0.2, energy: 0.7 }),
   cue(231.34, 'V · Oppslag', 'nn_contact_sheet', 'humans', { look: paper, split: twin('world'), camera: 'hold', energy: 0.75 }),
   cue(239.51, 'V · Stjernekart', 'inspo_geodesic_map', 'symbols', { look: paper, camera: 'drift', energy: 0.75 }),
-  cue(247.48, 'V · Veggmåleri', 'inspo_sanctuary_mural', 'all', { look: paper, camera: 'drift', zoom: 1.05, energy: 0.8 }),
+  cue(247.48, 'V · Veggmåleri', 'view_mosaic', 'all', { look: paper, camera: 'drift', energy: 0.8 }),
   cue(255.54, 'V · Tre', 'triskelion', 'world', { look: paper, camera: 'hold', zoom: 1.1, energy: 0.75, spin: 0.15 }),
   cue(263.94, 'V · Greiner', 'inspo_lineage_spire', 'humans', { look: paper, split: twin('world'), camera: 'rise', energy: 0.8 }),
   cue(272.21, 'V · Kaleidoskop', 'nn_kaleidoscope', 'symbols', { look: paper, camera: 'push', span: 0.25, energy: 0.8, spin: 0.1 }),
@@ -166,8 +166,8 @@ export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
   cue(336.76, 'VI · Prosesjon', 'vj_spiral', 'ships', { split: twin('world'), camera: 'converge', energy: 1.05 }),
   cue(345.02, 'VI · Trefot', 'vj_triskelion', 'humans', { camera: 'drift', zoom: 1.05, energy: 1.1, spin: 0.12 }),
   cue(353.06, 'VI · Frise', 'view_frieze', 'world', { camera: 'hold', energy: 1.1 }),
-  cue(361.19, 'VI · Ring', 'radial_ring', 'animals', { camera: 'pull', span: 0.25, energy: 1.15, spin: -0.15 }),
-  cue(369.45, 'VI · Celler', 'vj_cellular_tiling', 'all', { camera: 'rise', zoom: 1.2, energy: 1.2, jump: [1, 1.35] }),
+  cue(361.19, 'VI · Ringar', 'view_rings', 'animals', { camera: 'pull', span: 0.2, energy: 1.15 }),
+  cue(369.45, 'VI · Mosaikk', 'view_mosaic', 'all', { camera: 'drift', energy: 1.2, jump: [1, 1.3] }),
   cue(377.35, 'VI · Vaktar', 'sentinel', 'humans', { camera: 'push', span: 0.2, energy: 1.2, depth: 0.8 }),
   cue(385.52, 'VI · Vev', 'vj_hex_weave', 'all', { camera: 'drift', zoom: 1.25, energy: 1.25, jump: [1, 1.5] }),
   cue(393.44, 'VI · Kjerne', 'nested', 'symbols', { camera: 'push', span: 0.2, energy: 1.25, spin: 0.2 }),
@@ -194,7 +194,7 @@ export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
   cue(466.42, 'VIII · Topp', 'tunnel_mandala', 'entire_corpus_highlight', { look: paper, camera: 'push', span: 0.3, energy: 1.5, hit: 0.14, flash: 0.35, spin: 0.3 }),
   cue(470.41, 'VIII · Djupfart', 'view_warp', 'all', { camera: 'hold', energy: 1.5 }),
   cue(474.57, 'VIII · Sol', 'mirror', 'world', { camera: 'pull', span: 0.2, energy: 1.5, spin: 0.08 }),
-  cue(478.63, 'VIII · Montasje', 'vj_hex_weave', 'all', { camera: 'hold', zoom: 1.1, energy: 1.5, montage: ['vj_hex_weave', 'vj_mirror', 'tunnel_mandala', 'kaleidoscope', 'view_grid', 'chorus_clash'], montageEvery: 1 }),
+  cue(478.63, 'VIII · Montasje', 'vj_hex_weave', 'all', { camera: 'hold', zoom: 1.1, energy: 1.5, montage: ['vj_hex_weave', 'vj_mirror', 'view_rings', 'kaleidoscope', 'view_grid', 'view_mosaic', 'chorus_clash'], montageEvery: 1 }),
   cue(482.74, 'VIII · Blink', 'vj_mirror', 'all', { camera: 'push', span: 0.2, energy: 1.5, strobe: true }),
   cue(484.83, 'VIII · Lyft', 'diagonal_ascent', 'humans', { camera: 'rise', energy: 1.35, depth: 0.8 }),
   cue(490.82, 'VIII · Bane', 'vj_orbit', 'all', { camera: 'pull', span: 0.25, energy: 1.4, spin: 0.25, echo: 0.4 }),
@@ -313,29 +313,35 @@ export function confluenceComposition(c: ConfluenceCue, kicks: number): Petrogly
   return c.montage[Math.floor(kicks / (c.montageEvery ?? 1)) % c.montage.length];
 }
 
+export interface DirectorMove {
+  angle: number;
+  depth: number;
+  dx: number;
+  dy: number;
+  offX?: number;
+  offY?: number;
+}
+
 export function directPlacements<T extends { x: number; y: number; size: number }>(
   list: readonly T[],
   pw: number,
   ph: number,
-  shot: Pick<ConfluenceShot, 'panX' | 'panY' | 'angle' | 'depth'>,
-  sign = 1,
-  offset = 0
+  move: DirectorMove
 ): T[] {
   const cx = pw / 2;
   const cy = ph / 2;
-  const a = shot.angle * sign;
-  const cos = Math.cos(a);
-  const sin = Math.sin(a);
-  const sizes = shot.depth > 0 ? list.map((f) => f.size).sort((p, q) => p - q) : [];
+  const cos = Math.cos(move.angle);
+  const sin = Math.sin(move.angle);
+  const sizes = move.depth > 0 ? list.map((f) => f.size).sort((p, q) => p - q) : [];
   const median = sizes.length ? sizes[sizes.length >> 1] || 1 : 1;
   return list.map((f) => {
     const rx = f.x - cx;
     const ry = f.y - cy;
-    const k = shot.depth > 0 ? 1 + shot.depth * (Math.sqrt(f.size / median) - 1) : 1;
+    const k = move.depth > 0 ? 1 + move.depth * (Math.sqrt(f.size / median) - 1) : 1;
     return {
       ...f,
-      x: offset + cx + rx * cos - ry * sin + shot.panX * pw * sign * k,
-      y: cy + rx * sin + ry * cos + shot.panY * ph * k,
+      x: (move.offX ?? 0) + cx + rx * cos - ry * sin + move.dx * k,
+      y: (move.offY ?? 0) + cy + rx * sin + ry * cos + move.dy * k,
     };
   });
 }

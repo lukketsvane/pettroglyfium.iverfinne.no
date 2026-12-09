@@ -105,7 +105,7 @@ test('montage, orbit and spacing helpers behave', async () => {
     { x: 150, y: 100, size: 10 },
     { x: 100, y: 150, size: 10 },
   ];
-  const turned = directPlacements(pts, 200, 200, { panX: 0, panY: 0, angle: Math.PI / 2, depth: 0 });
+  const turned = directPlacements(pts, 200, 200, { angle: Math.PI / 2, depth: 0, dx: 0, dy: 0 });
   assert.ok(Math.abs(turned[0].x - 100) < 1e-9 && Math.abs(turned[0].y - 150) < 1e-9);
   const spaced = spaceOut([
     { x: 0, y: 0, size: 100 },
