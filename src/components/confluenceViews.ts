@@ -22,7 +22,6 @@ export const CONFLUENCE_VIEWS = [
   'view_bloom',
   'view_cairn',
   'view_wallpaper',
-  'view_spirograph',
   'view_school',
   'view_burst',
 ] as const;
@@ -46,7 +45,6 @@ export const FIXED_VIEWS: ReadonlySet<string> = new Set<ConfluenceViewId>([
   'view_bloom',
   'view_cairn',
   'view_wallpaper',
-  'view_spirograph',
   'view_school',
   'view_burst',
 ]);
@@ -311,11 +309,11 @@ function herd(w: number, h: number, pick: Pick, t: number, speed: number, since:
 function pendulum(w: number, h: number, pick: Pick, t: number, step: number, speed: number): ArchivePlacement[] {
   const m = Math.min(w, h);
   const tall = h >= w;
-  const n = h > w * 1.3 ? 11 : 9;
+  const n = h > w * 1.3 ? 11 : 7;
   const span = tall ? h : w;
   const amp = (tall ? w : h) * 0.34;
   const gap = (span * 0.86) / (n - 1);
-  const size = Math.min(gap * 0.85, m * 0.2);
+  const size = Math.min(gap * 0.95, m * 0.2);
   const out: ArchivePlacement[] = [];
   for (let i = 0; i < n; i++) {
     const swing = Math.sin((2 * Math.PI * (18 + i) * t * speed) / 30);
@@ -527,31 +525,6 @@ function wallpaper(w: number, h: number, pick: Pick, t: number, beat: number, si
   return out;
 }
 
-function spirograph(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
-  const m = Math.min(w, h);
-  const big = 5;
-  const small = 3;
-  const arm = 4.4 + 0.8 * Math.sin(t * 0.11);
-  const scale = (m * 0.4) / (big - small + arm);
-  const stretch = 1 + 0.35 * Math.max(0, h / w - 1);
-  const turn = t * 0.05;
-  const period = Math.PI * 2 * small;
-  const n = 44;
-  const pulse = 1 + 0.25 * Math.exp(-since * 5);
-  const out: ArchivePlacement[] = [];
-  for (let i = 0; i < n; i++) {
-    const u = (i / n) * period + t * 0.22 * speed;
-    const k = (big - small) / small;
-    const px = (big - small) * Math.cos(u) + arm * Math.cos(k * u);
-    const py = (big - small) * Math.sin(u) - arm * Math.sin(k * u);
-    const dx = -(big - small) * Math.sin(u) - arm * k * Math.sin(k * u);
-    const x = (px * Math.cos(turn) - py * Math.sin(turn)) * scale;
-    const y = (px * Math.sin(turn) + py * Math.cos(turn)) * scale * stretch;
-    out.push({ ...place(i, pick(i * 9 + 6), w / 2 + x, h / 2 + y, m * 0.09 * pulse), flip: dx < 0 });
-  }
-  return out;
-}
-
 function school(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
   const m = Math.min(w, h);
   const n = 34;
@@ -648,8 +621,6 @@ export function buildConfluenceView(
       return cairn(w, h, pick, beat, since);
     case 'view_wallpaper':
       return wallpaper(w, h, pick, t, beat, since);
-    case 'view_spirograph':
-      return spirograph(w, h, pick, t, speed, since);
     case 'view_school':
       return school(w, h, pick, t, speed, since);
     case 'view_burst':
@@ -717,7 +688,7 @@ export function frameFit<T extends { x: number; y: number; size: number }>(
   const fit = Math.min((w * (1 - 2 * margin)) / Math.max(1, x1 - x0), (h * (1 - 2 * margin)) / Math.max(1, y1 - y0));
   const typical = q(sizes, 0.75);
   const legible = typical > 0 ? (minSize * Math.min(w, h)) / typical : 1;
-  const s = Math.max(Math.min(maxScale, Math.max(1, fit)), Math.min(live.length > 120 ? 2.4 : 1.25, legible));
+  const s = Math.max(Math.min(maxScale, Math.max(1, fit)), Math.min(live.length > 120 ? 2.4 : 1.5, legible));
   const pull = Math.min(1, (Math.min(maxScale, Math.max(1, fit)) - 1) * 4);
   return { s, cx: w / 2 + ((x0 + x1) / 2 - w / 2) * pull, cy: h / 2 + ((y0 + y1) / 2 - h / 2) * pull };
 }

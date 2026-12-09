@@ -60,7 +60,6 @@ export type PetroglyphSceneComposition =
   | 'view_bloom'
   | 'view_cairn'
   | 'view_wallpaper'
-  | 'view_spirograph'
   | 'view_school'
   | 'view_burst'
   | 'fractal_spiral'

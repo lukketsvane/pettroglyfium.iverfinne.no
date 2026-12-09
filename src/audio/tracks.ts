@@ -218,7 +218,6 @@ export const COMPOSITION_MODES: Array<{ id: PetroglyphComposition; label: string
   { id: 'view_bloom', label: 'Phyllotaxis Bloom' },
   { id: 'view_cairn', label: 'Stacked Cairns' },
   { id: 'view_wallpaper', label: 'Wallpaper Symmetry' },
-  { id: 'view_spirograph', label: 'Spirograph Rosette' },
   { id: 'view_school', label: 'Schooling Swarm' },
   { id: 'view_burst', label: 'Kick Burst' },
   { id: 'fractal_spiral', label: 'Fractal Spiral Galaxy' },

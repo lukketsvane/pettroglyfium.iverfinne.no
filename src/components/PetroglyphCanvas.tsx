@@ -30,7 +30,7 @@ import {
 } from './confluenceScore';
 
 const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings']);
-const IDLE_VIEWS = ['view_rings', 'view_bloom', 'view_globe', 'view_spirograph', 'view_helix', 'view_wallpaper', 'view_sea'] as const;
+const IDLE_VIEWS = ['view_rings', 'view_bloom', 'view_globe', 'view_helix', 'view_wallpaper', 'view_sea'] as const;
 
 const SQUARE_STAGE =
   typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);
@@ -810,6 +810,43 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       sctx.drawImage(canvas, 0, 0);
       stateRef.current.dissolveAt = at;
       stateRef.current.dissolveDur = dur;
+    };
+
+    const haloNear = document.createElement('canvas');
+    const haloFar = document.createElement('canvas');
+    const halo = (strength: number) => {
+      const W = canvas.width;
+      const H = canvas.height;
+      const nw = Math.max(1, Math.round(W / 4));
+      const nh = Math.max(1, Math.round(H / 4));
+      const fw = Math.max(1, Math.round(W / 14));
+      const fh = Math.max(1, Math.round(H / 14));
+      if (haloNear.width !== nw || haloNear.height !== nh) {
+        haloNear.width = nw;
+        haloNear.height = nh;
+      }
+      if (haloFar.width !== fw || haloFar.height !== fh) {
+        haloFar.width = fw;
+        haloFar.height = fh;
+      }
+      const near = haloNear.getContext('2d');
+      const far = haloFar.getContext('2d');
+      if (!near || !far) return;
+      near.imageSmoothingQuality = 'high';
+      far.imageSmoothingQuality = 'high';
+      near.clearRect(0, 0, nw, nh);
+      near.drawImage(canvas, 0, 0, nw, nh);
+      far.clearRect(0, 0, fw, fh);
+      far.drawImage(haloNear, 0, 0, fw, fh);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = strength * 0.45;
+      ctx.drawImage(haloNear, 0, 0, W, H);
+      ctx.globalAlpha = strength * 0.6;
+      ctx.drawImage(haloFar, 0, 0, W, H);
+      ctx.restore();
     };
 
     const grainCanvas = createGrainCanvas();
@@ -3458,7 +3495,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(archive&&!silence){
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
-        const spaced=(list:ArchivePlacement[],fw:number,fh:number,comp:string)=>DENSE_BY_DESIGN.has(comp)||FIXED_VIEWS.has(comp)?list:spaceOut(isConfluenceView(comp)?list:inflate(list,fw,fh));
+        const spaced=(list:ArchivePlacement[],comp:string)=>DENSE_BY_DESIGN.has(comp)||FIXED_VIEWS.has(comp)?list:spaceOut(isConfluenceView(comp)?list:inflate(list,w,h));
         const framed=(list:ArchivePlacement[],slot:number,fw:number,fh:number,comp:string)=>{
           const target=FIXED_VIEWS.has(comp)?{s:1,cx:fw/2,cy:fh/2}:frameFit(list,fw,fh,comp==='view_warp'?0:0.085);
           const prev=st.frames[slot];
@@ -3488,14 +3525,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
                 offY:stacked?(index===0?travel*ph:ph-travel*ph):0,
               });
           };
-          const first=panel(framed(spaced(captured.slice(0,splitIndex),pw,ph,activeComp),1,pw,ph,activeComp),0);
+          const first=panel(framed(spaced(captured.slice(0,splitIndex),activeComp),1,pw,ph,activeComp),0);
           const second=confluenceSplit.mirror
             ? first.map(f=>({...f,key:f.key+100000,x:w-f.x,y:stacked?f.y+ph-2*travel*ph:f.y,rot:-f.rot,flip:!f.flip}))
-            : panel(framed(spaced(captured.slice(splitIndex),pw,ph,confluenceSplit.composition??activeComp),2,pw,ph,confluenceSplit.composition??activeComp),1);
+            : panel(framed(spaced(captured.slice(splitIndex),confluenceSplit.composition??activeComp),2,pw,ph,confluenceSplit.composition??activeComp),1);
           splitCount=first.length;
           forms=[...first,...second];
         }else{
-          forms=framed(spaced(captured,w,h,activeComp),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+          forms=framed(spaced(captured,activeComp),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
           if(confluenceShot)forms=directPlacements(forms,w,h,{
             angle:confluenceShot.angle,
             depth:confluenceShot.depth,
@@ -3513,12 +3550,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       // 2. Render pure archive carvings (hollow contour or solid/composited print)
       const giantAt = 0.5 * Math.min(w, h);
-      const drawForm = (n: ArchivePlacement) => {
+      const drawForm = (n: ArchivePlacement, bx = 0, by = 0, bw = w, bh = h) => {
         const half = n.size / 2;
-        const seen = n.size > giantAt
-          ? (Math.max(0, Math.min(w, n.x + half) - Math.max(0, n.x - half)) * Math.max(0, Math.min(h, n.y + half) - Math.max(0, n.y - half))) / (n.size * n.size)
+        const seen = n.size > giantAt && !DENSE_BY_DESIGN.has(activeComp)
+          ? (Math.max(0, Math.min(bx + bw, n.x + half) - Math.max(bx, n.x - half)) * Math.max(0, Math.min(by + bh, n.y + half) - Math.max(by, n.y - half))) / (n.size * n.size)
           : 1;
-        const shade = seen < 0.6 ? Math.round((n.shade ?? 255) * Math.max(0.35, Math.pow(seen / 0.6, 1.5))) : n.shade ?? 255;
+        const shade = seen < 0.7 ? Math.round((n.shade ?? 255) * Math.pow(clamp((seen - 0.3) / 0.4, 0, 1), 1.5)) : n.shade ?? 255;
         if (n.hollow) {
           drawHollowCompositedGlyph(
             n.glyph,
@@ -3556,12 +3593,18 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           ctx.clip();
           const from = pane === 0 ? 0 : splitCount;
           const to = pane === 0 ? splitCount : forms.length;
-          for (let i = from; i < to; i++) if (onScreen(forms[i])) drawForm(forms[i]);
+          for (let i = from; i < to; i++) if (onScreen(forms[i])) drawForm(forms[i], px, py, pw, ph);
           ctx.restore();
         });
       } else {
         for (const n of forms) if (onScreen(n)) drawForm(n);
       }
+      if (activeLookId === 'void') halo((DENSE_BY_DESIGN.has(activeComp) ? 0.25 : 0.55) * (1 - (confluenceShot?.echo ?? 0)));
+      const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.56);
+      vignette.addColorStop(0, 'rgba(0,0,0,0)');
+      vignette.addColorStop(1, activeLookId === 'void' ? 'rgba(0,0,0,0.5)' : 'rgba(40,30,20,0.12)');
+      ctx.fillStyle = vignette;
+      ctx.fillRect(0, 0, w, h);
       const fadeLeft = st.dissolveDur > 0 ? 1 - (timeSec - st.dissolveAt) / st.dissolveDur : 0;
       if (fadeLeft > 0 && fadeLeft <= 1) {
         ctx.save();
