@@ -126,8 +126,33 @@ test('frameFit zooms a small centred cluster to fill the frame and leaves full l
   const { frameFit } = await import('./confluenceViews');
   const cluster = Array.from({ length: 12 }, (_, i) => ({ x: 180 + (i % 4) * 10, y: 400 + Math.floor(i / 4) * 10, size: 8 }));
   const tight = frameFit(cluster, 390, 844);
-  assert.equal(tight.s, 1.7);
+  assert.equal(tight.s, 1.8);
   assert.ok(Math.abs(tight.cx - 195) < 1 && Math.abs(tight.cy - 410) < 1);
   const full = Array.from({ length: 20 }, (_, i) => ({ x: 20 + (i % 5) * 87, y: 40 + Math.floor(i / 5) * 250, size: 60 }));
   assert.equal(frameFit(full, 390, 844).s, 1);
+  const dense = Array.from({ length: 400 }, (_, i) => ({ x: (i % 20) * 20 + 5, y: Math.floor(i / 20) * 43 + 10, size: 18 }));
+  const zoomed = frameFit(dense, 390, 844);
+  assert.ok(zoomed.s > 1.5 && Math.abs(zoomed.cx - 195) < 30);
+  assert.equal(frameFit(dense, 390, 844, 0).s < 1.2, true);
+});
+
+test('inflate grows small glyphs up to twice their size and keeps their order', async () => {
+  const { inflate } = await import('./confluenceViews');
+  const out = inflate([{ size: 5 }, { size: 12 }, { size: 20 }, { size: 40 }, { size: 0 }], 390, 844);
+  assert.equal(out[0].size, 10);
+  assert.ok(out[1].size > 20 && out[1].size < out[2].size && out[2].size < 26);
+  assert.equal(out[3].size, 40);
+  assert.equal(out[4].size, 0);
+});
+
+test('globe draws back to front and stack centres the current glyph', async () => {
+  const { buildConfluenceView } = await import('./confluenceViews');
+  const archive = { getCollectionGlyph: (_c: string, i: number) => ({ archiveIndex: i }) } as unknown as Parameters<typeof buildConfluenceView>[3];
+  const globe = buildConfluenceView('view_globe', 390, 844, archive, 3, 0, 'world');
+  assert.equal(globe.length, 72);
+  assert.ok(globe[0].flip && !globe[71].flip && globe[0].shade < globe[71].shade);
+  const stack = buildConfluenceView('view_stack', 390, 844, archive, 0, 0, 'humans', 1, 5);
+  const front = stack.find((p) => p.key === 5);
+  assert.ok(front && front.size === 195 && Math.abs(front.x - 195) < 1e-9 && front.shade === 255);
+  assert.ok(stack.every((p) => p.key <= 5));
 });

@@ -47,6 +47,8 @@ export type PetroglyphSceneComposition =
   | 'view_rings'
   | 'view_column'
   | 'view_mosaic'
+  | 'view_globe'
+  | 'view_stack'
   | 'fractal_spiral'
   | 'tunnel_mandala'
   | 'radial_ring'

@@ -18,7 +18,7 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
-import { applyFrame, buildConfluenceView, frameFit, isConfluenceView, spaceOut } from './confluenceViews';
+import { applyFrame, buildConfluenceView, frameFit, inflate, isConfluenceView, spaceOut } from './confluenceViews';
 import type { FrameFit } from './confluenceViews';
 import {
   COLLECTION_BLIND_SCENES,
@@ -29,7 +29,8 @@ import {
   getConfluenceShot,
 } from './confluenceScore';
 
-const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings']);
+const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp', 'view_rings', 'view_globe', 'view_stack']);
+const AS_DRAWN = new Set<string>(['view_globe', 'view_stack']);
 
 const SQUARE_STAGE =
   typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);
@@ -706,6 +707,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     autoSceneOffset: 0,
     confluenceCueAt: -1,
     confluenceKicks: 0,
+    kickCount: 0,
     confluenceBlinkUntil: 0,
     frames: [] as Array<FrameFit & { comp: string }>,
     lastAutoCutTime: 0,
@@ -1265,7 +1267,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         counterweightAuto
           ? 'adaptive_ensemble'
           : confluenceCue
-          ? confluenceComposition(confluenceCue, st.confluenceKicks)
+          ? playing || trackTime > 0.2
+            ? confluenceComposition(confluenceCue, st.confluenceKicks)
+            : 'view_rings'
           : kammerAuto
           ? getKammerCue(trackTime).composition
           : fraktalAuto
@@ -1324,6 +1328,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         // 1. EXACT KICK DRUM ONSET -> decisive stop-motion frame snap (+1 normal, +2 heavy, +4 drop)
         if (r.kickOnset) {
           st.lastOnsetTime = timeSec;
+          st.kickCount += 1;
           st.lineageStep = (st.lineageStep + 1) % 16;
           const kickStride = r.dropImpact > 0.45 ? 4 : r.kickHit > 0.78 ? 2 : 1;
           st.kickWalkF += kickStride * clamp(cutDensityRef.current, 0.5, 2.0) * (confluenceShot?.energy ?? 1);
@@ -1527,10 +1532,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             w,
             h,
             archive,
-            trackTime,
-            Math.floor(st.kickWalkF),
+            playing || trackTime > 0.2 ? trackTime : timeSec,
+            playing || trackTime > 0.2 ? Math.floor(st.kickWalkF) : Math.floor(timeSec * 1.5),
             currentCollection,
-            react / 1.15
+            react / 1.15,
+            playing || trackTime > 0.2
+              ? st.kickCount - Math.pow(1 - clamp((timeSec - st.lastOnsetTime) / 0.22, 0, 1), 3)
+              : timeSec * 0.8
           )) {
             emit(p);
           }
@@ -3426,9 +3434,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(archive&&!silence){
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
-        const spaced=(list:ArchivePlacement[])=>DENSE_BY_DESIGN.has(activeComp)?list:spaceOut(list);
+        const spaced=(list:ArchivePlacement[],fw:number,fh:number,comp:string)=>DENSE_BY_DESIGN.has(comp)?list:spaceOut(isConfluenceView(comp)?list:inflate(list,fw,fh));
         const framed=(list:ArchivePlacement[],slot:number,fw:number,fh:number,comp:string)=>{
-          const target=frameFit(list,fw,fh);
+          const target=AS_DRAWN.has(comp)?{s:1,cx:fw/2,cy:fh/2}:frameFit(list,fw,fh,comp==='view_warp'?0:0.085);
           const prev=st.frames[slot];
           const k=!prev||prev.comp!==comp?1:1-Math.exp(-dt/0.8);
           const next={
@@ -3456,14 +3464,14 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
                 offY:stacked?(index===0?travel*ph:ph-travel*ph):0,
               });
           };
-          const first=panel(framed(spaced(captured.slice(0,splitIndex)),1,pw,ph,activeComp),0);
+          const first=panel(framed(spaced(captured.slice(0,splitIndex),pw,ph,activeComp),1,pw,ph,activeComp),0);
           const second=confluenceSplit.mirror
             ? first.map(f=>({...f,key:f.key+100000,x:w-f.x,y:stacked?f.y+ph-2*travel*ph:f.y,rot:-f.rot,flip:!f.flip}))
-            : panel(framed(spaced(captured.slice(splitIndex)),2,pw,ph,confluenceSplit.composition??activeComp),1);
+            : panel(framed(spaced(captured.slice(splitIndex),pw,ph,confluenceSplit.composition??activeComp),2,pw,ph,confluenceSplit.composition??activeComp),1);
           splitCount=first.length;
           forms=[...first,...second];
         }else{
-          forms=framed(spaced(captured),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+          forms=framed(spaced(captured,w,h,activeComp),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
           if(confluenceShot)forms=directPlacements(forms,w,h,{
             angle:confluenceShot.angle,
             depth:confluenceShot.depth,
@@ -3480,8 +3488,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         n.y - n.size <= h;
 
       // 2. Render pure archive carvings (hollow contour or solid/composited print)
+      const giantAt = 0.5 * Math.min(w, h);
       const drawForm = (n: ArchivePlacement) => {
-        const shade = n.shade ?? 255;
+        const half = n.size / 2;
+        const seen = n.size > giantAt
+          ? (Math.max(0, Math.min(w, n.x + half) - Math.max(0, n.x - half)) * Math.max(0, Math.min(h, n.y + half) - Math.max(0, n.y - half))) / (n.size * n.size)
+          : 1;
+        const shade = seen < 0.6 ? Math.round((n.shade ?? 255) * Math.max(0.35, Math.pow(seen / 0.6, 1.5))) : n.shade ?? 255;
         if (n.hollow) {
           drawHollowCompositedGlyph(
             n.glyph,

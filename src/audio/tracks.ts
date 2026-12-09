@@ -205,6 +205,8 @@ export const COMPOSITION_MODES: Array<{ id: PetroglyphComposition; label: string
   { id: 'view_rings', label: 'Counter-Rotating Rings' },
   { id: 'view_column', label: 'Totem Scroll' },
   { id: 'view_mosaic', label: 'Packed Mosaic' },
+  { id: 'view_globe', label: 'Glyph Globe' },
+  { id: 'view_stack', label: 'Receding Stack' },
   { id: 'fractal_spiral', label: 'Fractal Spiral Galaxy' },
   { id: 'tunnel_mandala', label: 'Sacred Tunnel Mandala' },
   { id: 'radial_ring', label: 'Celestial NN Orbit' },

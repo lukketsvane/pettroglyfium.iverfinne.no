@@ -1,7 +1,17 @@
 import type { ArchiveCollectionId, BuiltGlyph, PetroglyphArchive } from '../audio/petroglyphLib';
 import type { ArchivePlacement } from './archiveViewMorph';
 
-export const CONFLUENCE_VIEWS = ['view_grid', 'view_frieze', 'view_rain', 'view_warp', 'view_rings', 'view_column', 'view_mosaic'] as const;
+export const CONFLUENCE_VIEWS = [
+  'view_grid',
+  'view_frieze',
+  'view_rain',
+  'view_warp',
+  'view_rings',
+  'view_column',
+  'view_mosaic',
+  'view_globe',
+  'view_stack',
+] as const;
 export type ConfluenceViewId = (typeof CONFLUENCE_VIEWS)[number];
 
 export function isConfluenceView(id: string): id is ConfluenceViewId {
@@ -166,6 +176,53 @@ function mosaic(w: number, h: number, pick: Pick, step: number): ArchivePlacemen
   );
 }
 
+function globe(w: number, h: number, pick: Pick, t: number, step: number, speed: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const radius = m * 0.4;
+  const n = 72;
+  const yaw = t * 0.32 * speed;
+  const tilt = 0.38 + 0.12 * Math.sin(t * 0.13);
+  const ct = Math.cos(tilt);
+  const stl = Math.sin(tilt);
+  const parts: Array<{ z: number; p: ArchivePlacement }> = [];
+  for (let i = 0; i < n; i++) {
+    const y0 = 1 - (2 * (i + 0.5)) / n;
+    const r0 = Math.sqrt(1 - y0 * y0);
+    const a = i * 2.399963 + yaw;
+    const x0 = Math.cos(a) * r0;
+    const z0 = Math.sin(a) * r0;
+    const y1 = y0 * ct - z0 * stl;
+    const z1 = y0 * stl + z0 * ct;
+    const k = 3 / (3 - z1);
+    const near = (z1 + 1) / 2;
+    const glyph = pick(i * 29 + Math.floor((step + Math.floor(hash(i + 11) * 6)) / 6));
+    const p = place(i, glyph, w / 2 + x0 * radius * k, h / 2 + y1 * radius * k, radius * 0.34 * k, Math.round(255 * (0.3 + 0.7 * near * near)));
+    parts.push({ z: z1, p: z1 < 0 ? { ...p, flip: true } : p });
+  }
+  return parts.sort((a, b) => a.z - b.z).map((q) => q.p);
+}
+
+function stack(w: number, h: number, pick: Pick, t: number, beat: number): ArchivePlacement[] {
+  const m = Math.min(w, h);
+  const size = m * 0.5;
+  const cx = w / 2;
+  const cy = h / 2 + h * 0.08;
+  const dx = w * 0.22 * Math.sin(t * 0.21);
+  const dy = -h * 0.42 * (0.9 + 0.1 * Math.cos(t * 0.17));
+  const top = Math.floor(beat) + 1;
+  const out: ArchivePlacement[] = [];
+  for (let j = top - 9; j <= top; j++) {
+    const z = beat - j;
+    if (z <= -1) continue;
+    const k = Math.pow(0.74, z);
+    const u = 1 - k;
+    const side = (j % 2 === 0 ? 1 : -1) * m * 0.5 * k * u;
+    const shade = z < 0 ? 255 : Math.round(255 * Math.pow(0.8, z));
+    out.push(place(j, pick(j * 7 + 3), cx + dx * u + side, cy + dy * u, size * k, shade));
+  }
+  return out;
+}
+
 export function buildConfluenceView(
   id: ConfluenceViewId,
   w: number,
@@ -174,7 +231,8 @@ export function buildConfluenceView(
   t: number,
   step: number,
   collection: ArchiveCollectionId,
-  speed = 1
+  speed = 1,
+  beat = step
 ): ArchivePlacement[] {
   const pick: Pick = (index) => archive.getCollectionGlyph(collection, index);
   switch (id) {
@@ -192,6 +250,10 @@ export function buildConfluenceView(
       return column(w, h, pick, t, speed);
     case 'view_mosaic':
       return mosaic(w, h, pick, step);
+    case 'view_globe':
+      return globe(w, h, pick, t, step, speed);
+    case 'view_stack':
+      return stack(w, h, pick, t, beat);
   }
 }
 
@@ -222,6 +284,11 @@ export function spaceOut<T extends { x: number; y: number; size: number }>(list:
   return list.map((f, i) => (scale[i] < 1 ? { ...f, size: scale[i] < 0.3 ? 0 : f.size * scale[i] } : f));
 }
 
+export function inflate<T extends { size: number }>(list: readonly T[], w: number, h: number, minPx = 26, gmax = 2): T[] {
+  const m = Math.max(minPx, 0.05 * Math.min(w, h));
+  return list.map((f) => (f.size > 0 && f.size < m ? { ...f, size: f.size * Math.min(gmax, Math.pow(m / f.size, 0.8)) } : f));
+}
+
 export interface FrameFit {
   s: number;
   cx: number;
@@ -232,8 +299,9 @@ export function frameFit<T extends { x: number; y: number; size: number }>(
   list: readonly T[],
   w: number,
   h: number,
+  minSize = 0.085,
   margin = 0.06,
-  maxScale = 1.7
+  maxScale = 1.8
 ): FrameFit {
   const live = list.filter((f) => f.size > 0);
   if (live.length < 3) return { s: 1, cx: w / 2, cy: h / 2 };
@@ -247,8 +315,10 @@ export function frameFit<T extends { x: number; y: number; size: number }>(
   const y0 = q(ys, 0.03) - pad;
   const y1 = q(ys, 0.97) + pad;
   const fit = Math.min((w * (1 - 2 * margin)) / Math.max(1, x1 - x0), (h * (1 - 2 * margin)) / Math.max(1, y1 - y0));
-  const s = Math.min(maxScale, Math.max(1, fit));
-  const pull = Math.min(1, (s - 1) * 4);
+  const typical = q(sizes, 0.75);
+  const legible = typical > 0 ? (minSize * Math.min(w, h)) / typical : 1;
+  const s = Math.max(Math.min(maxScale, Math.max(1, fit)), Math.min(live.length > 120 ? 2.4 : 1.25, legible));
+  const pull = Math.min(1, (Math.min(maxScale, Math.max(1, fit)) - 1) * 4);
   return { s, cx: w / 2 + ((x0 + x1) / 2 - w / 2) * pull, cy: h / 2 + ((y0 + y1) / 2 - h / 2) * pull };
 }
 
