@@ -72,12 +72,6 @@ export function classifyOneFingerSwipe(
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
   if (
-    absX >= IOS_GESTURE_THRESHOLDS.swipeMinPx &&
-    absX >= absY * IOS_GESTURE_THRESHOLDS.swipeDirectionRatio
-  ) {
-    return dx < 0 ? { type: 'next-track' } : { type: 'prev-track' };
-  }
-  if (
     absY >= IOS_GESTURE_THRESHOLDS.swipeMinPx &&
     absY >= absX * IOS_GESTURE_THRESHOLDS.swipeDirectionRatio
   ) {
@@ -123,7 +117,6 @@ export interface MultiTouchGestureCallbacks {
  *  - Bottom-left/right tap -> upload & replace multi-file looping playlist
  *  - 1-finger tap -> play/pause
  *  - 1-finger double-tap left/right -> seek -15s / +15s; center -> lock/unlock auto choreography
- *  - 1-finger swipe left/right -> next/prev track
  *  - 1-finger swipe up/down -> next/prev visual composition
  *  - 2-finger horizontal pan -> continuous real-time audio timeline scrub
  *  - 2-finger vertical pan -> continuous separation of sonic structures

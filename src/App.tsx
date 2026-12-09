@@ -50,7 +50,7 @@ function loadSavedStagePrefs(): SavedStagePrefs {
     return {
       gestureScale:
         typeof parsed.gestureScale === 'number'
-          ? clamp(parsed.gestureScale, 0.55, 1.95)
+          ? clamp(parsed.gestureScale, 0.9, 1.95)
           : undefined,
       soundSeparation:
         typeof parsed.soundSeparation === 'number'
@@ -495,7 +495,7 @@ export default function App() {
           setSoundSeparation(s=>adjustSoundSeparation(s,action.deltaNormY));
           break;
         case 'pinch-zoom':
-          setGestureScale((s) => clamp(s * action.scaleFactor, 0.55, 1.95));
+          setGestureScale((s) => clamp(s * action.scaleFactor, 0.9, 1.95));
           break;
         case 'pan3-horizontal':
           // 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain

@@ -42,7 +42,7 @@ test('getConfluenceCue picks the cue active at a given time', () => {
   assert.equal(getConfluenceCue(0).label, CONFLUENCE_CUES[0].label);
   assert.equal(getConfluenceCue(-5).label, CONFLUENCE_CUES[0].label);
   assert.equal(getConfluenceCue(160.6).blackout, true);
-  assert.equal(getConfluenceCue(162.5).composition, 'tunnel_mandala');
+  assert.equal(getConfluenceCue(162.5).composition, 'view_warp');
   assert.equal(getConfluenceCue(10_000), CONFLUENCE_CUES.at(-1));
 });
 
@@ -80,7 +80,9 @@ test('Confluence programme splits, mirrors and turns to paper where the music as
   assert.ok(CONFLUENCE_CUES.filter((c) => c.collection === 'world' || c.split?.collection === 'world').length >= 15);
   assert.equal(getConfluenceCue(443).split?.mirror, true);
   assert.ok(getConfluenceCue(483).strobe);
-  assert.ok(CONFLUENCE_CUES.filter((c) => c.jump).length >= 15);
+  assert.ok(CONFLUENCE_CUES.filter((c) => c.jump || c.montage).length >= 15);
+  assert.ok(CONFLUENCE_CUES.filter((c) => c.spin).length >= 15);
+  assert.ok(CONFLUENCE_CUES.some((c) => c.split?.merge));
 });
 
 test('uprightRotation keeps glyphs upright with at most a slight tilt', () => {
@@ -90,4 +92,32 @@ test('uprightRotation keeps glyphs upright with at most a slight tilt', () => {
   assert.ok(Math.abs(uprightRotation(Math.PI)) < 1e-9);
   assert.ok(Math.abs(uprightRotation(Math.PI + 0.05) - 0.05) < 1e-9);
   assert.equal(uprightRotation(-1.2), -0.2);
+});
+
+test('montage, orbit and spacing helpers behave', async () => {
+  const { confluenceComposition, directPlacements } = await import('./confluenceScore');
+  const { spaceOut } = await import('./confluenceViews');
+  const montage = getConfluenceCue(480);
+  assert.equal(confluenceComposition(montage, 0), 'vj_hex_weave');
+  assert.equal(confluenceComposition(montage, 1), 'vj_mirror');
+  assert.equal(confluenceComposition(getConfluenceCue(100), 7), 'view_grid');
+  const pts = [
+    { x: 150, y: 100, size: 10 },
+    { x: 100, y: 150, size: 10 },
+  ];
+  const turned = directPlacements(pts, 200, 200, { panX: 0, panY: 0, angle: Math.PI / 2, depth: 0 });
+  assert.ok(Math.abs(turned[0].x - 100) < 1e-9 && Math.abs(turned[0].y - 150) < 1e-9);
+  const spaced = spaceOut([
+    { x: 0, y: 0, size: 100 },
+    { x: 50, y: 0, size: 100 },
+    { x: 500, y: 0, size: 100 },
+  ]);
+  assert.ok(spaced[0].size < 100 && spaced[1].size < 100);
+  assert.equal(spaced[2].size, 100);
+  const hero = spaceOut([
+    { x: 0, y: 0, size: 300 },
+    { x: 10, y: 0, size: 20 },
+  ]);
+  assert.equal(hero[0].size, 300);
+  assert.equal(hero[1].size, 0);
 });

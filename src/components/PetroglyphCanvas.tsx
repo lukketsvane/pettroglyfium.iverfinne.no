@@ -18,7 +18,17 @@ import {
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { drawGlyph, getGlyphBounds, drawVjScene, isVjScene, uprightRotation, VJ_SCENES } from './vjScenes';
-import { COLLECTION_BLIND_SCENES, CONFLUENCE_TRACK_ID, getConfluenceCue, getConfluenceShot } from './confluenceScore';
+import { buildConfluenceView, isConfluenceView, spaceOut } from './confluenceViews';
+import {
+  COLLECTION_BLIND_SCENES,
+  CONFLUENCE_TRACK_ID,
+  confluenceComposition,
+  directPlacements,
+  getConfluenceCue,
+  getConfluenceShot,
+} from './confluenceScore';
+
+const DENSE_BY_DESIGN = new Set<string>(['vj_mirror', 'mirror', 'kaleidoscope', 'view_warp']);
 
 const SQUARE_STAGE =
   typeof window !== 'undefined' && /[?&](square|ratio=1(:|%3a)1)(&|$)/i.test(window.location.search);
@@ -766,7 +776,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       } else {
         userScaleRef.current = clamp(
           userScaleRef.current + (e.deltaY > 0 ? -0.07 : 0.07),
-          0.65,
+          0.9,
           1.55
         );
       }
@@ -1252,7 +1262,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         counterweightAuto
           ? 'adaptive_ensemble'
           : confluenceCue
-          ? confluenceCue.composition
+          ? confluenceComposition(confluenceCue, st.confluenceKicks)
           : kammerAuto
           ? getKammerCue(trackTime).composition
           : fraktalAuto
@@ -1508,6 +1518,19 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         const nnWalkState: NnWalkMotionState = { ...nnWalkBase, activeCollection: currentCollection };
         const first = captured.length;
         if(counterweightAuto||fraktalAuto||kammerAuto||confluenceBlackout) {
+        } else if (isConfluenceView(activeComp)) {
+          for (const p of buildConfluenceView(
+            activeComp,
+            w,
+            h,
+            archive,
+            trackTime,
+            Math.floor(st.kickWalkF),
+            currentCollection,
+            react / 1.15
+          )) {
+            emit(p);
+          }
         } else if (activeComp === 'adaptive_ensemble') {
           drawAdaptiveEnsembleScene(
             w,
@@ -3364,7 +3387,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
 
       if (activeLookId === 'void') {
-        ctx.fillStyle = '#000000';
+        const echo = confluenceShot?.echo ?? 0;
+        ctx.fillStyle = echo > 0 ? `rgba(0,0,0,${(1 - echo).toFixed(3)})` : '#000000';
         ctx.fillRect(0, 0, w, h);
       } else {
         drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
@@ -3372,7 +3396,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
       const jumpSteps=confluenceShot?confluenceCue?.jump:undefined;
       const jumpZoom=jumpSteps?jumpSteps[Math.floor(st.confluenceKicks/(confluenceCue?.jumpEvery??2))%jumpSteps.length]:1;
-      const zoom=clamp(userScaleRef.current*(pinchScale??1),.55,1.95)*(confluenceShot?.zoom??1)*jumpZoom;
+      const zoom=clamp(userScaleRef.current*(pinchScale??1),.9,1.95)*(confluenceShot?.zoom??1)*jumpZoom;
       liveVoices.read(r,dt,playing,activeTrack.id);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=(fraktalAuto&&getFraktalCue(trackTime).shape==='void')||confluenceBlackout;
@@ -3397,102 +3421,30 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(archive&&!silence){
         // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
-        if(confluenceSplit){
-          const half=w/2,dx=(confluenceShot?.panX??0)*half,dy=(confluenceShot?.panY??0)*h;
-          const panel=(list:ArchivePlacement[],offset:number,sign:number)=>list.map(n=>{
-            const f=cameraPlacement(separateArchivePlacement(n,half,h,layout),half,h,zoom);
-            return {...f,x:f.x+offset+dx*sign,y:f.y+dy};
-          });
-          const left=panel(captured.slice(0,splitIndex),0,1);
+        const spaced=(list:ArchivePlacement[])=>DENSE_BY_DESIGN.has(activeComp)?list:spaceOut(list);
+        if(confluenceSplit&&confluenceShot){
+          const half=w/2;
+          const merge=confluenceSplit.merge?confluenceShot.progress*half/2:0;
+          const panel=(list:ArchivePlacement[],offset:number,sign:number)=>directPlacements(
+            list.map(n=>cameraPlacement(separateArchivePlacement(n,half,h,layout),half,h,zoom)),half,h,confluenceShot,sign,offset
+          );
+          const left=panel(spaced(captured.slice(0,splitIndex)),merge,1);
           const right=confluenceSplit.mirror
             ? left.map(f=>({...f,key:f.key+100000,x:w-f.x,rot:-f.rot,flip:!f.flip}))
-            : panel(captured.slice(splitIndex),half,-1);
+            : panel(spaced(captured.slice(splitIndex)),half-merge,-1);
           splitCount=left.length;
           forms=[...left,...right];
-        }else forms=captured.map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+        }else{
+          forms=spaced(captured).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+          if(confluenceShot)forms=directPlacements(forms,w,h,confluenceShot);
+        }
       }else if(silence)sequence.clear();
-      if(!confluenceSplit&&confluenceShot&&(confluenceShot.panX||confluenceShot.panY)){
-        const dx=confluenceShot.panX*w,dy=confluenceShot.panY*h;
-        forms=forms.map(f=>({...f,x:f.x+dx,y:f.y+dy}));
-      }
-      const byKey = new Map<number, ArchivePlacement>(forms.map((f) => [f.key, f]));
       const onScreen = (n: ArchivePlacement) =>
         n.size >= 0.35 &&
         n.x + n.size >= 0 &&
         n.x - n.size <= w &&
         n.y + n.size >= 0 &&
         n.y - n.size <= h;
-
-      // 1. Render graph / genealogical edge overlays underneath carvings
-      if (activeOverlays.edges.length > 0) {
-        const resolveEdgeColor = (rgb: string, alpha: number) => {
-          if (activeLookId === 'void') return `rgba(${rgb}, ${alpha})`;
-          if (look.isLightPaper) {
-            const parts = rgb.split(',').map((s) => Number(s.trim()));
-            const avg = parts.length === 3 ? (parts[0] + parts[1] + parts[2]) / 3 : 255;
-            if (avg > 175) {
-              return `rgba(${look.ink}, ${(alpha * 0.72).toFixed(3)})`;
-            }
-            const dark = parts.map((c) => Math.round(c * 0.62)).join(',');
-            return `rgba(${dark}, ${Math.min(1, alpha * 1.15).toFixed(3)})`;
-          }
-          return `rgba(${rgb}, ${alpha})`;
-        };
-
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.font = '500 9.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-
-        for (const edge of activeOverlays.edges) {
-          const a = byKey.get(edge.fromKey);
-          const b = byKey.get(edge.toKey);
-          if (!a || !b || !onScreen(a) || !onScreen(b)) continue;
-
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          const rA = a.size * 0.44;
-          const rB = b.size * 0.44;
-          if (dist <= rA + rB + 4) continue;
-
-          const ux = dx / dist;
-          const uy = dy / dist;
-          const x1 = a.x + ux * rA;
-          const y1 = a.y + uy * rA;
-          const x2 = b.x - ux * rB;
-          const y2 = b.y - uy * rB;
-          const trimLen = dist - rA - rB;
-          const strokeColor = resolveEdgeColor(edge.rgb, edge.alpha);
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = edge.width;
-          ctx.setLineDash(edge.dashed ? [4, 4] : []);
-
-          if (edge.label && trimLen >= 26) {
-            const mx = (x1 + x2) * 0.5;
-            const my = (y1 + y2) * 0.5;
-            const gapHalf = 10;
-            ctx.beginPath();
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(mx - ux * gapHalf, my - uy * gapHalf);
-            ctx.moveTo(mx + ux * gapHalf, my + uy * gapHalf);
-            ctx.lineTo(x2, y2);
-            ctx.stroke();
-
-            ctx.setLineDash([]);
-            ctx.fillStyle = resolveEdgeColor(edge.rgb, Math.min(1, edge.alpha + 0.14));
-            ctx.fillText(edge.label, mx, my);
-          } else {
-            ctx.beginPath();
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(x2, y2);
-            ctx.stroke();
-          }
-        }
-        ctx.restore();
-      }
 
       // 2. Render pure archive carvings (hollow contour or solid/composited print)
       const drawForm = (n: ArchivePlacement) => {
@@ -3516,7 +3468,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           drawLookCompositedGlyph(n.glyph, n.x, n.y, n.size, n.rot, n.flip, look, shade);
         }
       };
-      if (confluenceSplit) {
+      if (confluenceSplit && !confluenceSplit.merge) {
         const half = w / 2;
         const gap = Math.max(2, w * 0.006);
         ctx.save();
@@ -3533,24 +3485,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         ctx.restore();
       } else {
         for (const n of forms) if (onScreen(n)) drawForm(n);
-      }
-
-      // 3. Render hub node badges on top
-      if (activeOverlays.badges && activeOverlays.badges.length > 0) {
-        ctx.save();
-        ctx.font = '600 10.5px "IBM Plex Mono", monospace';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = activeLookId === 'void' ? 'rgba(255,255,255,0.9)' : `rgba(${look.ink}, 0.92)`;
-        for (const badge of activeOverlays.badges) {
-          const node = byKey.get(badge.key);
-          if (!node || !onScreen(node)) continue;
-          const bx = node.x + (badge.dxFrac ?? 0.56) * node.size;
-          const by = node.y + (badge.dyFrac ?? 0.12) * node.size;
-          if (bx < 0 || bx > w || by < 0 || by > h) continue;
-          ctx.fillText(badge.text, bx, by);
-        }
-        ctx.restore();
       }
 
       if (confluenceShot) {

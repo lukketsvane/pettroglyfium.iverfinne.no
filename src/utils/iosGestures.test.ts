@@ -24,8 +24,8 @@ test('iOS bottom-left and bottom-right corner taps trigger playlist upload zone'
 });
 
 test('iOS 1-finger swipes map cleanly to track and composition navigation', () => {
-  assert.deepEqual(classifyOneFingerSwipe(-120, 12), { type: 'next-track' });
-  assert.deepEqual(classifyOneFingerSwipe(110, -8), { type: 'prev-track' });
+  assert.equal(classifyOneFingerSwipe(-120, 12), null);
+  assert.equal(classifyOneFingerSwipe(110, -8), null);
   assert.deepEqual(classifyOneFingerSwipe(10, -130), { type: 'next-composition' });
   assert.deepEqual(classifyOneFingerSwipe(-8, 125), { type: 'prev-composition' });
   assert.equal(classifyOneFingerSwipe(14, 12), null);
