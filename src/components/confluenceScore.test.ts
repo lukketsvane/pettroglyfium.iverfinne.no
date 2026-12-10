@@ -42,47 +42,37 @@ test('getConfluenceCue picks the cue active at a given time', () => {
   assert.equal(getConfluenceCue(0).label, CONFLUENCE_CUES[0].label);
   assert.equal(getConfluenceCue(-5).label, CONFLUENCE_CUES[0].label);
   assert.equal(getConfluenceCue(160.6).blackout, true);
-  assert.equal(getConfluenceCue(162.5).composition, 'view_warp');
+  assert.equal(getConfluenceCue(162.5).composition, 'nn_monolith');
   assert.equal(getConfluenceCue(10_000), CONFLUENCE_CUES.at(-1));
 });
 
-test('getConfluenceShot directs fades, irises, drops, camera moves and energy', () => {
+test('getConfluenceShot directs calm fades, irises, and steady poise without violent whiplash', () => {
   assert.equal(getConfluenceShot(0).iris, 0);
-  assert.equal(getConfluenceShot(1).irisX, 0.25);
+  assert.equal(getConfluenceShot(1).irisX, 0.5);
   assert.equal(getConfluenceShot(4).iris, 1);
   assert.equal(getConfluenceShot(4).black, 0);
   const fading = getConfluenceShot(11.5).black;
   assert.ok(fading > 0 && fading < 1);
   assert.equal(getConfluenceShot(13).black, 1);
-  const drop = getConfluenceShot(67.43);
-  assert.ok(Math.abs(drop.flash - 0.4) < 1e-9);
-  assert.ok(drop.zoom > 1.5);
-  assert.ok(getConfluenceShot(68.5).flash < 0.01);
-  assert.ok(getConfluenceShot(85.9).zoom > getConfluenceShot(84).zoom * 1.4);
-  assert.ok(getConfluenceShot(103).panY > getConfluenceShot(110).panY);
-  assert.ok(getConfluenceShot(44).panX > getConfluenceShot(36).panX);
-  assert.equal(getConfluenceShot(100).energy, 1.2);
-  assert.equal(getConfluenceShot(220).energy, 0.7);
+  assert.equal(getConfluenceShot(67.43).flash, 0);
+  assert.equal(getConfluenceShot(67.43).zoom, 1);
+  assert.equal(getConfluenceShot(100).energy, 1.05);
+  assert.equal(getConfluenceShot(220).energy, 0.72);
   const closing = getConfluenceShot(545);
   assert.ok(closing.iris > 0 && closing.iris < 1);
-  assert.equal(closing.irisX, 0.75);
+  assert.equal(closing.irisX, 0.5);
   assert.equal(getConfluenceShot(549).black, 1);
 });
 
-test('Confluence programme splits, mirrors and turns to paper where the music asks for it', () => {
-  assert.equal(getConfluenceCue(1).split?.solo, 'left');
-  assert.equal(getConfluenceCue(20).split?.solo, 'right');
-  assert.ok(getConfluenceCue(40).split && !getConfluenceCue(70).split);
-  assert.equal(getConfluenceCue(230).look, 'paper');
-  assert.equal(getConfluenceCue(290).look, undefined);
-  assert.equal(getConfluenceCue(468).look, 'paper');
-  assert.equal(getConfluenceCue(20).split?.collection, 'world');
-  assert.ok(CONFLUENCE_CUES.filter((c) => c.collection === 'world' || c.split?.collection === 'world').length >= 15);
-  assert.equal(getConfluenceCue(443).split?.mirror, true);
-  assert.ok(getConfluenceCue(483).strobe);
-  assert.ok(CONFLUENCE_CUES.filter((c) => c.jump || c.montage).length >= 15);
-  assert.ok(CONFLUENCE_CUES.filter((c) => c.spin).length >= 15);
-  assert.ok(CONFLUENCE_CUES.some((c) => c.split?.merge));
+test('Confluence programme enforces calm, centered minimalist framing with zero strobes, jump zooms, or half-screen solo splits', () => {
+  assert.equal(getConfluenceCue(0).composition, 'nn_monolith');
+  assert.equal(getConfluenceCue(1).split, undefined);
+  assert.equal(getConfluenceCue(20).split, undefined);
+  assert.ok(CONFLUENCE_CUES.every((c) => !c.strobe), 'Confluence must have zero strobe cues');
+  assert.ok(CONFLUENCE_CUES.every((c) => !c.jump), 'Confluence must have zero violent jump-zoom cues');
+  assert.ok(CONFLUENCE_CUES.every((c) => !c.montage), 'Confluence must have zero rapid montage cuts');
+  assert.ok(CONFLUENCE_CUES.every((c) => !c.split?.solo), 'Confluence must never clip glyphs into half-screen solo panels');
+  assert.ok(CONFLUENCE_CUES.filter((c) => c.collection === 'world').length >= 10);
 });
 
 test('uprightRotation keeps glyphs upright with at most a slight tilt', () => {
@@ -97,9 +87,9 @@ test('uprightRotation keeps glyphs upright with at most a slight tilt', () => {
 test('montage, orbit and spacing helpers behave', async () => {
   const { confluenceComposition, directPlacements } = await import('./confluenceScore');
   const { spaceOut } = await import('./confluenceViews');
-  const montage = getConfluenceCue(480);
-  assert.equal(confluenceComposition(montage, 0), 'vj_hex_weave');
-  assert.equal(confluenceComposition(montage, 1), 'vj_mirror');
+  const syntheticMontage = { ...CONFLUENCE_CUES[0], montage: ['view_grid', 'view_sea'] as const, montageEvery: 1 };
+  assert.equal(confluenceComposition(syntheticMontage, 0), 'view_grid');
+  assert.equal(confluenceComposition(syntheticMontage, 1), 'view_sea');
   assert.equal(confluenceComposition(getConfluenceCue(100), 7), 'view_grid');
   const pts = [
     { x: 150, y: 100, size: 10 },

@@ -207,44 +207,40 @@ export function drawNnMonolithScene(
   drawHollow: DrawHollowGlyphFn
 ): void {
   const {
-    rhythm: r,
-    reactivity,
     kickWalk,
     melodyWalk,
     snareWalk,
     hatWalk,
     snareFlip,
-    xrayReveal,
     familyIndex,
-    stereoPan,
     activeCollection = 'all',
   } = walk;
 
   const activeFamily = pickActiveFamily(familyIndex);
-  const headPos = kickWalk + melodyWalk * 0.72;
+  // Calm phrase-paced morphological walk so every intricate Bronze Age carving holds cleanly on screen
+  const headPos = Math.floor((kickWalk * 0.45 + melodyWalk * 0.35));
 
   const cx = w * 0.5;
   const cy = h * 0.5;
   const isWide = w > h * 1.15;
-  const heroSize = minDim * (isWide ? 0.62 : 0.68) * userScale;
+  const heroSize = minDim * (isWide ? 0.64 : 0.66) * userScale;
 
-  // Cleanly separated bilateral flanking companions (100% pure white, zero muddy overlap!)
+  // Poised bilateral companions anchored cleanly in generous obsidian negative space (zero 60Hz FFT vibration)
   const flankOffset = isWide
-    ? Math.min(w * 0.34, minDim * 0.52)
-    : minDim * 0.36;
-  const flankSize = minDim * 0.19 * userScale;
+    ? Math.min(w * 0.35, minDim * 0.54)
+    : minDim * 0.33;
+  const flankSize = minDim * (isWide ? 0.18 : 0.165) * userScale;
   const flankGlyph = pickFamilyGlyph(
     archive,
     activeFamily === 'animals' ? 'humans' : 'animals',
-    melodyWalk + snareWalk * 0.45,
+    Math.floor(melodyWalk * 0.35 + snareWalk * 0.25),
     activeCollection
   );
-  const flankY = cy + (r.melodyCentroid - 0.5) * minDim * 0.04;
 
   drawSolid(
     flankGlyph,
     cx - flankOffset,
-    isWide ? flankY : h * 0.16,
+    isWide ? cy : h * 0.15,
     flankSize,
     0,
     1.0,
@@ -256,7 +252,7 @@ export function drawNnMonolithScene(
   drawSolid(
     flankGlyph,
     cx + flankOffset,
-    isWide ? cy - (flankY - cy) : h * 0.16,
+    isWide ? cy : h * 0.15,
     flankSize,
     0,
     1.0,
@@ -267,20 +263,16 @@ export function drawNnMonolithScene(
   );
 
   if (!isWide) {
-    const lowerGlyph = pickFamilyGlyph(archive, 'symbols', hatWalk + snareWalk * 0.3, activeCollection);
-    drawSolid(lowerGlyph, cx - flankOffset, h * 0.84, flankSize * 0.88, 0, 1.0, PURE_WHITE, 1.0, false, false);
-    drawSolid(lowerGlyph, cx + flankOffset, h * 0.84, flankSize * 0.88, 0, 1.0, PURE_WHITE, 1.0, true, false);
+    const lowerGlyph = pickFamilyGlyph(archive, 'symbols', Math.floor(hatWalk * 0.3 + snareWalk * 0.2), activeCollection);
+    drawSolid(lowerGlyph, cx - flankOffset, h * 0.85, flankSize * 0.9, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(lowerGlyph, cx + flankOffset, h * 0.85, flankSize * 0.9, 0, 1.0, PURE_WHITE, 1.0, true, false);
   }
 
-  // Blazing #FFFFFF monumental foreground carving
+  // Monumental pure solid #FFFFFF foreground carving — zero tilt jitter, zero snare-flip twitch, zero wireframe flicker
   const heroGlyph = pickFamilyGlyph(archive, activeFamily, headPos, activeCollection);
-  const gentleTilt = stereoPan * 0.04 * clamp(reactivity, 0.5, 1.6);
-
-  if (xrayReveal > 0.36) {
-    drawHollow(heroGlyph, cx, cy, heroSize, gentleTilt, 1.0, PURE_WHITE, snareFlip);
-  } else {
-    drawSolid(heroGlyph, cx, cy, heroSize, gentleTilt, 1.0, PURE_WHITE, 1.08, snareFlip, false);
-  }
+  void drawHollow;
+  void snareFlip;
+  drawSolid(heroGlyph, cx, cy, heroSize, 0, 1.0, PURE_WHITE, 1.08, false, false);
 }
 
 // ============================================================================

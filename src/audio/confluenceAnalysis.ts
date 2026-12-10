@@ -217,12 +217,30 @@ export function getConfluencePulseState(t: number, cueAt: number): {
   smoothBeat: number;
   frame: ConfluenceAudioFrame;
 } {
-  const frame = getConfluenceAudioFrame(t);
+  const clamped = Math.max(0, t);
+  const idx = findFrameIndex(clamped);
+  const frame = CONFLUENCE_AUDIO_FRAMES[idx];
   const startFrame = getConfluenceAudioFrame(cueAt);
   const cueKicks = Math.max(0, frame.pulses - startFrame.pulses);
-  const sincePulse = Math.max(0, t - frame.lastPulseAt);
-  const attack = Math.pow(1 - Math.min(1, sincePulse / 0.22), 3);
-  const smoothBeat = Math.max(0, frame.pulses - attack);
+  const sincePulse = Math.max(0, clamped - frame.lastPulseAt);
+
+  // Interpolate continuously between adjacent detected pulses so motion never ratchets/jerks
+  let nextPulseAt = -1;
+  for (let k = idx + 1; k < CONFLUENCE_AUDIO_FRAMES.length; k++) {
+    const cand = CONFLUENCE_AUDIO_FRAMES[k];
+    if (cand.at - frame.lastPulseAt > 1.35) break;
+    if (cand.pulses > frame.pulses) {
+      nextPulseAt = cand.at;
+      break;
+    }
+  }
+  const interBeatFrac =
+    frame.pulses > 0 && nextPulseAt > frame.lastPulseAt
+      ? Math.max(0, Math.min(1, sincePulse / Math.max(0.18, nextPulseAt - frame.lastPulseAt)))
+      : frame.pulses > 0
+      ? Math.min(1, sincePulse / 0.52)
+      : 0;
+  const smoothBeat = Math.max(0, frame.pulses - 1 + interBeatFrac);
   return {
     cueKicks,
     totalPulses: frame.pulses,
@@ -232,7 +250,7 @@ export function getConfluencePulseState(t: number, cueAt: number): {
   };
 }
 
-const STEM_TAU = [0.19, 0.36, 0.56, 0.46, 0.16, 0.32, 0.12] as const;
+const STEM_TAU = [0.24, 0.42, 0.62, 0.52, 0.2, 0.38, 0.16] as const;
 
 function decayExp(t: number, onsetAt: number, tau: number): number {
   if (onsetAt < 0 || t < onsetAt) return 0;
@@ -242,7 +260,7 @@ function decayExp(t: number, onsetAt: number, tau: number): number {
 }
 
 /**
- * Computes 20ms-accurate live 7-stem envelopes, spring-ratchet beat phase, stereo call-and-response,
+ * Computes 20ms-accurate live 7-stem envelopes, smooth continuous beat phase, stereo call-and-response,
  * and silence-gated musical clocks across the entire 9-minute Confluence score (works in BOTH auto & manual views).
  */
 export function getConfluenceLiveEnvelope(t: number): ConfluenceLiveEnvelope {
@@ -251,12 +269,12 @@ export function getConfluenceLiveEnvelope(t: number): ConfluenceLiveEnvelope {
   const frame = CONFLUENCE_AUDIO_FRAMES[idx];
   const windowBack = getConfluenceAudioFrame(Math.max(0, clamped - 0.75));
 
-  // Combine sharp transient attack + local 0.75s phrase sustain density (drops cleanly to 0 in silence!)
+  // Combine smooth attack + local 0.75s phrase sustain density (drops cleanly to 0 in silence!)
   const stemEnv = (s: 0 | 1 | 2 | 3 | 4 | 5 | 6, sustainWeight: number): number => {
     const attack = decayExp(clamped, frame.lastStemAt[s], STEM_TAU[s]);
     const recentHits = Math.max(0, frame.steps[s] - windowBack.steps[s]);
     const sustain = Math.min(0.46, recentHits * sustainWeight);
-    return Math.min(1, attack * 0.88 + sustain);
+    return Math.min(1, attack * 0.84 + sustain);
   };
 
   const kick = stemEnv(0, 0.14);
@@ -268,10 +286,10 @@ export function getConfluenceLiveEnvelope(t: number): ConfluenceLiveEnvelope {
   const air = stemEnv(6, 0.13);
   const ambient = Math.min(1, harmony * 0.55 + voice * 0.32 + air * 0.22);
 
-  const kickAttack = decayExp(clamped, frame.lastStemAt[0], 0.15);
-  const percAttack = decayExp(clamped, frame.lastStemAt[4], 0.13);
+  const kickAttack = decayExp(clamped, frame.lastStemAt[0], 0.22);
+  const percAttack = decayExp(clamped, frame.lastStemAt[4], 0.18);
   const sincePulse = frame.pulses > 0 ? Math.max(0, clamped - frame.lastPulseAt) : 10;
-  const pulseAttack = frame.pulses > 0 && sincePulse < 1.1 ? Math.exp(-sincePulse / 0.14) : 0;
+  const pulseAttack = frame.pulses > 0 && sincePulse < 1.1 ? Math.exp(-sincePulse / 0.24) : 0;
 
   // Find next pulse timestamp within 1.35s to compute true inter-beat phase (freezes at 0 during silent rests!)
   let nextPulseAt = -1;
@@ -293,16 +311,15 @@ export function getConfluenceLiveEnvelope(t: number): ConfluenceLiveEnvelope {
   const halfBeatPhase = (beatPhase * 2) % 1;
   const barBeat = ((frame.pulses % 4) + 4) % 4 as 0 | 1 | 2 | 3;
 
-  const springSettle = frame.pulses > 0 ? Math.pow(1 - Math.min(1, sincePulse / 0.19), 3) : 0;
-  const ratchetBeat = Math.max(0, frame.pulses - springSettle);
+  // Smooth continuous beat progression (zero 0.19s spring-ratchet jerk!) that freezes cleanly in silent rests
+  const ratchetBeat = frame.pulses > 0 ? Math.max(0, frame.pulses - 1 + beatPhase) : 0;
 
-  // Tonal melodic flow advances strictly on harmonic/vocal/high-melodic events (zero drift in silence!)
-  const lastTonalAt = Math.max(frame.lastStemAt[2], frame.lastStemAt[3], frame.lastStemAt[5]);
-  const tonalSpring =
-    lastTonalAt >= 0 ? Math.pow(1 - Math.min(1, Math.max(0, clamped - lastTonalAt) / 0.34), 2) : 0;
+  // Smooth tonal melodic flow driven by harmonic/vocal/high-melodic events without discontinuous step jerks
   const tonalSteps = frame.steps[2] * 0.42 + frame.steps[3] * 0.52 + frame.steps[5] * 0.36;
-  const melodicFlow = Math.max(0, tonalSteps - tonalSpring * 0.45) * 0.35;
-  const tempoClock = ratchetBeat * 0.5;
+  const lastTonalAt = Math.max(frame.lastStemAt[2], frame.lastStemAt[3], frame.lastStemAt[5]);
+  const tonalBlend = lastTonalAt >= 0 ? Math.min(1, Math.max(0, clamped - lastTonalAt) / 0.55) : 0;
+  const melodicFlow = Math.max(0, tonalSteps - (1 - tonalBlend) * 0.28) * 0.32;
+  const tempoClock = ratchetBeat * 0.46;
 
   const leftEnv = Math.min(1, decayExp(clamped, frame.lastLeftAt, 0.24));
   const rightEnv = Math.min(1, decayExp(clamped, frame.lastRightAt, 0.24));

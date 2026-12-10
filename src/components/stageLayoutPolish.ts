@@ -187,7 +187,9 @@ export function relaxStageOverlaps(
         const fallbackAng = ((i * 5 + j * 11) % 16) * ((Math.PI * 2) / 16);
         const ux = dist > 0.05 ? dx / dist : Math.cos(fallbackAng);
         const uy = dist > 0.05 ? dy / dist : Math.sin(fallbackAng);
-        const overlap = (minDist - dist) * 0.48;
+        const penRatio = clamp((minDist - dist) / Math.max(1, minDist), 0, 1);
+        const smoothGain = 0.25 + 0.75 * penRatio;
+        const overlap = (minDist - dist) * 0.46 * smoothGain;
         const wi = 1 / Math.max(12, a.size);
         const wj = 1 / Math.max(12, b.size);
         const wSum = wi + wj;

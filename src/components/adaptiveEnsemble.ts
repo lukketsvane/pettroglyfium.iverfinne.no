@@ -323,16 +323,16 @@ export function drawAdaptiveEnsembleScene(
   const hasRanges = ranges !== undefined;
 
   // Fixed, harmonious architectural glyph sizes (NEVER scaled or pulsed by audio envelopes!)
-  const heroSz = minDim * (isPortrait ? 0.21 : 0.22) * userScale;
-  const echoSz = minDim * (isPortrait ? 0.088 : 0.095) * userScale;
-  const vesselSz = minDim * (isPortrait ? 0.145 : 0.155) * userScale;
-  const vesselOuterSz = minDim * (isPortrait ? 0.105 : 0.112) * userScale;
-  const baseSz = minDim * (isPortrait ? 0.15 : 0.16) * userScale;
-  const bassFlankSz = minDim * (isPortrait ? 0.105 : 0.112) * userScale;
+  const heroSz = minDim * (isPortrait ? 0.21 : 0.235) * userScale;
+  const echoSz = minDim * (isPortrait ? 0.084 : 0.098) * userScale;
+  const vesselSz = minDim * (isPortrait ? 0.15 : 0.16) * userScale;
+  const vesselOuterSz = minDim * (isPortrait ? 0.106 : 0.112) * userScale;
+  const baseSz = minDim * (isPortrait ? 0.155 : 0.165) * userScale;
+  const bassFlankSz = minDim * (isPortrait ? 0.106 : 0.112) * userScale;
   const wingSz = minDim * (isPortrait ? 0.112 : 0.12) * userScale;
-  const crownSz = minDim * (isPortrait ? 0.085 : 0.092) * userScale;
-  const bellSz = minDim * (isPortrait ? 0.082 : 0.088) * userScale;
-  const percCellSz = minDim * (isPortrait ? 0.115 : 0.125) * userScale;
+  const crownSz = minDim * (isPortrait ? 0.078 : 0.084) * userScale;
+  const bellSz = minDim * (isPortrait ? 0.076 : 0.082) * userScale;
+  const percCellSz = minDim * (isPortrait ? 0.12 : 0.132) * userScale;
 
   // Discrete onset-driven step indices (carvings morph cleanly on musical events, never jittering)
   const voiceStep = Math.floor(directive.voiceWalk);

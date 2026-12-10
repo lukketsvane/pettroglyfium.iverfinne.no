@@ -133,74 +133,69 @@ export interface AdaptiveAudioDirective {
 
 const SPOKEN_WORD_SCENE_POOL: readonly PetroglyphSceneComposition[] = [
   'idea_spoken_dialogue',
-  'adaptive_ensemble',
+  'nn_monolith',
   'idea_poetic_relics',
-  'idea_shadow_zig_zag',
+  'adaptive_ensemble',
   'idea_three_registers',
-  'inspo_lineage_spire',
+  'nn_cross_corpus',
 ];
 
 const SOLO_INTIMATE_SCENE_POOL: readonly PetroglyphSceneComposition[] = [
+  'nn_monolith',
   'idea_chamber_solo',
-  'adaptive_ensemble',
   'idea_poetic_relics',
+  'adaptive_ensemble',
   'idea_three_registers',
-  'inspo_lineage_spire',
   'idea_heraldic_totem',
 ];
 
 const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposition[]> = {
   stillness: [
+    'nn_monolith',
     'idea_poetic_relics',
     'idea_chamber_solo',
     'idea_three_registers',
     'adaptive_ensemble',
-    'idea_shadow_zig_zag',
   ],
   voice_lead: [
-    'idea_butterfly_portal',
-    'idea_shadow_zig_zag',
+    'nn_monolith',
+    'idea_chamber_solo',
+    'nn_cross_corpus',
     'inspo_lineage_spire',
     'inspo_solar_river',
-    'idea_hourglass_monolith',
-    'idea_stag_constellation',
     'nn_totem_pillar',
   ],
   harmony_bed: [
-    'idea_twin_gyres',
+    'idea_poetic_relics',
+    'view_sea',
     'idea_oculus_ring_dance',
     'inspo_hollow_rosette',
     'inspo_geodesic_map',
-    'idea_void_chasm',
-    'idea_labyrinth_sanctuary',
-    'nn_sacred_clusters',
+    'view_grid',
   ],
   percussion: [
-    'idea_chevron_pyramid',
-    'idea_brick_ship_frieze',
-    'idea_checker_quilt',
-    'idea_hub_triskelion',
-    'inspo_hollow_rosette',
-    'nn_kaleidoscope',
+    'view_grid',
+    'idea_heraldic_totem',
+    'view_frieze',
     'idea_ship_medallion',
+    'view_column',
+    'adaptive_ensemble',
   ],
   groove: [
-    'idea_twin_migration',
-    'idea_twin_gyres',
+    'adaptive_ensemble',
+    'view_sea',
+    'view_herd',
     'inspo_solar_river',
     'inspo_vortex_plume',
-    'idea_brick_ship_frieze',
     'idea_fjord_armada',
-    'nn_twin_vortex',
   ],
   ensemble_climax: [
-    'idea_quad_tree_tapestry',
-    'idea_solar_wall',
+    'adaptive_ensemble',
+    'idea_heraldic_totem',
+    'view_column',
     'inspo_sanctuary_mural',
     'inspo_phylogeny_cloud',
-    'idea_chevron_pyramid',
-    'nn_ceremonial_tapestry',
-    'idea_diagonal_wave',
+    'idea_ship_medallion',
   ],
 };
 
@@ -613,12 +608,12 @@ export class AdaptiveAudioDirector {
     this.lastBassCount = r.bassCount;
     this.lastAirCount = r.hatCount;
 
-    this.voiceWalk += dVoice * 1.0 + safeDt * this.stems.voice * 0.48 * react;
-    this.harmonyWalk += dHarm * 1.0 + safeDt * this.stems.harmony * 0.34 * react;
-    this.percWalk += dPerc * 1.2 + safeDt * this.stems.perc * 0.42 * react;
-    this.kickWalk += dKick * 1.0 + safeDt * this.stems.kick * 0.36 * react;
-    this.bassWalk += dBass * 0.95 + safeDt * this.stems.bass * 0.42 * react;
-    this.airWalk += dAir * 1.0 + safeDt * this.stems.air * 0.52 * react;
+    this.voiceWalk += dVoice * 0.75 + safeDt * this.stems.voice * 0.34 * react;
+    this.harmonyWalk += dHarm * 0.75 + safeDt * this.stems.harmony * 0.24 * react;
+    this.percWalk += dPerc * 0.85 + safeDt * this.stems.perc * 0.3 * react;
+    this.kickWalk += dKick * 0.75 + safeDt * this.stems.kick * 0.26 * react;
+    this.bassWalk += dBass * 0.7 + safeDt * this.stems.bass * 0.3 * react;
+    this.airWalk += dAir * 0.75 + safeDt * this.stems.air * 0.36 * react;
 
     const hmCount = r.highMelodicCount ?? 0;
     const dHm = Math.max(0, Math.min(4, hmCount - this.lastHighMelodicCount));
