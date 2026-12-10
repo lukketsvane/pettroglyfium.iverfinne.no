@@ -7,16 +7,73 @@ export interface ConfluenceAudioFrame {
   at: number;
   /** Cumulative onset counts: [0:kick, 1:bass, 2:harmony, 3:voice, 4:perc, 5:highMelodic, 6:air] */
   steps: readonly [number, number, number, number, number, number, number];
+  /** Timestamp (sec) of most recent onset for each of the 7 stems (-10 before first hit) */
+  lastStemAt: readonly [number, number, number, number, number, number, number];
   /** Cumulative primary rhythmic pulses (kick onsets, or perc/bass attacks in drumless sections) */
   pulses: number;
   /** Timestamp (sec) of most recent primary rhythmic pulse */
   lastPulseAt: number;
   /** Timestamp (sec) of most recent low-end kick transient */
   lastKickAt: number;
+  /** Timestamp (sec) of most recent left/right stereo transient */
+  lastLeftAt: number;
+  lastRightAt: number;
   /** Bitmask of stems firing at `at` (bits 0..6) */
   mask: number;
   /** Smoothed L/R stereo transient balance (-1 left .. +1 right) */
   stereoBalance: number;
+}
+
+export interface ConfluenceLiveEnvelope {
+  stems: {
+    kick: number;
+    bass: number;
+    harmony: number;
+    voice: number;
+    perc: number;
+    highMelodic: number;
+    air: number;
+    ambient: number;
+  };
+  ranges: {
+    subBass: number;
+    pitchedBass: number;
+    lowHarmony: number;
+    highHarmony: number;
+    soloVoice: number;
+    highMelodic: number;
+    woodPerc: number;
+    crackPerc: number;
+    airShimmer: number;
+  };
+  /** Crisp beat/kick slam envelope (0..1, drops to 0 in silence) */
+  pulseAttack: number;
+  /** Instantaneous kick drum attack envelope (0..1) */
+  kickAttack: number;
+  /** Instantaneous snare/percussion attack envelope (0..1) */
+  percAttack: number;
+  /** True beat phase 0..1 between detected pulses (freezes at 0 during silent breaks) */
+  beatPhase: number;
+  /** Eighth-note subdivision phase 0..1 */
+  halfBeatPhase: number;
+  /** 4-beat bar index (0..3) */
+  barBeat: 0 | 1 | 2 | 3;
+  /** Spring-eased cumulative pulse index (ticks decisively on beats, holds still in silence) */
+  ratchetBeat: number;
+  /** Silence-gated tempo clock driven strictly by detected musical pulses */
+  tempoClock: number;
+  /** Silence-gated melodic/harmonic flow driven strictly by tonal stem events */
+  melodicFlow: number;
+  /** Left & right stereo transient envelopes (0..1) and balance (-1..+1) */
+  leftEnv: number;
+  rightEnv: number;
+  stereoBalance: number;
+  antiphonySide: -1 | 0 | 1;
+  /** Overall instantaneous musical activity (0 in silence/blackout, up to 1 in climax) */
+  activity: number;
+  dominantStem: 'stillness' | 'voice' | 'harmony' | 'percussion' | 'kick' | 'bass' | 'air';
+  regime: 'stillness' | 'voice_lead' | 'harmony_bed' | 'percussion' | 'groove' | 'ensemble_climax';
+  frame: ConfluenceAudioFrame;
 }
 
 function decodeBase64(b64: string): Uint8Array {
@@ -32,9 +89,14 @@ function decodeBase64(b64: string): Uint8Array {
 
 const raw = decodeBase64(CONFLUENCE_ANALYSIS.data);
 const counters: [number, number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0, 0];
+const stemTimes: [number, number, number, number, number, number, number] = [
+  -10, -10, -10, -10, -10, -10, -10,
+];
 let pulses = 0;
-let lastPulseAt = 0;
+let lastPulseAt = -10;
 let lastKickAt = -10;
+let lastLeftAt = -10;
+let lastRightAt = -10;
 let emaPan = 0;
 
 export const CONFLUENCE_AUDIO_FRAMES: readonly ConfluenceAudioFrame[] = (() => {
@@ -42,9 +104,12 @@ export const CONFLUENCE_AUDIO_FRAMES: readonly ConfluenceAudioFrame[] = (() => {
     {
       at: 0,
       steps: [0, 0, 0, 0, 0, 0, 0],
+      lastStemAt: [-10, -10, -10, -10, -10, -10, -10],
       pulses: 0,
       lastPulseAt: 0,
       lastKickAt: 0,
+      lastLeftAt: -10,
+      lastRightAt: -10,
       mask: 0,
       stereoBalance: 0,
     },
@@ -57,10 +122,19 @@ export const CONFLUENCE_AUDIO_FRAMES: readonly ConfluenceAudioFrame[] = (() => {
     const extra = raw[i + 3] & 0x0f;
 
     for (let b = 0; b < 5; b++) {
-      if (mask5 & (1 << b)) counters[b]++;
+      if (mask5 & (1 << b)) {
+        counters[b]++;
+        stemTimes[b] = at;
+      }
     }
-    if (extra & 0x01) counters[5]++;
-    if (extra & 0x02) counters[6]++;
+    if (extra & 0x01) {
+      counters[5]++;
+      stemTimes[5] = at;
+    }
+    if (extra & 0x02) {
+      counters[6]++;
+      stemTimes[6] = at;
+    }
 
     const hasKick = (mask5 & 0x01) !== 0;
     const hasBass = (mask5 & 0x02) !== 0;
@@ -77,6 +151,8 @@ export const CONFLUENCE_AUDIO_FRAMES: readonly ConfluenceAudioFrame[] = (() => {
 
     const leftHit = (extra & 0x04) !== 0;
     const rightHit = (extra & 0x08) !== 0;
+    if (leftHit) lastLeftAt = at;
+    if (rightHit) lastRightAt = at;
     if (leftHit && !rightHit) emaPan = emaPan * 0.68 - 0.32;
     else if (rightHit && !leftHit) emaPan = emaPan * 0.68 + 0.32;
     else emaPan *= 0.9;
@@ -93,9 +169,20 @@ export const CONFLUENCE_AUDIO_FRAMES: readonly ConfluenceAudioFrame[] = (() => {
         counters[5],
         counters[6],
       ],
+      lastStemAt: [
+        stemTimes[0],
+        stemTimes[1],
+        stemTimes[2],
+        stemTimes[3],
+        stemTimes[4],
+        stemTimes[5],
+        stemTimes[6],
+      ],
       pulses,
-      lastPulseAt,
+      lastPulseAt: Math.max(0, lastPulseAt),
       lastKickAt: Math.max(0, lastKickAt),
+      lastLeftAt,
+      lastRightAt,
       mask: combinedMask,
       stereoBalance: Number(Math.max(-1, Math.min(1, emaPan)).toFixed(3)),
     });
@@ -103,7 +190,7 @@ export const CONFLUENCE_AUDIO_FRAMES: readonly ConfluenceAudioFrame[] = (() => {
   return frames;
 })();
 
-export function getConfluenceAudioFrame(t: number): ConfluenceAudioFrame {
+function findFrameIndex(t: number): number {
   const clamped = Math.max(0, t);
   let lo = 0;
   let hi = CONFLUENCE_AUDIO_FRAMES.length;
@@ -112,7 +199,11 @@ export function getConfluenceAudioFrame(t: number): ConfluenceAudioFrame {
     if (CONFLUENCE_AUDIO_FRAMES[mid].at <= clamped) lo = mid + 1;
     else hi = mid;
   }
-  return CONFLUENCE_AUDIO_FRAMES[Math.max(0, lo - 1)];
+  return Math.max(0, lo - 1);
+}
+
+export function getConfluenceAudioFrame(t: number): ConfluenceAudioFrame {
+  return CONFLUENCE_AUDIO_FRAMES[findFrameIndex(t)];
 }
 
 /**
@@ -140,3 +231,173 @@ export function getConfluencePulseState(t: number, cueAt: number): {
     frame,
   };
 }
+
+const STEM_TAU = [0.19, 0.36, 0.56, 0.46, 0.16, 0.32, 0.12] as const;
+
+function decayExp(t: number, onsetAt: number, tau: number): number {
+  if (onsetAt < 0 || t < onsetAt) return 0;
+  const dt = t - onsetAt;
+  if (dt > tau * 5.5) return 0;
+  return Math.exp(-dt / tau);
+}
+
+/**
+ * Computes 20ms-accurate live 7-stem envelopes, spring-ratchet beat phase, stereo call-and-response,
+ * and silence-gated musical clocks across the entire 9-minute Confluence score (works in BOTH auto & manual views).
+ */
+export function getConfluenceLiveEnvelope(t: number): ConfluenceLiveEnvelope {
+  const clamped = Math.max(0, t);
+  const idx = findFrameIndex(clamped);
+  const frame = CONFLUENCE_AUDIO_FRAMES[idx];
+  const windowBack = getConfluenceAudioFrame(Math.max(0, clamped - 0.75));
+
+  // Combine sharp transient attack + local 0.75s phrase sustain density (drops cleanly to 0 in silence!)
+  const stemEnv = (s: 0 | 1 | 2 | 3 | 4 | 5 | 6, sustainWeight: number): number => {
+    const attack = decayExp(clamped, frame.lastStemAt[s], STEM_TAU[s]);
+    const recentHits = Math.max(0, frame.steps[s] - windowBack.steps[s]);
+    const sustain = Math.min(0.46, recentHits * sustainWeight);
+    return Math.min(1, attack * 0.88 + sustain);
+  };
+
+  const kick = stemEnv(0, 0.14);
+  const bass = stemEnv(1, 0.16);
+  const harmony = stemEnv(2, 0.18);
+  const voice = stemEnv(3, 0.18);
+  const perc = stemEnv(4, 0.14);
+  const highMelodic = stemEnv(5, 0.16);
+  const air = stemEnv(6, 0.13);
+  const ambient = Math.min(1, harmony * 0.55 + voice * 0.32 + air * 0.22);
+
+  const kickAttack = decayExp(clamped, frame.lastStemAt[0], 0.15);
+  const percAttack = decayExp(clamped, frame.lastStemAt[4], 0.13);
+  const sincePulse = frame.pulses > 0 ? Math.max(0, clamped - frame.lastPulseAt) : 10;
+  const pulseAttack = frame.pulses > 0 && sincePulse < 1.1 ? Math.exp(-sincePulse / 0.14) : 0;
+
+  // Find next pulse timestamp within 1.35s to compute true inter-beat phase (freezes at 0 during silent rests!)
+  let nextPulseAt = -1;
+  for (let k = idx + 1; k < CONFLUENCE_AUDIO_FRAMES.length; k++) {
+    const cand = CONFLUENCE_AUDIO_FRAMES[k];
+    if (cand.at - frame.lastPulseAt > 1.35) break;
+    if (cand.pulses > frame.pulses) {
+      nextPulseAt = cand.at;
+      break;
+    }
+  }
+
+  let beatPhase = 0;
+  if (frame.pulses > 0 && nextPulseAt > frame.lastPulseAt) {
+    beatPhase = Math.max(0, Math.min(0.999, sincePulse / Math.max(0.18, nextPulseAt - frame.lastPulseAt)));
+  } else if (frame.pulses > 0 && sincePulse < 0.62) {
+    beatPhase = Math.min(0.999, sincePulse / 0.511);
+  }
+  const halfBeatPhase = (beatPhase * 2) % 1;
+  const barBeat = ((frame.pulses % 4) + 4) % 4 as 0 | 1 | 2 | 3;
+
+  const springSettle = frame.pulses > 0 ? Math.pow(1 - Math.min(1, sincePulse / 0.19), 3) : 0;
+  const ratchetBeat = Math.max(0, frame.pulses - springSettle);
+
+  // Tonal melodic flow advances strictly on harmonic/vocal/high-melodic events (zero drift in silence!)
+  const lastTonalAt = Math.max(frame.lastStemAt[2], frame.lastStemAt[3], frame.lastStemAt[5]);
+  const tonalSpring =
+    lastTonalAt >= 0 ? Math.pow(1 - Math.min(1, Math.max(0, clamped - lastTonalAt) / 0.34), 2) : 0;
+  const tonalSteps = frame.steps[2] * 0.42 + frame.steps[3] * 0.52 + frame.steps[5] * 0.36;
+  const melodicFlow = Math.max(0, tonalSteps - tonalSpring * 0.45) * 0.35;
+  const tempoClock = ratchetBeat * 0.5;
+
+  const leftEnv = Math.min(1, decayExp(clamped, frame.lastLeftAt, 0.24));
+  const rightEnv = Math.min(1, decayExp(clamped, frame.lastRightAt, 0.24));
+  const antiphonySide: -1 | 0 | 1 =
+    frame.stereoBalance <= -0.14 || leftEnv > rightEnv + 0.22
+      ? -1
+      : frame.stereoBalance >= 0.14 || rightEnv > leftEnv + 0.22
+      ? 1
+      : 0;
+
+  const activity = Math.min(
+    1,
+    Math.max(kick, bass, harmony, voice, perc, highMelodic, air) * 0.78 +
+      (kick + bass + harmony + voice + perc + highMelodic + air) * 0.08
+  );
+
+  let dominantStem: ConfluenceLiveEnvelope['dominantStem'] = 'stillness';
+  if (activity >= 0.06) {
+    const pairs: ReadonlyArray<[ConfluenceLiveEnvelope['dominantStem'], number]> = [
+      ['kick', kick * 1.08],
+      ['voice', Math.max(voice, highMelodic * 0.92) * 1.04],
+      ['percussion', perc * 1.05],
+      ['bass', bass],
+      ['harmony', harmony * 0.96],
+      ['air', air * 0.95],
+    ];
+    let bestScore = 0;
+    for (const [name, score] of pairs) {
+      if (score > bestScore) {
+        bestScore = score;
+        dominantStem = name;
+      }
+    }
+  }
+
+  const activeCount =
+    (kick > 0.28 ? 1 : 0) +
+    (bass > 0.28 ? 1 : 0) +
+    (harmony > 0.28 ? 1 : 0) +
+    (voice > 0.28 ? 1 : 0) +
+    (perc > 0.28 ? 1 : 0) +
+    (air > 0.28 ? 1 : 0);
+
+  const regime: ConfluenceLiveEnvelope['regime'] =
+    activity < 0.06
+      ? 'stillness'
+      : activeCount >= 4 && (kick > 0.35 || perc > 0.35)
+      ? 'ensemble_climax'
+      : kick > 0.36 && (bass > 0.26 || perc > 0.24)
+      ? 'groove'
+      : perc > 0.42 && kick < 0.25
+      ? 'percussion'
+      : voice > 0.34 || highMelodic > 0.38
+      ? 'voice_lead'
+      : 'harmony_bed';
+
+  return {
+    stems: {
+      kick,
+      bass,
+      harmony,
+      voice,
+      perc,
+      highMelodic,
+      air,
+      ambient,
+    },
+    ranges: {
+      subBass: kick,
+      pitchedBass: bass,
+      lowHarmony: harmony,
+      highHarmony: Math.min(1, harmony * 0.72 + voice * 0.35),
+      soloVoice: voice,
+      highMelodic,
+      woodPerc: Math.min(1, perc * 0.85 + bass * 0.2),
+      crackPerc: percAttack,
+      airShimmer: air,
+    },
+    pulseAttack,
+    kickAttack,
+    percAttack,
+    beatPhase,
+    halfBeatPhase,
+    barBeat,
+    ratchetBeat,
+    tempoClock,
+    melodicFlow,
+    leftEnv,
+    rightEnv,
+    stereoBalance: frame.stereoBalance,
+    antiphonySide,
+    activity,
+    dominantStem,
+    regime,
+    frame,
+  };
+}
+

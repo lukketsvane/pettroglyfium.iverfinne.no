@@ -93,8 +93,9 @@ const VIEWPORTS: ReadonlyArray<[number, number]> = [
 ];
 
 describe('ideaScenes', () => {
-  it('registers all 9 reference compositions and full-frame/dense sets', () => {
-    assert.equal(IDEA_SCENES.length, 9);
+  it('registers all 10 reference compositions (including IMG_7320 solar wall) and full-frame/dense sets', () => {
+    assert.equal(IDEA_SCENES.length, 10);
+    assert.equal(IDEA_SCENES[0].id, 'idea_solar_wall');
     for (const s of IDEA_SCENES) {
       assert.ok(isIdeaScene(s.id), `expected ${s.id} to pass isIdeaScene`);
       assert.ok(IDEA_DENSE_SCENES.has(s.id), `expected ${s.id} in IDEA_DENSE_SCENES`);
@@ -163,10 +164,18 @@ describe('ideaScenes', () => {
       assert.ok(quilt.length >= 150, `expected >= 6 active 5x5 patches on ${w}x${h}, got ${quilt.length}`);
     }
 
-    // 2. Concentric Sun-Ship Medallion & Hub Triskelion use freeRot 360-degree orientations
+    // 2. IMG_7320 Sun-Burst Rock-Carving Wall anchors an upper-center solar hub + corona + full rock-wall tapestry
+    const solarWall = buildIdeaSceneFrame('idea_solar_wall', 390, 844, archive, dir, false, 'all');
+    assert.ok(solarWall.length >= 120, `expected rich rock-wall tapestry, got ${solarWall.length}`);
+    assert.ok(Math.abs(solarWall[0].x - 195) < 4 && solarWall[0].y < 844 * 0.48);
+
+    // 3. Concentric Sun-Ship Medallion selects genuine horizontal crewed longships in inner triad (never wide leaping stags like idx 2009)
     const medallion = buildIdeaSceneFrame('idea_ship_medallion', 390, 844, archive, dir, false, 'all');
     assert.equal(medallion.length, 3 + 22 + 30);
     assert.ok(medallion.every((p) => p.freeRot === true));
+    for (const innerShip of medallion.slice(0, 3)) {
+      assert.notEqual(innerShip.glyph.archiveIndex, 2009, 'stag carving 2009 must never enter inner ship triad');
+    }
 
     const triskelion = buildIdeaSceneFrame('idea_hub_triskelion', 390, 844, archive, dir, false, 'all');
     assert.ok(triskelion.length >= 30);
@@ -209,13 +218,21 @@ describe('ideaScenes', () => {
       const fQuiet = buildIdeaSceneFrame(scene.id, 1440, 900, archive, quiet, true, 'all');
       const fLoud = buildIdeaSceneFrame(scene.id, 1440, 900, archive, loudSameWalks, true, 'all');
       assert.equal(fQuiet.length, fLoud.length);
+      let shadeDiffs = 0;
       for (let i = 0; i < fQuiet.length; i++) {
         assert.equal(
           fQuiet[i].size,
           fLoud[i].size,
           `${scene.id} size must never pulse with audio amplitude`
         );
+        if ((fLoud[i].shade ?? 255) > (fQuiet[i].shade ?? 255)) {
+          shadeDiffs++;
+        }
       }
+      assert.ok(
+        shadeDiffs > 0,
+        `${scene.id} must articulate chalk luminance (shade) when musical stems fire`
+      );
 
       const fPausedA = buildIdeaSceneFrame(scene.id, 1440, 900, archive, quiet, false, 'all');
       const fPausedB = buildIdeaSceneFrame(scene.id, 1440, 900, archive, pausedLater, false, 'all');
@@ -224,6 +241,7 @@ describe('ideaScenes', () => {
         assert.equal(fPausedA[i].x, fPausedB[i].x, `${scene.id} x drifted while paused`);
         assert.equal(fPausedA[i].y, fPausedB[i].y, `${scene.id} y drifted while paused`);
         assert.equal(fPausedA[i].rot, fPausedB[i].rot, `${scene.id} rot drifted while paused`);
+        assert.equal(fPausedA[i].shade, 255, `${scene.id} paused gallery still must hold pure 255 chalk`);
       }
     }
 

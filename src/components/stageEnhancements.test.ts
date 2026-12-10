@@ -10,6 +10,7 @@ import {
   CONFLUENCE_ANALYSIS,
   CONFLUENCE_AUDIO_FRAMES,
   getConfluenceAudioFrame,
+  getConfluenceLiveEnvelope,
   getConfluencePulseState,
 } from '../audio/confluenceAnalysis';
 import type { ArchivePlacement } from './archiveViewMorph';
@@ -131,4 +132,26 @@ test('CONFLUENCE_ANALYSIS decodes full 9-minute 7-stem transient timeline determ
   assert.ok(pulseA.cueKicks > 15, `expected active kicks after 161.94s drop, got ${pulseA.cueKicks}`);
   assert.ok(pulseA.sincePulse >= 0);
   assert.equal(getConfluenceAudioFrame(-5).at, 0);
+});
+
+test('getConfluenceLiveEnvelope settles cleanly during silent breaks and articulates stems during active grooves', () => {
+  // Silent break around t = 15.5s..17.5s (Act I blackout between 12.31 and 18.62)
+  const silentA = getConfluenceLiveEnvelope(16.2);
+  const silentB = getConfluenceLiveEnvelope(17.1);
+  assert.equal(silentA.pulseAttack, 0);
+  assert.equal(silentB.pulseAttack, 0);
+  assert.equal(silentA.beatPhase, 0);
+  assert.equal(silentA.tempoClock, silentB.tempoClock, 'tempoClock must freeze completely during silent breaks');
+
+  // Active Act IV / Act VIII groove & climax sections
+  let peakKick = 0;
+  let peakVoiceOrHarm = 0;
+  for (let t = 94.0; t <= 104.0; t += 0.05) {
+    const env = getConfluenceLiveEnvelope(t);
+    peakKick = Math.max(peakKick, env.stems.kick);
+    peakVoiceOrHarm = Math.max(peakVoiceOrHarm, env.stems.voice, env.stems.harmony);
+    assert.ok(env.activity >= 0 && env.activity <= 1);
+  }
+  assert.ok(peakKick > 0.65, `expected strong kick stem peaks in Act IV groove, got ${peakKick}`);
+  assert.ok(peakVoiceOrHarm > 0.4, `expected active melodic/harmonic stems in Act IV, got ${peakVoiceOrHarm}`);
 });

@@ -22,18 +22,21 @@ import { applyFrame, buildConfluenceView, FIXED_VIEWS, frameFit, inflate, isConf
 import type { FrameFit } from './confluenceViews';
 import {
   COLLECTION_BLIND_SCENES,
+  CONFLUENCE_CUES,
   CONFLUENCE_TRACK_ID,
   confluenceComposition,
   directPlacements,
   getConfluenceCue,
   getConfluenceShot,
 } from './confluenceScore';
-import { ArchiveViewMorph, type ArchivePlacement } from './archiveViewMorph';
-import { getConfluencePulseState } from '../audio/confluenceAnalysis';
+import type { ArchivePlacement } from './archiveViewMorph';
 import {
-  computeEtchedPlacementShade,
-  shouldMorphSceneTransition,
-} from './stageEnhancements';
+  getConfluenceAudioFrame,
+  getConfluenceLiveEnvelope,
+  getConfluencePulseState,
+} from '../audio/confluenceAnalysis';
+import { computeEtchedPlacementShade } from './stageEnhancements';
+import { synthesizeMorphologicalView } from './morphologicalContinuum';
 import {
   computeConfluenceHaloStrength,
   computeConfluenceObsidianMistAlpha,
@@ -87,6 +90,7 @@ const DENSE_BY_DESIGN = new Set<string>([
   ...IDEA_DENSE_SCENES,
 ]);
 const IDLE_VIEWS = [
+  'idea_solar_wall',
   'idea_ship_medallion',
   'idea_diagonal_wave',
   'idea_hub_triskelion',
@@ -137,6 +141,8 @@ interface PetroglyphCanvasProps {
   scoredTrack?: boolean;
   lookOverride: PetroglyphLookId | null;
   composition: PetroglyphComposition;
+  morphTargetComposition?: PetroglyphSceneComposition;
+  morphBlend?: number;
   activeCollection?: ArchiveCollectionId;
   params: MasteringParams;
   bypassed: boolean;
@@ -149,6 +155,7 @@ interface PetroglyphCanvasProps {
   getPlaybackTime: () => number;
   getDurationSec: () => number;
   onStageClick: (e: React.MouseEvent<HTMLCanvasElement>) => void;
+  onStageWheelScrub?: (deltaViews: number) => void;
   onStageTouchStart?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
   onStageTouchMove?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
   onStageTouchEnd?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
@@ -648,6 +655,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   scoredTrack = false,
   lookOverride,
   composition,
+  morphTargetComposition,
+  morphBlend = 0,
   activeCollection = 'all',
   params,
   bypassed,
@@ -660,6 +669,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   getPlaybackTime,
   getDurationSec,
   onStageClick,
+  onStageWheelScrub,
   onStageTouchStart,
   onStageTouchMove,
   onStageTouchEnd,
@@ -684,6 +694,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     scoredTrack,
     lookOverride,
     composition,
+    morphTargetComposition,
+    morphBlend,
     activeCollection,
     params,
     bypassed,
@@ -694,6 +706,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     readTelemetry,
     getPlaybackTime,
     getDurationSec,
+    onStageWheelScrub,
     onActiveLookChange,
     onActiveCompositionChange,
   });
@@ -702,6 +715,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     scoredTrack,
     lookOverride,
     composition,
+    morphTargetComposition,
+    morphBlend,
     activeCollection,
     params,
     bypassed,
@@ -712,6 +727,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     readTelemetry,
     getPlaybackTime,
     getDurationSec,
+    onStageWheelScrub,
     onActiveLookChange,
     onActiveCompositionChange,
   };
@@ -823,12 +839,20 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      // Pinch-zoom (Ctrl+wheel on trackpads) is intentionally disabled; stage auto-fills viewport
+      if (e.ctrlKey || e.metaKey) return;
       if (e.shiftKey) {
         cutDensityRef.current = clamp(
           cutDensityRef.current + (e.deltaY > 0 ? -0.15 : 0.15),
           0.5,
           2.5
         );
+        return;
+      }
+      const scale = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 320 : 1;
+      const normDy = e.deltaY * scale;
+      if (Math.abs(normDy) > 0.25) {
+        propsRef.current.onStageWheelScrub?.(clamp(normDy / 640, -0.35, 0.35));
       }
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -844,20 +868,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       : undefined;
     const ctx = canvas.getContext('2d', ctxOpts);
     if (!ctx) return;
-
-    const snap = document.createElement('canvas');
-    const dissolveFrom = (dur: number, at: number) => {
-      if (snap.width !== canvas.width || snap.height !== canvas.height) {
-        snap.width = canvas.width;
-        snap.height = canvas.height;
-      }
-      const sctx = snap.getContext('2d', ctxOpts);
-      if (!sctx) return;
-      sctx.clearRect(0, 0, snap.width, snap.height);
-      sctx.drawImage(canvas, 0, 0);
-      stateRef.current.dissolveAt = at;
-      stateRef.current.dissolveDur = dur;
-    };
 
     const haloNear = document.createElement('canvas');
     const haloFar = document.createElement('canvas');
@@ -906,7 +916,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     const startMs = performance.now();
     let prevMs = startMs;
     const sequence=new ArchiveSequence();
-    const viewMorph=new ArchiveViewMorph();
     const liveVoices=new LiveSoundVoices();
     const adaptiveDirector=new AdaptiveAudioDirector();
     let lastAttrSyncMs=0;
@@ -1253,6 +1262,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         scoredTrack: useScore,
         lookOverride: manualLook,
         composition: compMode,
+        morphTargetComposition: morphTargetProp,
+        morphBlend: morphBlendProp,
         activeCollection: chosenCollection,
         params: mParams,
         bypassed: isBypassed,
@@ -1307,16 +1318,23 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         useScore && compMode === 'auto' && activeTrack.id === 'mosseveien-counterweight';
       const fraktalAuto = useScore && compMode === 'auto' && activeTrack.id === 'sprakmaskina-fraktal';
       const kammerAuto=useScore&&compMode==='auto'&&activeTrack.id==='sprakmaskina-kammerkonsert';
+      const confluenceTrackActive = Boolean(
+        useScore && activeTrack.id === CONFLUENCE_TRACK_ID && (playing || trackTime > 0.2)
+      );
+      const confluenceLiveEnv = confluenceTrackActive ? getConfluenceLiveEnvelope(trackTime) : null;
       const confluenceCue =
         useScore && compMode === 'auto' && activeTrack.id === CONFLUENCE_TRACK_ID ? getConfluenceCue(trackTime) : null;
       const confluenceBlackout = !!confluenceCue?.blackout;
+      const confluenceLive = Boolean(confluenceCue && confluenceTrackActive);
       const currentCollection =
-        confluenceCue && (chosenCollection ?? 'all') === 'all' ? confluenceCue.collection : chosenCollection;
+        confluenceLive && confluenceCue && (chosenCollection ?? 'all') === 'all'
+          ? confluenceCue.collection
+          : chosenCollection;
       const adaptiveAuto=!counterweightAuto&&!fraktalAuto&&!kammerAuto&&!confluenceCue&&compMode==='auto';
-      const confluenceLive = Boolean(confluenceCue && (playing || trackTime > 0.2));
       const confluenceShot = confluenceLive ? getConfluenceShot(trackTime) : null;
-      const confluencePulse =
-        confluenceCue && confluenceLive ? getConfluencePulseState(trackTime, confluenceCue.at) : null;
+      const confluencePulse = confluenceTrackActive
+        ? getConfluencePulseState(trackTime, confluenceCue?.at ?? 0)
+        : null;
       const effectiveConfluenceKicks = confluencePulse
         ? Math.max(st.confluenceKicks, confluencePulse.cueKicks)
         : st.confluenceKicks;
@@ -1326,44 +1344,84 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       if (confluenceCue && st.confluenceCueAt !== confluenceCue.at) {
         st.confluenceCueAt = confluenceCue.at;
         st.confluenceKicks = 0;
-        if (confluenceCue.dissolve && (playing || trackTime > 0.2)) dissolveFrom(confluenceCue.dissolve, timeSec);
       }
       const rawAdaptiveDirective = adaptiveDirector.step(r, dt, playing, react, activeTrack.id);
-      const adaptiveDirective = confluencePulse
+      const envScale = clamp(react / 1.15, 0.45, 1.85);
+      const liveStemSum =
+        rawAdaptiveDirective.stems.kick +
+        rawAdaptiveDirective.stems.voice +
+        rawAdaptiveDirective.stems.perc +
+        rawAdaptiveDirective.stems.harmony;
+      const adaptiveDirective = confluenceLiveEnv
         ? {
             ...rawAdaptiveDirective,
-            kickWalk: Math.max(rawAdaptiveDirective.kickWalk, confluencePulse.frame.steps[0]),
-            bassWalk: Math.max(rawAdaptiveDirective.bassWalk, confluencePulse.frame.steps[1]),
-            harmonyWalk: Math.max(rawAdaptiveDirective.harmonyWalk, confluencePulse.frame.steps[2]),
-            voiceWalk: Math.max(rawAdaptiveDirective.voiceWalk, confluencePulse.frame.steps[3]),
-            percWalk: Math.max(rawAdaptiveDirective.percWalk, confluencePulse.frame.steps[4]),
-            highMelodicWalk: Math.max(rawAdaptiveDirective.highMelodicWalk ?? 0, confluencePulse.frame.steps[5]),
-            airWalk: Math.max(rawAdaptiveDirective.airWalk, confluencePulse.frame.steps[6]),
-            tempoClock: Math.max(rawAdaptiveDirective.tempoClock, trackTime * (117.4 / 120)),
-            melodicFlow: Math.max(rawAdaptiveDirective.melodicFlow, trackTime * 0.45),
+            bpm: 117.4,
+            tempoConfidence: Math.max(
+              rawAdaptiveDirective.tempoConfidence,
+              confluenceLiveEnv.activity > 0.06 ? 0.94 : 0.18
+            ),
+            regime:
+              liveStemSum < 0.22 ? confluenceLiveEnv.regime : rawAdaptiveDirective.regime,
+            dominantStem:
+              rawAdaptiveDirective.dominantStem === 'stillness'
+                ? confluenceLiveEnv.dominantStem
+                : rawAdaptiveDirective.dominantStem,
+            stems: {
+              kick: clamp(Math.max(rawAdaptiveDirective.stems.kick, confluenceLiveEnv.stems.kick * envScale), 0, 1),
+              bass: clamp(Math.max(rawAdaptiveDirective.stems.bass, confluenceLiveEnv.stems.bass * envScale), 0, 1),
+              harmony: clamp(Math.max(rawAdaptiveDirective.stems.harmony, confluenceLiveEnv.stems.harmony * envScale), 0, 1),
+              voice: clamp(Math.max(rawAdaptiveDirective.stems.voice, confluenceLiveEnv.stems.voice * envScale), 0, 1),
+              perc: clamp(Math.max(rawAdaptiveDirective.stems.perc, confluenceLiveEnv.stems.perc * envScale), 0, 1),
+              air: clamp(Math.max(rawAdaptiveDirective.stems.air, confluenceLiveEnv.stems.air * envScale), 0, 1),
+              ambient: clamp(Math.max(rawAdaptiveDirective.stems.ambient, confluenceLiveEnv.stems.ambient), 0, 1),
+            },
+            ranges: {
+              subBass: clamp(Math.max(rawAdaptiveDirective.ranges?.subBass ?? 0, confluenceLiveEnv.ranges.subBass * envScale), 0, 1),
+              pitchedBass: clamp(Math.max(rawAdaptiveDirective.ranges?.pitchedBass ?? 0, confluenceLiveEnv.ranges.pitchedBass * envScale), 0, 1),
+              lowHarmony: clamp(Math.max(rawAdaptiveDirective.ranges?.lowHarmony ?? 0, confluenceLiveEnv.ranges.lowHarmony * envScale), 0, 1),
+              highHarmony: clamp(Math.max(rawAdaptiveDirective.ranges?.highHarmony ?? 0, confluenceLiveEnv.ranges.highHarmony * envScale), 0, 1),
+              soloVoice: clamp(Math.max(rawAdaptiveDirective.ranges?.soloVoice ?? 0, confluenceLiveEnv.ranges.soloVoice * envScale), 0, 1),
+              highMelodic: clamp(Math.max(rawAdaptiveDirective.ranges?.highMelodic ?? 0, confluenceLiveEnv.ranges.highMelodic * envScale), 0, 1),
+              woodPerc: clamp(Math.max(rawAdaptiveDirective.ranges?.woodPerc ?? 0, confluenceLiveEnv.ranges.woodPerc * envScale), 0, 1),
+              crackPerc: clamp(Math.max(rawAdaptiveDirective.ranges?.crackPerc ?? 0, confluenceLiveEnv.ranges.crackPerc * envScale), 0, 1),
+              airShimmer: clamp(Math.max(rawAdaptiveDirective.ranges?.airShimmer ?? 0, confluenceLiveEnv.ranges.airShimmer * envScale), 0, 1),
+            },
+            beatPhase:
+              confluenceLiveEnv.activity > 0.04
+                ? confluenceLiveEnv.beatPhase
+                : rawAdaptiveDirective.beatPhase,
+            halfBeatPhase:
+              confluenceLiveEnv.activity > 0.04
+                ? confluenceLiveEnv.halfBeatPhase
+                : rawAdaptiveDirective.halfBeatPhase,
+            tempoBeatPulse: clamp(
+              Math.max(rawAdaptiveDirective.tempoBeatPulse, confluenceLiveEnv.pulseAttack * envScale),
+              0,
+              1
+            ),
+            stereoPan:
+              Math.abs(confluenceLiveEnv.stereoBalance) > Math.abs(rawAdaptiveDirective.stereoPan)
+                ? confluenceLiveEnv.stereoBalance
+                : rawAdaptiveDirective.stereoPan,
+            transientPan:
+              Math.abs(confluenceLiveEnv.stereoBalance) > Math.abs(rawAdaptiveDirective.transientPan ?? 0)
+                ? confluenceLiveEnv.stereoBalance
+                : rawAdaptiveDirective.transientPan,
+            antiphonySide:
+              confluenceLiveEnv.antiphonySide !== 0
+                ? confluenceLiveEnv.antiphonySide
+                : rawAdaptiveDirective.antiphonySide,
+            kickWalk: Math.max(rawAdaptiveDirective.kickWalk, confluenceLiveEnv.frame.steps[0]),
+            bassWalk: Math.max(rawAdaptiveDirective.bassWalk, confluenceLiveEnv.frame.steps[1]),
+            harmonyWalk: Math.max(rawAdaptiveDirective.harmonyWalk, confluenceLiveEnv.frame.steps[2]),
+            voiceWalk: Math.max(rawAdaptiveDirective.voiceWalk, confluenceLiveEnv.frame.steps[3]),
+            percWalk: Math.max(rawAdaptiveDirective.percWalk, confluenceLiveEnv.frame.steps[4]),
+            highMelodicWalk: Math.max(rawAdaptiveDirective.highMelodicWalk ?? 0, confluenceLiveEnv.frame.steps[5]),
+            airWalk: Math.max(rawAdaptiveDirective.airWalk, confluenceLiveEnv.frame.steps[6]),
+            tempoClock: Math.max(rawAdaptiveDirective.tempoClock, confluenceLiveEnv.tempoClock),
+            melodicFlow: Math.max(rawAdaptiveDirective.melodicFlow, confluenceLiveEnv.melodicFlow),
           }
         : rawAdaptiveDirective;
-
-      // Sync invisible live audio-adaptation attributes onto canvas (~5 Hz, zero React re-renders)
-      if (nowMs - lastAttrSyncMs >= 180) {
-        lastAttrSyncMs = nowMs;
-        const adCompat = adaptiveDirective as AdaptiveDirectiveCompat;
-        canvas.dataset.audioRegime = adaptiveDirective.regime;
-        canvas.dataset.estimatedBpm = String(Math.round(adaptiveDirective.bpm));
-        canvas.dataset.tempoConfidence = adaptiveDirective.tempoConfidence.toFixed(2);
-        canvas.dataset.dominantStem = adaptiveDirective.dominantStem;
-        canvas.dataset.registerSpan = (adCompat.registerSpan ?? 0).toFixed(2);
-        canvas.dataset.antiphonySide = String(adCompat.antiphonySide ?? 0);
-        canvas.dataset.highMelodic = (adCompat.ranges?.highMelodic ?? 0).toFixed(2);
-        if (counterweightAuto) {
-          const cwCue = getCounterweightCue(trackTime);
-          const cwEvent = getCounterweightEvent(trackTime);
-          canvas.dataset.counterweightCue = cwCue.label;
-          canvas.dataset.counterweightShape = cwCue.shape;
-          canvas.dataset.counterweightCueIndex = String(cwEvent.cue);
-        }
-        if (confluenceCue) canvas.dataset.confluenceCue = confluenceCue.label;
-      }
 
       const totalDur = Math.max(30, getTrackDuration() || activeTrack.durationSec);
       const progressFrac = trackTime / totalDur;
@@ -1386,14 +1444,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           ? sceneCue.look
           : activeTrack.defaultLook;
 
-      const isIdleGallery = Boolean(confluenceCue && !(playing || trackTime > 0.2));
       const activeComp: PetroglyphSceneComposition =
         counterweightAuto
           ? 'adaptive_ensemble'
           : confluenceCue
           ? playing || trackTime > 0.2
             ? confluenceComposition(confluenceCue, effectiveConfluenceKicks)
-            : IDLE_VIEWS[((Math.floor(timeSec / 9) % IDLE_VIEWS.length) + IDLE_VIEWS.length) % IDLE_VIEWS.length]
+            : IDLE_VIEWS[0]
           : kammerAuto
           ? getKammerCue(trackTime).composition
           : fraktalAuto
@@ -1408,23 +1465,84 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             : activeTrack.defaultComposition
           : compMode;
 
-      if (isIdleGallery && st.idleComp !== activeComp) {
-        if (st.idleComp) dissolveFrom(1.1, timeSec);
-        st.idleComp = activeComp;
+      // Resolve gradual intermediate morphological view state (manual continuum OR beat-quantized auto bridge)
+      let effectiveMorphTarget: PetroglyphSceneComposition | null = null;
+      let effectiveMorphBlend = 0;
+      let effectiveMorphCollection: ArchiveCollectionId = currentCollection;
+      if (
+        compMode !== 'auto' &&
+        morphTargetProp &&
+        morphTargetProp !== activeComp &&
+        (morphBlendProp ?? 0) > 0.001
+      ) {
+        effectiveMorphTarget = morphTargetProp;
+        effectiveMorphBlend = clamp(morphBlendProp ?? 0, 0, 1);
+      } else if (
+        confluenceCue &&
+        confluenceLiveEnv &&
+        !confluenceBlackout &&
+        !confluenceSplit &&
+        !confluenceCue.montage?.length
+      ) {
+        let nextCue = null;
+        for (let ci = 0; ci < CONFLUENCE_CUES.length; ci++) {
+          if (CONFLUENCE_CUES[ci].at > confluenceCue.at) {
+            nextCue = CONFLUENCE_CUES[ci];
+            break;
+          }
+        }
+        if (
+          nextCue &&
+          !nextCue.blackout &&
+          !nextCue.split &&
+          !nextCue.hit &&
+          !nextCue.flash &&
+          !nextCue.strobe &&
+          !nextCue.montage?.length &&
+          nextCue.composition !== activeComp
+        ) {
+          const cueStartPulses = getConfluenceAudioFrame(confluenceCue.at).pulses;
+          const nextPulses = getConfluenceAudioFrame(nextCue.at).pulses;
+          const remPulses = nextPulses - confluenceLiveEnv.frame.pulses;
+          if (nextPulses - cueStartPulses >= 8 && remPulses >= 1 && remPulses <= 4) {
+            effectiveMorphTarget = nextCue.composition;
+            effectiveMorphBlend = (5 - remPulses) / 5;
+            effectiveMorphCollection =
+              (chosenCollection ?? 'all') === 'all' ? nextCue.collection : currentCollection;
+          }
+        }
       }
-      if (st.lastLook !== activeLookId || st.lastComp !== activeComp) {
+
+      const displayPrimaryComp: PetroglyphSceneComposition =
+        effectiveMorphTarget && effectiveMorphBlend >= 0.5 ? effectiveMorphTarget : activeComp;
+
+      // Sync invisible live audio-adaptation & morphological attributes onto canvas (~5 Hz, zero React re-renders)
+      if (nowMs - lastAttrSyncMs >= 180) {
+        lastAttrSyncMs = nowMs;
+        const adCompat = adaptiveDirective as AdaptiveDirectiveCompat;
+        canvas.dataset.audioRegime = adaptiveDirective.regime;
+        canvas.dataset.estimatedBpm = String(Math.round(adaptiveDirective.bpm));
+        canvas.dataset.tempoConfidence = adaptiveDirective.tempoConfidence.toFixed(2);
+        canvas.dataset.dominantStem = adaptiveDirective.dominantStem;
+        canvas.dataset.registerSpan = (adCompat.registerSpan ?? 0).toFixed(2);
+        canvas.dataset.antiphonySide = String(adCompat.antiphonySide ?? 0);
+        canvas.dataset.highMelodic = (adCompat.ranges?.highMelodic ?? 0).toFixed(2);
+        canvas.dataset.morphBlend = effectiveMorphBlend.toFixed(3);
+        canvas.dataset.morphTarget = effectiveMorphTarget ?? activeComp;
+        if (counterweightAuto) {
+          const cwCue = getCounterweightCue(trackTime);
+          const cwEvent = getCounterweightEvent(trackTime);
+          canvas.dataset.counterweightCue = cwCue.label;
+          canvas.dataset.counterweightShape = cwCue.shape;
+          canvas.dataset.counterweightCueIndex = String(cwEvent.cue);
+        }
+        if (confluenceCue) canvas.dataset.confluenceCue = confluenceCue.label;
+      }
+
+      if (st.lastLook !== activeLookId || st.lastComp !== displayPrimaryComp) {
         st.chapterFade = 0.68;
       }
       if (st.lastLook !== activeLookId) {
-        if (
-          (playing || trackTime > 0.2) &&
-          !confluenceBlackout &&
-          !confluenceCue?.flash &&
-          !confluenceCue?.hit &&
-          (st.dissolveDur <= 0 || timeSec - st.dissolveAt > 0.25)
-        ) {
-          dissolveFrom(0.85, timeSec);
-        }
         st.lastLook = activeLookId;
         canvas.dataset.activeLook = activeLookId;
         setRenderedLook(activeLookId);
@@ -1432,13 +1550,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       } else if (!canvas.dataset.activeLook) {
         canvas.dataset.activeLook = activeLookId;
       }
-      if (st.lastComp !== activeComp) {
-        st.lastComp = activeComp;
-        canvas.dataset.activeComp = activeComp;
-        setRenderedComp(activeComp);
-        notifyComp?.(activeComp);
+      if (st.lastComp !== displayPrimaryComp) {
+        st.lastComp = displayPrimaryComp;
+        canvas.dataset.activeComp = displayPrimaryComp;
+        setRenderedComp(displayPrimaryComp);
+        notifyComp?.(displayPrimaryComp);
       } else if (!canvas.dataset.activeComp) {
-        canvas.dataset.activeComp = activeComp;
+        canvas.dataset.activeComp = displayPrimaryComp;
       }
 
       // STRICTLY AUDIO-GATED 5-STREAM NN-WALK ENGINE:
@@ -1591,6 +1709,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       captureScale=dpr;
       let splitIndex = 0;
       let splitCount = 0;
+      let morphSplitIndex = -1;
 
       // Backdrop & composited carvings are rendered once right before drawing final `forms`.
 
@@ -1712,14 +1831,16 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             drawSolidArchival
           );
         } else if (isIdeaScene(activeComp)) {
+          const ideaCollection =
+            (chosenCollection ?? 'all') === 'all' ? 'all' : currentCollection;
           for (const p of buildIdeaSceneFrame(
             activeComp,
             w,
             h,
             archive,
             adaptiveDirective,
-            playing || trackTime > 0.2,
-            currentCollection
+            playing,
+            ideaCollection
           )) {
             emit(p);
           }
@@ -3561,6 +3682,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           }
         } else {
           runScene(activeComp, currentCollection, w, h);
+          if (effectiveMorphTarget && effectiveMorphBlend > 0.001) {
+            morphSplitIndex = captured.length;
+            runScene(effectiveMorphTarget, effectiveMorphCollection, w, h);
+          }
         }
         ctx.restore(); // End stereo binaural parallax layer
       }
@@ -3569,16 +3694,16 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         const echo = confluenceShot?.echo ?? 0;
         ctx.fillStyle = echo > 0 ? `rgba(0,0,0,${(1 - echo).toFixed(3)})` : '#000000';
         ctx.fillRect(0, 0, w, h);
-        if (confluenceCue && !confluenceBlackout) {
+        if ((confluenceCue || confluenceTrackActive) && !confluenceBlackout) {
           const mistAlpha = computeConfluenceObsidianMistAlpha({
             playing,
             trackTime,
             sincePulse:
               confluencePulse?.sincePulse ??
               (playing && st.lastOnsetTime > 0 ? Math.max(0, timeSec - st.lastOnsetTime) : 0.8),
-            energy: confluenceShot?.energy ?? 0.85,
-            lowEnergy: low,
-            midEnergy: mid,
+            energy: confluenceShot?.energy ?? (0.75 + adaptiveDirective.stems.kick * 0.45),
+            lowEnergy: Math.max(low, adaptiveDirective.stems.bass * 0.65),
+            midEnergy: Math.max(mid, adaptiveDirective.stems.voice * 0.6),
             blackout: confluenceBlackout,
           });
           if (mistAlpha > 0.004) {
@@ -3592,7 +3717,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           }
         }
       } else {
-        drawBackground(w, h, look, activeComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
+        drawBackground(w, h, look, displayPrimaryComp, timeSec, sub, grNorm, eqSubNorm, isBypassed);
       }
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
       const jumpSteps=confluenceShot?confluenceCue?.jump:undefined;
@@ -3601,13 +3726,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       liveVoices.read(r,dt,playing,activeTrack.id);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=(fraktalAuto&&getFraktalCue(trackTime).shape==='void')||confluenceBlackout;
-      const hasHardImpact = Boolean(
-        confluenceCue &&
-          (confluenceCue.hit ||
-            confluenceCue.flash ||
-            confluenceCue.strobe ||
-            confluenceCue.montage?.length)
-      );
       const bestScreenFit = (
         list: readonly ArchivePlacement[],
         fw: number,
@@ -3674,14 +3792,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           return proposal.map(n=>separateArchivePlacement(n,w,h,layout));
         },currentCollection).map(n=>cameraPlacement(n,w,h,zoom));
       }else if(archive&&!silence){
-        // Live universal adaptive rendering: preserve smooth 60fps pitch, tempo, stereo & stem articulation!
-        const smoothFrameCut = compMode !== 'auto' || isIdleGallery || !hasHardImpact;
+        // Live universal adaptive rendering + full-bodied intermediate morphological continuum (ZERO timed shrink/dissolve transitions)
         const spaced=(list:ArchivePlacement[],comp:string)=>DENSE_BY_DESIGN.has(comp)||FIXED_VIEWS.has(comp)||IDEA_FULL_FRAME_SCENES.has(comp)?list:spaceOut(isConfluenceView(comp)?list:inflate(list,w,h));
         const framed=(list:ArchivePlacement[],slot:number,fw:number,fh:number,comp:string)=>{
           const target=bestScreenFit(list,fw,fh,comp);
           const prev=st.frames[slot];
           const sameViewport = Boolean(prev && prev.fw === fw && prev.fh === fh);
-          const k=!sameViewport?1:prev.comp!==comp?(smoothFrameCut?1-Math.exp(-dt/0.42):1):1-Math.exp(-dt/0.8);
+          const k=!sameViewport||prev.comp!==comp?1:1-Math.exp(-dt/0.8);
           const next={
             s:(sameViewport?prev.s:target.s)+(target.s-(sameViewport?prev.s:target.s))*k,
             cx:(sameViewport?prev.cx:target.cx)+(target.cx-(sameViewport?prev.cx:target.cx))*k,
@@ -3716,7 +3833,23 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           splitCount=first.length;
           forms=[...first,...second];
         }else{
-          forms=framed(spaced(captured,activeComp),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+          if(morphSplitIndex>=0&&effectiveMorphTarget&&effectiveMorphBlend>0.001){
+            const rawA=captured.slice(0,morphSplitIndex);
+            const rawB=captured.slice(morphSplitIndex);
+            const formsA=framed(spaced(rawA,activeComp),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+            const formsB=framed(spaced(rawB,effectiveMorphTarget),3,w,h,effectiveMorphTarget).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+            forms=synthesizeMorphologicalView(
+              archive,
+              formsA,
+              formsB,
+              effectiveMorphBlend,
+              w,
+              h,
+              currentCollection
+            );
+          }else{
+            forms=framed(spaced(captured,activeComp),0,w,h,activeComp).map(n=>cameraPlacement(separateArchivePlacement(n,w,h,layout),w,h,zoom));
+          }
           if(confluenceShot)forms=directPlacements(forms,w,h,{
             angle:confluenceShot.angle,
             depth:confluenceShot.depth,
@@ -3726,32 +3859,11 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         }
       }else if(silence)sequence.clear();
 
-      // Smooth silhouette-matched morphing across manual & non-impact scene transitions
-      const morphKey = `${activeTrack.id}:${compMode}:${activeComp}:${w}x${h}:${isIdleGallery ? 'idle' : confluenceCue?.at ?? 0}`;
-      const allowMorph = shouldMorphSceneTransition({
-        isManualComp: compMode !== 'auto',
-        isIdleGallery,
-        isSplit: Boolean(confluenceSplit),
-        isSilence: silence,
-        isCounterweight: counterweightAuto,
-        isFraktal: fraktalAuto,
-        isKammer: kammerAuto,
-        hasHardImpact,
-        targetCount: forms.length,
-      });
-      const morphDuration = compMode !== 'auto' ? 0.65 : 1.1;
-      if (allowMorph) {
-        forms = viewMorph.frame(morphKey, forms, timeSec, w, h, morphDuration);
-      } else if (forms.length > 0) {
-        viewMorph.frame(morphKey, forms, timeSec, 0, 0, morphDuration);
-        viewMorph.frame(morphKey, forms, timeSec, w, h, morphDuration);
-      }
-
       const confluenceOverlaySince =
         confluencePulse?.sincePulse ??
         (playing && st.lastOnsetTime > 0
           ? Math.max(0, timeSec - st.lastOnsetTime)
-          : ((timeSec * 0.8) % 1) / 0.8);
+          : 0.8);
 
       const onScreen = (n: ArchivePlacement) =>
         n.size >= 0.35 &&
@@ -3762,9 +3874,10 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
 
       // Render pure archive carvings ONLY — ZERO synthetic lines, overlays, borders, rings, or dividers anywhere
       const giantAt = 0.5 * Math.min(w, h);
+      const isDenseDisplay = DENSE_BY_DESIGN.has(displayPrimaryComp);
       const drawForm = (n: ArchivePlacement, bx = 0, by = 0, bw = w, bh = h) => {
         const half = n.size / 2;
-        const seen = n.size > giantAt && !DENSE_BY_DESIGN.has(activeComp)
+        const seen = n.size > giantAt && !isDenseDisplay
           ? (Math.max(0, Math.min(bx + bw, n.x + half) - Math.max(bx, n.x - half)) * Math.max(0, Math.min(by + bh, n.y + half) - Math.max(by, n.y - half))) / (n.size * n.size)
           : 1;
         const shade = seen < 0.7 ? Math.round((n.shade ?? 255) * Math.pow(clamp((seen - 0.3) / 0.4, 0, 1), 1.5)) : n.shade ?? 255;
@@ -3814,16 +3927,17 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         for (const n of forms) if (onScreen(n)) drawForm(n);
       }
       if (activeLookId === 'void') {
-        const haloStrength = confluenceCue
-          ? computeConfluenceHaloStrength({
-              isDense: DENSE_BY_DESIGN.has(activeComp),
-              echo: confluenceShot?.echo ?? 0,
-              sincePulse: confluenceOverlaySince,
-              energy: confluenceShot?.energy ?? 1,
-              subEnergy: sub,
-              midEnergy: mid,
-            })
-          : (DENSE_BY_DESIGN.has(activeComp) ? 0.25 : 0.55) * (1 - (confluenceShot?.echo ?? 0));
+        const haloStrength =
+          confluenceCue || confluenceTrackActive
+            ? computeConfluenceHaloStrength({
+                isDense: isDenseDisplay,
+                echo: confluenceShot?.echo ?? 0,
+                sincePulse: confluenceOverlaySince,
+                energy: confluenceShot?.energy ?? (0.85 + adaptiveDirective.stems.kick * 0.45),
+                subEnergy: Math.max(sub, adaptiveDirective.stems.kick * 0.75),
+                midEnergy: Math.max(mid, adaptiveDirective.stems.voice * 0.65),
+              })
+            : (isDenseDisplay ? 0.25 : 0.55) * (1 - (confluenceShot?.echo ?? 0));
         halo(haloStrength);
       }
       const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.56);
@@ -3831,14 +3945,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       vignette.addColorStop(1, activeLookId === 'void' ? 'rgba(0,0,0,0.5)' : look.isLightPaper ? 'rgba(56,48,38,0.085)' : 'rgba(40,30,20,0.14)');
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, w, h);
-      const fadeLeft = st.dissolveDur > 0 ? 1 - (timeSec - st.dissolveAt) / st.dissolveDur : 0;
-      if (fadeLeft > 0 && fadeLeft <= 1) {
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = fadeLeft * fadeLeft * (3 - 2 * fadeLeft);
-        ctx.drawImage(snap, 0, 0);
-        ctx.restore();
-      }
 
       if (confluenceShot) {
         if (confluenceShot.flash > 0.004) {

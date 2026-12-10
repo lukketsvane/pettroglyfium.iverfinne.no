@@ -7,6 +7,7 @@ export type IosGestureAction =
   | { type: 'prev-track' }
   | { type: 'next-composition' }
   | { type: 'prev-composition' }
+  | { type: 'scrub-composition'; deltaViews: number }
   | { type: 'reseed-glyphs' }
   | { type: 'toggle-record' }
   | { type: 'pan2-horizontal'; deltaNormX: number }
@@ -116,10 +117,9 @@ export interface MultiTouchGestureCallbacks {
  *  - Bottom-left/right tap -> upload & replace multi-file looping playlist
  *  - 1-finger tap -> play/pause
  *  - 1-finger double-tap left/right -> seek -15s / +15s; center -> lock/unlock auto choreography
- *  - 1-finger swipe up/down -> next/prev visual composition
+ *  - 1-finger vertical drag -> continuous morphological continuum scrub across all gradual view steps
  *  - 2-finger horizontal pan -> continuous real-time audio timeline scrub
  *  - 2-finger vertical pan -> continuous separation of sonic structures
- *  - 2-finger pinch -> continuous smooth stage zoom
  *  - 2-finger tap -> re-seed glyphs & reset scale/reactivity
  *  - 2-finger long press -> toggle silent canvas+audio capture
  *  - 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain
@@ -135,6 +135,7 @@ export class IosStageGestureController {
   private lastX = 0;
   private lastY = 0;
   private moved = false;
+  private oneFingerScrub = false;
   private longPressFired = false;
   private longPressTimer: number | null = null;
 
@@ -190,6 +191,7 @@ export class IosStageGestureController {
       this.lastX = touches[0].x;
       this.lastY = touches[0].y;
       this.moved = false;
+      this.oneFingerScrub = false;
       this.longPressFired = false;
       this.multiMode = 'none';
       this.clearLongPress();
@@ -198,6 +200,7 @@ export class IosStageGestureController {
       this.clearLongPress();
       this.startTimeMs = nowMs;
       this.moved = false;
+      this.oneFingerScrub = false;
       this.longPressFired = false;
       this.multiMode = 'none';
       const mid = computeCentroid(touches);
@@ -221,6 +224,7 @@ export class IosStageGestureController {
       this.clearLongPress();
       this.startTimeMs = nowMs;
       this.moved = false;
+      this.oneFingerScrub = false;
       this.longPressFired = false;
       this.multiMode = 'none';
       const mid = computeCentroid(touches);
@@ -235,22 +239,46 @@ export class IosStageGestureController {
     const count = touches.length;
     if (count === 0) return;
 
-    if (count === 1 && this.maxTouchCount === 1) {
-      this.lastX = touches[0].x;
-      this.lastY = touches[0].y;
-      if (
-        Math.hypot(this.lastX - this.startX, this.lastY - this.startY) >
-        IOS_GESTURE_THRESHOLDS.tapMaxMovePx
-      ) {
-        this.moved = true;
-        this.clearLongPress();
-      }
-      return;
-    }
-
     const rect = this.callbacks.getRect();
     const width = Math.max(240, rect.width);
     const height = Math.max(240, rect.height);
+
+    if (count === 1 && this.maxTouchCount === 1) {
+      const nextX = touches[0].x;
+      const nextY = touches[0].y;
+      const stepDy = nextY - this.lastY;
+      const totalDx = nextX - this.startX;
+      const totalDy = nextY - this.startY;
+      const wasUnlocked = !this.oneFingerScrub;
+
+      this.lastX = nextX;
+      this.lastY = nextY;
+
+      if (!this.oneFingerScrub) {
+        if (
+          Math.abs(totalDy) > IOS_GESTURE_THRESHOLDS.tapMaxMovePx &&
+          Math.abs(totalDy) >= Math.abs(totalDx) * IOS_GESTURE_THRESHOLDS.swipeDirectionRatio
+        ) {
+          this.oneFingerScrub = true;
+          this.moved = true;
+          this.clearPendingSingleTap();
+          this.clearLongPress();
+        } else if (Math.hypot(totalDx, totalDy) > IOS_GESTURE_THRESHOLDS.tapMaxMovePx) {
+          this.moved = true;
+          this.clearLongPress();
+        }
+      }
+
+      if (this.oneFingerScrub) {
+        // Dragging up (negative dy) advances smoothly forward through morphological steps
+        const effectiveDy = wasUnlocked ? totalDy : stepDy;
+        const deltaViews = -effectiveDy / (height * 0.42);
+        if (deltaViews !== 0) {
+          this.callbacks.onAction({ type: 'scrub-composition', deltaViews });
+        }
+      }
+      return;
+    }
 
     if (count === 2 && this.maxTouchCount === 2) {
       const dist = Math.hypot(touches[1].x - touches[0].x, touches[1].y - touches[0].y);
@@ -365,6 +393,7 @@ export class IosStageGestureController {
     const peakFingers = this.maxTouchCount;
     const wasLongPress = this.longPressFired;
     const wasMoved = this.moved;
+    const wasScrubbed = this.oneFingerScrub;
     const dx = this.lastX - this.startX;
     const dy = this.lastY - this.startY;
     const endX = this.lastX;
@@ -373,6 +402,7 @@ export class IosStageGestureController {
     // Reset finger tracking immediately
     this.maxTouchCount = 0;
     this.moved = false;
+    this.oneFingerScrub = false;
     this.longPressFired = false;
     this.multiMode = 'none';
 
@@ -395,11 +425,13 @@ export class IosStageGestureController {
     // 1-finger gestures
     if (peakFingers === 1) {
       if (wasMoved) {
-        const swipe = classifyOneFingerSwipe(dx, dy);
-        if (swipe) {
-          this.clearPendingSingleTap();
-          this.lastTapTimeMs = 0;
-          this.callbacks.onAction(swipe);
+        if (!wasScrubbed) {
+          const swipe = classifyOneFingerSwipe(dx, dy);
+          if (swipe) {
+            this.clearPendingSingleTap();
+            this.lastTapTimeMs = 0;
+            this.callbacks.onAction(swipe);
+          }
         }
         return;
       }

@@ -18,6 +18,11 @@ import {
 import { PetroglyphCanvas } from './components/PetroglyphCanvas';
 import { DEFAULT_SOUND_SEPARATION } from './components/soundEmbodiment';
 import { IDEA_SCENES } from './components/ideaScenes';
+import {
+  MORPH_STEPS_PER_VIEW,
+  resolveContinuumCursor,
+  stepContinuumCursor,
+} from './components/morphologicalContinuum';
 import { VJ_SCENES } from './components/vjScenes';
 import { clamp } from './audio/dspMath';
 import {
@@ -131,9 +136,11 @@ export default function App() {
     SUITE_TRACK.defaultLook
   );
   const [composition, setComposition] = useState<PetroglyphComposition>('auto');
+  const [viewCursor, setViewCursor] = useState<number>(0);
   const [renderedComp, setRenderedComp] = useState<PetroglyphSceneComposition>(
     SUITE_TRACK.defaultComposition
   );
+  const continuum = resolveContinuumCursor(SWIPE_COMPOSITIONS, viewCursor);
   const [audioSourceUrl, setAudioSourceUrl] = useState<string>(SUITE_TRACK.audioUrl);
 
   // Continuous zero-UI 2-finger & 3-finger pan stage controls (persisted across iOS Home Screen sessions)
@@ -164,6 +171,12 @@ export default function App() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const compModeRef = useRef<PetroglyphComposition>(composition);
+  compModeRef.current = composition;
+  const renderedCompRef = useRef<PetroglyphSceneComposition>(renderedComp);
+  renderedCompRef.current = renderedComp;
+  const viewCursorRef = useRef<number>(viewCursor);
+  viewCursorRef.current = viewCursor;
 
   const engineRef = useRef<MasteringAudioEngine | null>(null);
   if (!engineRef.current) {
@@ -367,18 +380,43 @@ export default function App() {
     }
   }, []);
 
+  const resolveBaseCursor = useCallback((): number => {
+    if (compModeRef.current === 'auto') {
+      const idx = SWIPE_COMPOSITIONS.indexOf(renderedCompRef.current);
+      return idx >= 0 ? idx : 0;
+    }
+    return viewCursorRef.current;
+  }, []);
+
+  const applyManualCursor = useCallback((nextCursor: number) => {
+    const resolved = resolveContinuumCursor(SWIPE_COMPOSITIONS, nextCursor);
+    viewCursorRef.current = resolved.cursor;
+    compModeRef.current = resolved.fromView;
+    setViewCursor(resolved.cursor);
+    setComposition(resolved.fromView);
+  }, []);
+
   const handleStepComposition = useCallback(
-    (delta: 1 | -1) => {
-      setComposition((prev) => {
-        const currentScene = prev === 'auto' ? renderedComp : prev;
-        const idx = SWIPE_COMPOSITIONS.indexOf(currentScene);
-        const baseIdx = idx >= 0 ? idx : 0;
-        const nextIdx =
-          (baseIdx + delta + SWIPE_COMPOSITIONS.length) % SWIPE_COMPOSITIONS.length;
-        return SWIPE_COMPOSITIONS[nextIdx];
-      });
+    (deltaSteps: number) => {
+      const base = resolveBaseCursor();
+      const next = stepContinuumCursor(
+        base,
+        deltaSteps,
+        SWIPE_COMPOSITIONS.length,
+        MORPH_STEPS_PER_VIEW
+      );
+      applyManualCursor(next);
     },
-    [renderedComp]
+    [applyManualCursor, resolveBaseCursor]
+  );
+
+  const handleScrubComposition = useCallback(
+    (deltaViews: number) => {
+      if (!Number.isFinite(deltaViews) || deltaViews === 0) return;
+      const base = resolveBaseCursor();
+      applyManualCursor(base + deltaViews);
+    },
+    [applyManualCursor, resolveBaseCursor]
   );
 
   const handleCycleLook = useCallback(() => {
@@ -393,6 +431,13 @@ export default function App() {
     const idx = COMPOSITION_MODES.findIndex((m) => m.id === composition);
     const next = COMPOSITION_MODES[(idx + 1) % COMPOSITION_MODES.length].id;
     setComposition(next);
+    if (next !== 'auto') {
+      const sIdx = SWIPE_COMPOSITIONS.indexOf(next);
+      if (sIdx >= 0) {
+        viewCursorRef.current = sIdx;
+        setViewCursor(sIdx);
+      }
+    }
   }, [composition]);
 
   const handleCycleCollection = useCallback((delta: 1 | -1 = 1) => {
@@ -500,7 +545,13 @@ export default function App() {
           });
           break;
         case 'toggle-auto-scene':
-          setComposition((prev) => (prev === 'auto' ? renderedComp : 'auto'));
+          if (compModeRef.current === 'auto') {
+            const idx = SWIPE_COMPOSITIONS.indexOf(renderedCompRef.current);
+            applyManualCursor(idx >= 0 ? idx : 0);
+          } else {
+            compModeRef.current = 'auto';
+            setComposition('auto');
+          }
           break;
         case 'next-track':
           void engineRef.current?.nextTrack().catch(() => {});
@@ -514,6 +565,9 @@ export default function App() {
         case 'prev-composition':
           handleStepComposition(-1);
           break;
+        case 'scrub-composition':
+          handleScrubComposition(action.deltaViews);
+          break;
         case 'reseed-glyphs':
           setGestureSeedBump((n) => n + 1);
           setSoundSeparation(DEFAULT_SOUND_SEPARATION);
@@ -525,11 +579,12 @@ export default function App() {
       }
     },
     [
+      applyManualCursor,
+      handleScrubComposition,
       handleStepComposition,
       handleTogglePlay,
       handleToggleRecord,
       openAudioUploadPicker,
-      renderedComp,
     ]
   );
 
@@ -705,10 +760,10 @@ export default function App() {
         handleCycleComposition();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        handleStepComposition(1);
+        handleStepComposition(e.shiftKey ? MORPH_STEPS_PER_VIEW : 1);
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        handleStepComposition(-1);
+        handleStepComposition(e.shiftKey ? -MORPH_STEPS_PER_VIEW : -1);
       } else if (e.key === 'o' || e.key === 'O') {
         e.preventDefault();
         openAudioUploadPicker(e.shiftKey ? 'append' : 'replace');
@@ -785,6 +840,9 @@ export default function App() {
       data-active-composition={renderedComp}
       data-active-collection={activeCollection}
       data-composition-mode={composition}
+      data-morph-from={composition === 'auto' ? renderedComp : continuum.fromView}
+      data-morph-to={composition === 'auto' ? renderedComp : continuum.toView}
+      data-morph-blend={composition === 'auto' ? '0.000' : continuum.blend.toFixed(3)}
       data-sound-separation={soundSeparation.toFixed(2)}
       data-reactivity-scale={reactivityScale.toFixed(2)}
       data-master-volume={masterVolume.toFixed(2)}
@@ -812,7 +870,9 @@ export default function App() {
         track={activeTrack}
         scoredTrack={!isCustomPlaylist}
         lookOverride={lookOverride}
-        composition={composition}
+        composition={composition === 'auto' ? 'auto' : continuum.fromView}
+        morphTargetComposition={composition === 'auto' ? undefined : continuum.toView}
+        morphBlend={composition === 'auto' ? 0 : continuum.blend}
         activeCollection={activeCollection}
         params={SUITE_TRACK.signatureParams}
         bypassed={false}
@@ -825,6 +885,7 @@ export default function App() {
         getPlaybackTime={getPlaybackTime}
         getDurationSec={getDurationSec}
         onStageClick={handleStageTap}
+        onStageWheelScrub={handleScrubComposition}
         onStageTouchStart={handleStageTouchStart}
         onStageTouchMove={handleStageTouchMove}
         onStageTouchEnd={handleStageTouchEnd}

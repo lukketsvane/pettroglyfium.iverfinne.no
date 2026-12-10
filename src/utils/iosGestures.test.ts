@@ -214,3 +214,26 @@ test('gradual pinch/spread produces zero zoom and does not leak into vertical se
   assert.equal(actions.length, 0);
   ctrl.dispose();
 });
+
+test('1-finger vertical drag scrubs continuously across intermediate morphological steps and holds on release', () => {
+  const actions: IosGestureAction[] = [];
+  const ctrl = new IosStageGestureController({
+    onAction: (a) => actions.push(a),
+    getRect: () => IPHONE_RECT,
+  });
+  ctrl.handleTouchStart([{ id: 1, x: 195, y: 500 }], 100);
+  ctrl.handleTouchMove([{ id: 1, x: 196, y: 470 }]); // -30px up -> locks 1-finger scrub
+  ctrl.handleTouchMove([{ id: 1, x: 196, y: 410 }]); // -60px up -> continues forward
+  ctrl.handleTouchMove([{ id: 1, x: 196, y: 440 }]); // +30px down -> reverses smoothly
+  ctrl.handleTouchEnd(0, 320);
+
+  assert.equal(actions.length, 3);
+  assert.ok(actions.every((a) => a.type === 'scrub-composition'));
+  const scrubs = actions.filter((a) => a.type === 'scrub-composition');
+  assert.ok(scrubs[0].deltaViews > 0);
+  assert.ok(scrubs[1].deltaViews > 0);
+  assert.ok(scrubs[2].deltaViews < 0);
+  const netViews = scrubs.reduce((s, a) => s + a.deltaViews, 0);
+  assert.ok(Math.abs(netViews - 60 / (844 * 0.42)) < 1e-9);
+  ctrl.dispose();
+});
