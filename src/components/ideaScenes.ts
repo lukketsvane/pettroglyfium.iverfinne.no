@@ -11,10 +11,13 @@ import type { ArchivePlacement } from './archiveViewMorph';
 export type IdeaSceneId =
   | 'idea_solar_wall'
   | 'idea_ship_medallion'
+  | 'idea_fjord_armada'
   | 'idea_diagonal_wave'
   | 'idea_hub_triskelion'
+  | 'idea_stag_constellation'
   | 'idea_checker_quilt'
   | 'idea_shaman_story'
+  | 'idea_labyrinth_sanctuary'
   | 'idea_nebula_plume'
   | 'idea_funnel_vortex'
   | 'idea_three_registers'
@@ -23,10 +26,13 @@ export type IdeaSceneId =
 export const IDEA_SCENES: ReadonlyArray<{ id: IdeaSceneId; label: string }> = [
   { id: 'idea_solar_wall', label: 'Solar Cosmogram Rock Wall' },
   { id: 'idea_ship_medallion', label: 'Sun-Ship Calendar Medallion' },
+  { id: 'idea_fjord_armada', label: 'Ceremonial Fjord Armada' },
   { id: 'idea_diagonal_wave', label: 'Diagonal Swell Matrix' },
   { id: 'idea_hub_triskelion', label: 'Conjoined Hub Triskelion' },
+  { id: 'idea_stag_constellation', label: 'Antler Herd & Celestial Hunt' },
   { id: 'idea_checker_quilt', label: '5x5 Checkerboard Quilt' },
   { id: 'idea_shaman_story', label: 'Monumental Shaman & Sky' },
+  { id: 'idea_labyrinth_sanctuary', label: 'Seven-Circuit Solar Labyrinth' },
   { id: 'idea_nebula_plume', label: 'Singularity Nebula Plume' },
   { id: 'idea_funnel_vortex', label: 'Tapered Funnel Plume' },
   { id: 'idea_three_registers', label: 'Three-Register Frieze' },
@@ -36,11 +42,14 @@ export const IDEA_SCENES: ReadonlyArray<{ id: IdeaSceneId; label: string }> = [
 /** Idea scenes with intentionally dense or overlapping pinpoint star-clusters (skip spaceOut/inflate) */
 export const IDEA_DENSE_SCENES: ReadonlySet<string> = new Set<IdeaSceneId>([
   'idea_solar_wall',
+  'idea_fjord_armada',
   'idea_diagonal_wave',
   'idea_hub_triskelion',
+  'idea_stag_constellation',
   'idea_checker_quilt',
   'idea_ship_medallion',
   'idea_shaman_story',
+  'idea_labyrinth_sanctuary',
   'idea_nebula_plume',
   'idea_funnel_vortex',
   'idea_three_registers',
@@ -50,11 +59,14 @@ export const IDEA_DENSE_SCENES: ReadonlySet<string> = new Set<IdeaSceneId>([
 /** Idea scenes natively engineered to fill the exact viewport frame (skip post-hoc bounding-box recentering) */
 export const IDEA_FULL_FRAME_SCENES: ReadonlySet<string> = new Set<IdeaSceneId>([
   'idea_solar_wall',
+  'idea_fjord_armada',
   'idea_diagonal_wave',
   'idea_hub_triskelion',
+  'idea_stag_constellation',
   'idea_checker_quilt',
   'idea_ship_medallion',
   'idea_shaman_story',
+  'idea_labyrinth_sanctuary',
   'idea_nebula_plume',
   'idea_funnel_vortex',
   'idea_three_registers',
@@ -2047,6 +2059,525 @@ function buildHeraldicTotem(
 }
 
 // ============================================================================
+// 11. Ceremonial Fjord Armada — Undulating Bronze Age Longship Flotilla & Sun Sky
+// ============================================================================
+
+function buildFjordArmada(
+  w: number,
+  h: number,
+  archive: PetroglyphArchive,
+  directive: AdaptiveAudioDirective,
+  playing: boolean,
+  activeCollection: ArchiveCollectionId
+): ArchivePlacement[] {
+  const pools = getIdeaPools(archive);
+  const out: ArchivePlacement[] = [];
+  const minDim = Math.min(w, h);
+  const isWide = w > h * 1.15;
+
+  const kick = directive.stems.kick;
+  const bass = directive.stems.bass;
+  const harmony = directive.stems.harmony;
+  const voice = directive.stems.voice;
+  const perc = directive.stems.perc;
+  const air = directive.stems.air;
+  const highMel = directive.ranges?.highMelodic ?? voice * 0.7;
+
+  const shipStep = playing ? Math.floor(directive.bassWalk * 0.55) : 0;
+  const wheelStep = playing ? Math.floor(directive.kickWalk * 0.5) : 0;
+  const voiceStep = playing ? Math.floor(directive.voiceWalk * 0.5) : 0;
+  const waveClock = playing ? directive.melodicFlow * 0.55 : 0;
+  const barBeat = playing ? Math.floor(directive.tempoClock) % 5 : -1;
+
+  let key = 0;
+
+  // 1. Upper Celestial Solar Arc (5 or 7 circular sun-wheels + cup-mark star halo) -> Kick & Air
+  const sunCount = isWide ? 7 : 5;
+  for (let i = 0; i < sunCount; i++) {
+    const u = i / (sunCount - 1);
+    const x = w * (0.09 + u * 0.82);
+    const arch = Math.sin(u * Math.PI);
+    const y = h * (0.14 - arch * 0.055);
+    const isCenter = i === Math.floor(sunCount / 2);
+    const size = minDim * (isCenter ? 0.135 : 0.092 + arch * 0.022);
+    const spot = playing
+      ? circularSpotlight(u, directive.beatPhase, 0.24) * Math.max(kick, highMel)
+      : 0;
+    const glyph = pickFromPool(archive, pools.wheels, wheelStep + i * 3, activeCollection);
+    out.push({
+      key: key++,
+      glyph,
+      x,
+      y,
+      size,
+      rot: playing ? (i % 2 === 0 ? 1 : -1) * directive.tempoClock * 0.08 : 0,
+      flip: false,
+      shade: stemShade(playing, Math.max(kick, highMel * 0.8), isCenter ? kick : spot, 114),
+      freeRot: true,
+    });
+  }
+
+  // 2. Five Undulating Fjord Currents of Genuine Crewed Longships -> Bass & Harmony Swell
+  const rows = 5;
+  const colsPerRow = isWide ? [4, 5, 4, 5, 4] : [2, 3, 2, 3, 2];
+  for (let r = 0; r < rows; r++) {
+    const cols = colsPerRow[r];
+    const rowNorm = r / (rows - 1);
+    const baseY = h * (0.28 + rowNorm * 0.5);
+    const rowDir = r % 2 === 0 ? 1 : -1;
+    const rowSpot = playing && barBeat === r ? Math.max(bass, harmony) : 0;
+
+    for (let c = 0; c < cols; c++) {
+      const u = cols === 1 ? 0.5 : (c + 0.5) / cols;
+      const swell = Math.sin(u * Math.PI * 2 + r * 1.15 + waveClock * rowDir) * h * 0.016;
+      const x = w * (0.07 + u * 0.86);
+      const y = baseY + swell;
+      const depthScale = 0.86 + rowNorm * 0.34;
+      const shipSize = (isWide ? w * 0.145 : w * 0.255) * depthScale * (cols >= 5 ? 0.84 : 1);
+      const side: -1 | 0 | 1 = x < w * 0.44 ? -1 : x > w * 0.56 ? 1 : 0;
+      const stBoost = playing ? stereoBoost(directive, side) * 0.4 : 0;
+      const pitchTilt =
+        Math.cos(u * Math.PI * 2 + r * 1.15 + waveClock * rowDir) * 0.085 * rowDir;
+      const glyph = pickFromPool(
+        archive,
+        pools.ships,
+        shipStep + r * 7 + c * 3,
+        activeCollection
+      );
+
+      out.push({
+        key: key++,
+        glyph,
+        x,
+        y,
+        size: clamp(shipSize, 26, minDim * 0.32),
+        rot: pitchTilt,
+        flip: rowDir < 0,
+        shade: stemShade(
+          playing,
+          clamp(Math.max(bass, harmony * 0.9) + stBoost, 0, 1),
+          rowSpot,
+          108
+        ),
+        freeRot: true,
+      });
+    }
+  }
+
+  // 3. Lower Granite Shore Adorants & Horned Leaders Greeting the Fleet -> Solo Voice & Percussion
+  const shoreCount = isWide ? 11 : 7;
+  for (let i = 0; i < shoreCount; i++) {
+    const u = i / (shoreCount - 1);
+    const x = w * (0.07 + u * 0.86);
+    const y = h * (0.905 + Math.sin(u * Math.PI * 3) * 0.018);
+    const isLeader = i % 3 === 1;
+    const pool = isLeader ? pools.tallShamans : pools.adorants;
+    const size = minDim * (isLeader ? 0.112 : 0.084);
+    const spot = playing
+      ? circularSpotlight(u, directive.halfBeatPhase, 0.22) * Math.max(voice, perc)
+      : 0;
+    const glyph = pickFromPool(archive, pool, voiceStep + i * 2, activeCollection);
+    out.push({
+      key: key++,
+      glyph,
+      x,
+      y,
+      size,
+      rot: ((i % 3) - 1) * 0.06,
+      flip: x > w * 0.5,
+      shade: stemShade(playing, Math.max(voice, perc * 0.7), spot, 108),
+      freeRot: false,
+    });
+  }
+
+  // 4. Sea-Spray Cup-Mark Stars Between Currents -> Hi-Hat & Air Shimmer
+  const dotGlyph = pickFromPool(archive, pools.dots, wheelStep + 5, activeCollection);
+  const sprayCount = isWide ? 18 : 12;
+  for (let i = 0; i < sprayCount; i++) {
+    const u = (i + 0.5) / sprayCount;
+    const x = w * (0.05 + u * 0.9);
+    const y = h * (0.205 + ((i * 3) % 4) * 0.165);
+    const spot = playing
+      ? circularSpotlight(u, directive.halfBeatPhase, 0.2) * Math.max(air, highMel)
+      : 0;
+    out.push({
+      key: key++,
+      glyph: dotGlyph,
+      x,
+      y,
+      size: clamp(minDim * 0.022, 6, 18),
+      rot: 0,
+      flip: false,
+      shade: stemShade(playing, Math.max(air, highMel * 0.75), spot, 94),
+      freeRot: true,
+    });
+  }
+
+  return out;
+}
+
+// ============================================================================
+// 12. Antler Herd & Celestial Hunt — S-Ridge Stag Migration & Star Rosettes
+// ============================================================================
+
+function buildStagConstellation(
+  w: number,
+  h: number,
+  archive: PetroglyphArchive,
+  directive: AdaptiveAudioDirective,
+  playing: boolean,
+  activeCollection: ArchiveCollectionId
+): ArchivePlacement[] {
+  const pools = getIdeaPools(archive);
+  const out: ArchivePlacement[] = [];
+  const minDim = Math.min(w, h);
+  const isWide = w > h * 1.1;
+
+  const kick = directive.stems.kick;
+  const bass = directive.stems.bass;
+  const harmony = directive.stems.harmony;
+  const voice = directive.stems.voice;
+  const perc = directive.stems.perc;
+  const air = directive.stems.air;
+  const highMel = directive.ranges?.highMelodic ?? voice * 0.75;
+
+  const stagStep = playing ? Math.floor(directive.percWalk * 0.6 + directive.bassWalk * 0.3) : 0;
+  const hunterStep = playing ? Math.floor(directive.voiceWalk * 0.55) : 0;
+  const starStep = playing ? Math.floor(directive.kickWalk * 0.5) : 0;
+  let key = 0;
+
+  // 1. Twin Celestial Star-Rosettes (Upper-Left & Lower-Right Opposite the Herd Diagonal) -> Kick & Air
+  const rosettes: ReadonlyArray<[number, number, number]> = isWide
+    ? [
+        [0.18, 0.24, 1],
+        [0.82, 0.76, -1],
+      ]
+    : [
+        [0.24, 0.19, 1],
+        [0.76, 0.81, -1],
+      ];
+
+  rosettes.forEach(([fx, fy, spinSign], rIdx) => {
+    const cx = w * fx;
+    const cy = h * fy;
+    const coreR = minDim * 0.115;
+    const coreGlyph = pickFromPool(archive, pools.wheels, starStep + rIdx * 4, activeCollection);
+    out.push({
+      key: key++,
+      glyph: coreGlyph,
+      x: cx,
+      y: cy,
+      size: coreR,
+      rot: playing ? spinSign * directive.tempoClock * 0.11 : 0,
+      flip: false,
+      shade: stemShade(playing, Math.max(kick, highMel), kick, 120),
+      freeRot: true,
+    });
+
+    const dotGlyph = pickFromPool(archive, pools.dots, starStep + rIdx + 2, activeCollection);
+    const ringCount = 12;
+    const orbitR = coreR * 0.92;
+    for (let k = 0; k < ringCount; k++) {
+      const ang = (k / ringCount) * Math.PI * 2 + (playing ? spinSign * directive.tempoClock * 0.06 : 0);
+      const spot = playing
+        ? circularSpotlight(k / ringCount, directive.halfBeatPhase, 0.24) * Math.max(air, highMel)
+        : 0;
+      out.push({
+        key: key++,
+        glyph: dotGlyph,
+        x: cx + Math.cos(ang) * orbitR,
+        y: cy + Math.sin(ang) * orbitR,
+        size: clamp(minDim * 0.025, 6, 18),
+        rot: ang,
+        flip: false,
+        shade: stemShade(playing, Math.max(air, highMel), spot, 98),
+        freeRot: true,
+      });
+    }
+  });
+
+  // 2. Sweeping 3-Lane S-Curve Antler Herd Across the Granite Ridge -> Percussion & Bass Gallop
+  const lanes = [-1, 0, 1] as const;
+  const perLane = isWide ? 8 : 6;
+  for (let lIdx = 0; lIdx < lanes.length; lIdx++) {
+    const lane = lanes[lIdx];
+    for (let i = 0; i < perLane; i++) {
+      const u = (i + 0.5) / perLane;
+      // Diagonal SW -> NE S-ridge path avoiding the NW and SE rosettes
+      const ridgeX = 0.08 + u * 0.84;
+      const ridgeY = 0.88 - u * 0.76 + Math.sin(u * Math.PI * 2) * 0.065;
+      const perpX = 0.065 * lane;
+      const perpY = 0.075 * lane;
+      const x = clamp(w * (ridgeX + perpX), minDim * 0.07, w - minDim * 0.07);
+      const y = clamp(h * (ridgeY + perpY), minDim * 0.07, h - minDim * 0.07);
+
+      const centerWeight = 1 - Math.abs(u - 0.5) * 0.55;
+      const laneScale = lane === 0 ? 1.18 : 0.86;
+      const size = minDim * 0.118 * centerWeight * laneScale;
+      const slopeAngle = clamp(-0.22 + Math.cos(u * Math.PI * 2) * 0.12, -0.24, 0.18);
+      const spot = playing
+        ? circularSpotlight(u, directive.beatPhase, 0.22) * Math.max(perc, bass)
+        : 0;
+      const glyph = pickFromPool(
+        archive,
+        pools.stags,
+        stagStep + lIdx * 9 + i * 2,
+        activeCollection
+      );
+
+      out.push({
+        key: key++,
+        glyph,
+        x,
+        y,
+        size: clamp(size, 22, minDim * 0.19),
+        rot: slopeAngle,
+        flip: false,
+        shade: stemShade(playing, Math.max(perc, bass * 0.85), spot, 108),
+        freeRot: true,
+      });
+    }
+  }
+
+  // 3. Flanking Ridge Hunters, Shamans & Horizon Ships -> Voice & Harmony
+  const ridgeFlanks: ReadonlyArray<[number, number, boolean, number]> = [
+    [0.09, 0.54, false, 0],
+    [0.22, 0.44, false, 2],
+    [0.48, 0.12, false, 4],
+    [0.66, 0.10, false, 6],
+    [0.88, 0.42, true, 8],
+    [0.78, 0.55, true, 10],
+    [0.52, 0.89, true, 12],
+    [0.34, 0.91, false, 14],
+  ];
+  ridgeFlanks.forEach(([fx, fy, flip, off], idx) => {
+    const isShaman = idx % 3 === 0;
+    const glyph = pickFromPool(
+      archive,
+      isShaman ? pools.tallShamans : pools.adorants,
+      hunterStep + off,
+      activeCollection
+    );
+    const spot = playing
+      ? circularSpotlight(idx / ridgeFlanks.length, directive.beatPhase, 0.25) * voice
+      : 0;
+    out.push({
+      key: key++,
+      glyph,
+      x: w * fx,
+      y: h * fy,
+      size: minDim * (isShaman ? 0.118 : 0.088),
+      rot: 0,
+      flip,
+      shade: stemShade(playing, Math.max(voice, harmony * 0.7), spot, 110),
+      freeRot: false,
+    });
+  });
+
+  // Top-right and bottom-left horizon ships anchoring the corners
+  const cornerShips: ReadonlyArray<[number, number, boolean]> = [
+    [0.84, 0.11, true],
+    [0.16, 0.91, false],
+  ];
+  cornerShips.forEach(([fx, fy, flip], idx) => {
+    out.push({
+      key: key++,
+      glyph: pickFromPool(archive, pools.ships, starStep + idx * 5, activeCollection),
+      x: w * fx,
+      y: h * fy,
+      size: minDim * 0.19,
+      rot: 0,
+      flip,
+      shade: stemShade(playing, Math.max(harmony, bass), harmony * 0.7, 112),
+      freeRot: false,
+    });
+  });
+
+  return out;
+}
+
+// ============================================================================
+// 13. Seven-Circuit Solar Labyrinth — Concentric Cup-Mark Sanctuary & Guardians
+// ============================================================================
+
+function buildLabyrinthSanctuary(
+  w: number,
+  h: number,
+  archive: PetroglyphArchive,
+  directive: AdaptiveAudioDirective,
+  playing: boolean,
+  activeCollection: ArchiveCollectionId
+): ArchivePlacement[] {
+  const pools = getIdeaPools(archive);
+  const out: ArchivePlacement[] = [];
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const minDim = Math.min(w, h);
+  const isWide = w > h * 1.18;
+
+  const kick = directive.stems.kick;
+  const bass = directive.stems.bass;
+  const harmony = directive.stems.harmony;
+  const voice = directive.stems.voice;
+  const perc = directive.stems.perc;
+  const air = directive.stems.air;
+  const highMel = directive.ranges?.highMelodic ?? voice * 0.7;
+
+  const wheelStep = playing ? Math.floor(directive.kickWalk * 0.45) : 0;
+  const voiceStep = playing ? Math.floor(directive.voiceWalk * 0.5) : 0;
+  const shipStep = playing ? Math.floor(directive.bassWalk * 0.5) : 0;
+  let key = 0;
+
+  // 1. Sacred Concentric Sun-Wheel Core -> Kick & Downbeat
+  const coreSize = minDim * 0.165;
+  out.push({
+    key: key++,
+    glyph: pickFromPool(archive, pools.wheels, wheelStep, activeCollection),
+    x: cx,
+    y: cy,
+    size: coreSize,
+    rot: playing ? directive.tempoClock * 0.08 : 0,
+    flip: false,
+    shade: stemShade(playing, kick, directive.tempoBeatPulse, 132),
+    freeRot: true,
+  });
+
+  // 2. Five Broken-Gate Labyrinth Circuits (Alternating Cup-Marks & Radial Ray Staves)
+  // Each circuit leaves a ceremonial portal opening aligned with alternating cardinal directions!
+  const circuits: ReadonlyArray<{ rFrac: number; count: number; useRays: boolean; gateAngle: number }> = [
+    { rFrac: 0.14, count: 14, useRays: true, gateAngle: Math.PI * 0.5 },
+    { rFrac: 0.205, count: 22, useRays: false, gateAngle: -Math.PI * 0.5 },
+    { rFrac: 0.27, count: 26, useRays: true, gateAngle: 0 },
+    { rFrac: 0.335, count: 34, useRays: false, gateAngle: Math.PI },
+    { rFrac: 0.4, count: 40, useRays: false, gateAngle: Math.PI * 0.5 },
+  ];
+
+  const dotGlyph = pickFromPool(archive, pools.dots, wheelStep + 3, activeCollection);
+  const rayGlyph = pickFromPool(archive, pools.rays, wheelStep + 1, activeCollection);
+
+  circuits.forEach((cSpec, cIdx) => {
+    const r = minDim * cSpec.rFrac;
+    const dirSign = cIdx % 2 === 0 ? 1 : -1;
+    const rotOffset = playing ? dirSign * directive.melodicFlow * 0.035 : 0;
+    const stemE = cSpec.useRays
+      ? Math.max(perc, harmony * 0.85)
+      : Math.max(air, highMel * 0.85, harmony * 0.55);
+
+    for (let i = 0; i < cSpec.count; i++) {
+      const baseAng = (i / cSpec.count) * Math.PI * 2;
+      // Leave a clean ceremonial labyrinth entrance gap (~26 degrees) at gateAngle
+      const dGate = Math.abs(
+        ((((baseAng - cSpec.gateAngle + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) -
+          Math.PI
+      );
+      if (dGate < 0.23) continue;
+
+      const ang = baseAng + rotOffset;
+      const slotNorm = i / cSpec.count;
+      const head = cIdx % 2 === 0 ? directive.beatPhase : directive.halfBeatPhase;
+      const spot = playing ? circularSpotlight(slotNorm, head, 0.18) * stemE : 0;
+      const size = cSpec.useRays
+        ? clamp(minDim * 0.048, 12, 34)
+        : clamp(minDim * 0.026, 7, 20);
+
+      out.push({
+        key: key++,
+        glyph: cSpec.useRays ? rayGlyph : dotGlyph,
+        x: cx + Math.cos(ang) * r,
+        y: cy + Math.sin(ang) * r,
+        size,
+        rot: ang + Math.PI * 0.5,
+        flip: false,
+        shade: stemShade(playing, stemE, spot, 98),
+        freeRot: true,
+      });
+    }
+  });
+
+  // 3. Four Cardinal Portal Guardians (Horned Shamans Standing at the Sanctuary Gates) -> Solo Voice
+  const gateDist = minDim * 0.455;
+  const portals: ReadonlyArray<[number, number, boolean]> = [
+    [cx, clamp(cy - gateDist, minDim * 0.07, h - minDim * 0.07), false],
+    [cx, clamp(cy + gateDist, minDim * 0.07, h - minDim * 0.07), true],
+    [clamp(cx - gateDist * (isWide ? 1.18 : 0.96), minDim * 0.07, w - minDim * 0.07), cy, false],
+    [clamp(cx + gateDist * (isWide ? 1.18 : 0.96), minDim * 0.07, w - minDim * 0.07), cy, true],
+  ];
+  portals.forEach(([px, py, flip], idx) => {
+    const spot = playing
+      ? circularSpotlight(idx / 4, directive.beatPhase, 0.28) * Math.max(voice, kick * 0.6)
+      : 0;
+    out.push({
+      key: key++,
+      glyph: pickFromPool(archive, pools.tallShamans, voiceStep + idx * 3, activeCollection),
+      x: px,
+      y: py,
+      size: minDim * 0.118,
+      rot: 0,
+      flip,
+      shade: stemShade(playing, Math.max(voice, kick * 0.5), spot, 118),
+      freeRot: false,
+    });
+  });
+
+  // 4. Outer Corner Ceremonial Longships & Solar Wheels Framing the Full Viewport -> Bass & Harmony
+  const cornerCoords: ReadonlyArray<[number, number, boolean, number]> = isWide
+    ? [
+        [0.14, 0.14, false, 0],
+        [0.86, 0.14, true, 2],
+        [0.14, 0.86, false, 4],
+        [0.86, 0.86, true, 6],
+        [0.12, 0.5, false, 8],
+        [0.88, 0.5, true, 10],
+      ]
+    : [
+        [0.21, 0.09, false, 0],
+        [0.79, 0.09, true, 2],
+        [0.21, 0.91, false, 4],
+        [0.79, 0.91, true, 6],
+      ];
+
+  cornerCoords.forEach(([fx, fy, flip, off], idx) => {
+    const side: -1 | 0 | 1 = fx < 0.5 ? -1 : 1;
+    const stBoost = playing ? stereoBoost(directive, side) * 0.4 : 0;
+    out.push({
+      key: key++,
+      glyph: pickFromPool(archive, pools.ships, shipStep + off, activeCollection),
+      x: w * fx,
+      y: h * fy,
+      size: isWide ? minDim * 0.21 : w * 0.32,
+      rot: 0,
+      flip,
+      shade: stemShade(playing, clamp(Math.max(bass, harmony) + stBoost, 0, 1), bass * 0.8, 110),
+      freeRot: false,
+    });
+
+    // Companion Stag or Sun-Wheel tucked above/below corner ship on portrait or wide corners
+    if (idx < 4) {
+      const wy = fy < 0.5 ? fy + (isWide ? 0.15 : 0.085) : fy - (isWide ? 0.15 : 0.085);
+      const wx = fx < 0.5 ? fx - (isWide ? 0.03 : 0.05) : fx + (isWide ? 0.03 : 0.05);
+      out.push({
+        key: key++,
+        glyph: pickFromPool(
+          archive,
+          idx % 2 === 0 ? pools.wheels : pools.stags,
+          wheelStep + idx * 5 + 2,
+          activeCollection
+        ),
+        x: clamp(w * wx, minDim * 0.06, w - minDim * 0.06),
+        y: clamp(h * wy, minDim * 0.06, h - minDim * 0.06),
+        size: minDim * 0.085,
+        rot: 0,
+        flip,
+        shade: stemShade(playing, Math.max(perc, harmony * 0.8), perc * 0.7, 104),
+        freeRot: idx % 2 === 0,
+      });
+    }
+  });
+
+  return out;
+}
+
+// ============================================================================
 // Public Dispatcher
 // ============================================================================
 
@@ -2063,16 +2594,22 @@ export function buildIdeaSceneFrame(
   switch (sceneId) {
     case 'idea_solar_wall':
       return buildSolarWall(w, h, archive, directive, playing, activeCollection);
+    case 'idea_fjord_armada':
+      return buildFjordArmada(w, h, archive, directive, playing, activeCollection);
     case 'idea_diagonal_wave':
       return buildDiagonalWave(w, h, archive, directive, playing, activeCollection);
     case 'idea_hub_triskelion':
       return buildHubTriskelion(w, h, archive, directive, playing, activeCollection);
+    case 'idea_stag_constellation':
+      return buildStagConstellation(w, h, archive, directive, playing, activeCollection);
     case 'idea_checker_quilt':
       return buildCheckerQuilt(w, h, archive, directive, playing, activeCollection);
     case 'idea_ship_medallion':
       return buildShipMedallion(w, h, archive, directive, playing, activeCollection);
     case 'idea_shaman_story':
       return buildShamanStory(w, h, archive, directive, playing, activeCollection);
+    case 'idea_labyrinth_sanctuary':
+      return buildLabyrinthSanctuary(w, h, archive, directive, playing, activeCollection);
     case 'idea_nebula_plume':
       return buildNebulaPlume(w, h, archive, directive, playing, activeCollection);
     case 'idea_funnel_vortex':

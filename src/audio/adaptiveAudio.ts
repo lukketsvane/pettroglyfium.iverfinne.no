@@ -107,7 +107,7 @@ export interface AdaptiveAudioDirective {
 }
 
 const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposition[]> = {
-  stillness: ['adaptive_ensemble', 'idea_three_registers'],
+  stillness: ['adaptive_ensemble', 'idea_three_registers', 'idea_labyrinth_sanctuary'],
   voice_lead: [
     'adaptive_ensemble',
     'inspo_lineage_spire',
@@ -119,24 +119,28 @@ const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposit
     'inspo_hollow_rosette',
     'inspo_geodesic_map',
     'idea_ship_medallion',
+    'idea_labyrinth_sanctuary',
   ],
   percussion: [
     'idea_checker_quilt',
     'idea_hub_triskelion',
+    'idea_stag_constellation',
     'inspo_hollow_rosette',
     'nn_sacred_clusters',
   ],
   groove: [
+    'idea_fjord_armada',
     'idea_diagonal_wave',
     'inspo_solar_river',
     'inspo_vortex_plume',
-    'idea_hub_triskelion',
+    'idea_stag_constellation',
   ],
   ensemble_climax: [
     'idea_solar_wall',
     'inspo_sanctuary_mural',
     'inspo_phylogeny_cloud',
     'idea_heraldic_totem',
+    'idea_fjord_armada',
   ],
 };
 

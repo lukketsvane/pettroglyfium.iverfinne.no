@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   IosStageGestureController,
   adjustSoundSeparation,
+  adjustThreeFingerHorizontal,
+  adjustThreeFingerVertical,
   classifyDoubleTapZone,
   classifyOneFingerSwipe,
   isBottomCornerPoint,
@@ -87,50 +89,141 @@ test('2-finger vertical and horizontal pans emit distinct continuous pan actions
   ctrl.dispose();
 });
 
-test('3-finger vertical and horizontal pans emit reactivity and volume pan actions (no drawer)', () => {
+test('3-finger vertical and horizontal pans retain initial unlock motion, sub-pixel steps, and staggered finger continuity', () => {
   const actions: IosGestureAction[] = [];
   const ctrl = new IosStageGestureController({
     onAction: (a) => actions.push(a),
     getRect: () => IPHONE_RECT,
   });
 
-  // 3-finger horizontal pan right -> pan3-horizontal (reactivity)
-  ctrl.handleTouchStart(
-    [
-      { id: 1, x: 100, y: 420 },
-      { id: 2, x: 170, y: 420 },
-      { id: 3, x: 240, y: 420 },
-    ],
-    100
-  );
+  const tri = (dx: number, dy = 0) => [
+    { id: 1, x: 100 + dx, y: 420 + dy },
+    { id: 2, x: 170 + dx, y: 420 + dy },
+    { id: 3, x: 240 + dx, y: 420 + dy },
+  ];
+
+  // 3-finger horizontal pan with initial unlock + 0.3px ProMotion micro-steps + 1-finger edge lift
+  ctrl.handleTouchStart(tri(0), 100);
+  ctrl.handleTouchMove(tri(6)); // pre-unlock accumulation
+  ctrl.handleTouchMove(tri(12)); // unlocks pan-h and emits full 12px displacement
+  ctrl.handleTouchMove(tri(12.3)); // tiny sub-pixel increment (must NOT be dropped!)
+  ctrl.handleTouchMove(tri(12.6)); // tiny sub-pixel increment
+  ctrl.handleTouchEnd(2, 180); // finger 3 lifts off screen edge
   ctrl.handleTouchMove([
-    { id: 1, x: 165, y: 422 },
-    { id: 2, x: 235, y: 422 },
-    { id: 3, x: 305, y: 422 },
-  ]);
+    { id: 1, x: 100 + 32.6, y: 420 },
+    { id: 2, x: 170 + 32.6, y: 420 },
+  ]); // remaining 2 fingers continue smoothly without centroid jump!
   ctrl.handleTouchEnd(0, 240);
 
-  assert.ok(actions.some((a) => a.type === 'pan3-horizontal' && a.deltaNormX > 0));
+  const hMoves = actions.filter(
+    (a): a is Extract<IosGestureAction, { type: 'pan3-horizontal' }> => a.type === 'pan3-horizontal'
+  );
+  assert.equal(hMoves.length, actions.length);
+  assert.equal(hMoves.length, 4);
+  const netNormX = hMoves.reduce((s, a) => s + a.deltaNormX, 0);
+  assert.ok(Math.abs(netNormX - 32.6 / 390) < 1e-9, `expected exact 32.6/390 net dx, got ${netNormX}`);
 
-  // 3-finger vertical pan up -> pan3-vertical (master volume)
+  // 3-finger vertical pan with staggered 2 -> 3 finger touch-down and reversal
   actions.length = 0;
+  ctrl.handleTouchStart(
+    [
+      { id: 1, x: 120, y: 500 },
+      { id: 2, x: 195, y: 500 },
+    ],
+    400
+  );
   ctrl.handleTouchStart(
     [
       { id: 1, x: 120, y: 500 },
       { id: 2, x: 195, y: 500 },
       { id: 3, x: 270, y: 500 },
     ],
-    400
+    412
   );
   ctrl.handleTouchMove([
-    { id: 1, x: 120, y: 380 },
-    { id: 2, x: 195, y: 380 },
-    { id: 3, x: 270, y: 380 },
-  ]);
-  ctrl.handleTouchEnd(0, 540);
+    { id: 1, x: 120, y: 485 },
+    { id: 2, x: 195, y: 485 },
+    { id: 3, x: 270, y: 485 },
+  ]); // -15px up -> unlocks pan-v
+  ctrl.handleTouchMove([
+    { id: 1, x: 120, y: 484.5 },
+    { id: 2, x: 195, y: 484.5 },
+    { id: 3, x: 270, y: 484.5 },
+  ]); // -0.5px up -> ProMotion step
+  ctrl.handleTouchMove([
+    { id: 1, x: 120, y: 494.5 },
+    { id: 2, x: 195, y: 494.5 },
+    { id: 3, x: 270, y: 494.5 },
+  ]); // +10px down -> smooth reversal
+  ctrl.handleTouchEnd(0, 560);
 
-  assert.ok(actions.some((a) => a.type === 'pan3-vertical' && a.deltaNormY > 0));
+  const vMoves = actions.filter(
+    (a): a is Extract<IosGestureAction, { type: 'pan3-vertical' }> => a.type === 'pan3-vertical'
+  );
+  assert.equal(vMoves.length, actions.length);
+  assert.equal(vMoves.length, 3);
+  assert.ok(vMoves[0].deltaNormY > 0);
+  assert.ok(vMoves[1].deltaNormY > 0);
+  assert.ok(vMoves[2].deltaNormY < 0);
+  const netNormY = vMoves.reduce((s, a) => s + a.deltaNormY, 0);
+  assert.ok(Math.abs(netNormY - 5.5 / 844) < 1e-9, `expected exact 5.5/844 net dy, got ${netNormY}`);
   ctrl.dispose();
+});
+
+test('3-finger diagonal drag unlocks pan-xy simultaneously without misfiring toggle-auto-scene on release', () => {
+  const actions: IosGestureAction[] = [];
+  const ctrl = new IosStageGestureController({
+    onAction: (a) => actions.push(a),
+    getRect: () => IPHONE_RECT,
+  });
+
+  ctrl.handleTouchStart(
+    [
+      { id: 1, x: 100, y: 450 },
+      { id: 2, x: 170, y: 450 },
+      { id: 3, x: 240, y: 450 },
+    ],
+    100
+  );
+  ctrl.handleTouchMove([
+    { id: 1, x: 114, y: 436 },
+    { id: 2, x: 184, y: 436 },
+    { id: 3, x: 254, y: 436 },
+  ]); // +14px right, -14px up (~19.8px diagonal)
+  ctrl.handleTouchEnd(0, 220);
+
+  assert.ok(actions.some((a) => a.type === 'pan3-horizontal' && a.deltaNormX > 0));
+  assert.ok(actions.some((a) => a.type === 'pan3-vertical' && a.deltaNormY > 0));
+  assert.ok(!actions.some((a) => a.type === 'toggle-auto-scene'));
+  ctrl.dispose();
+});
+
+test('adjustThreeFingerHorizontal and adjustThreeFingerVertical map and clamp visual + sonic controls cleanly', () => {
+  const hRight = adjustThreeFingerHorizontal(
+    { lineagePan: 0, reactivityScale: 1, stereoWidth: 105 },
+    0.25
+  );
+  assert.ok(hRight.lineagePan > 3);
+  assert.ok(hRight.reactivityScale > 1.4);
+  assert.ok(hRight.stereoWidth > 125);
+
+  const hClamped = adjustThreeFingerHorizontal(hRight, 5);
+  assert.equal(hClamped.lineagePan, 16);
+  assert.equal(hClamped.reactivityScale, 2.4);
+  assert.equal(hClamped.stereoWidth, 165);
+
+  const vUp = adjustThreeFingerVertical(
+    { carvingScale: 1, sonicTilt: 0, masterVolume: 0.7 },
+    0.2
+  );
+  assert.ok(vUp.carvingScale > 1.15);
+  assert.ok(vUp.sonicTilt > 0.35);
+  assert.ok(vUp.masterVolume > 0.9);
+
+  const vDownClamped = adjustThreeFingerVertical(vUp, -5);
+  assert.equal(vDownClamped.carvingScale, 0.68);
+  assert.equal(vDownClamped.sonicTilt, -1);
+  assert.equal(vDownClamped.masterVolume, 0.18);
 });
 
 test('two-finger scrubbing retains initial movement, reverses, and does not trigger another gesture', () => {

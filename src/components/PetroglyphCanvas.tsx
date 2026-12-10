@@ -36,7 +36,14 @@ import {
   getConfluencePulseState,
 } from '../audio/confluenceAnalysis';
 import { computeEtchedPlacementShade } from './stageEnhancements';
-import { synthesizeMorphologicalView } from './morphologicalContinuum';
+import {
+  BeatMorphBridgeTracker,
+  synthesizeMorphologicalView,
+} from './morphologicalContinuum';
+import {
+  applyPolyphonicChalkResonance,
+  sculptPlacementsWithThreeFingerControls,
+} from './acousticResonance';
 import {
   computeConfluenceHaloStrength,
   computeConfluenceObsidianMistAlpha,
@@ -150,12 +157,15 @@ interface PetroglyphCanvasProps {
   isRecording: boolean;
   soundSeparation?: number;
   reactivityScale?: number;
+  lineagePan?: number;
+  carvingScale?: number;
   gestureSeedBump?: number;
   readTelemetry: (timeSec: number) => LiveTelemetry;
   getPlaybackTime: () => number;
   getDurationSec: () => number;
   onStageClick: (e: React.MouseEvent<HTMLCanvasElement>) => void;
   onStageWheelScrub?: (deltaViews: number) => void;
+  onStageThreeFingerPan?: (deltaNormX: number, deltaNormY: number) => void;
   onStageTouchStart?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
   onStageTouchMove?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
   onStageTouchEnd?: (e: React.TouchEvent<HTMLCanvasElement>) => void;
@@ -664,12 +674,15 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
   isRecording,
   soundSeparation = DEFAULT_SOUND_SEPARATION,
   reactivityScale = 1.15,
+  lineagePan = 0,
+  carvingScale = 1,
   gestureSeedBump = 0,
   readTelemetry,
   getPlaybackTime,
   getDurationSec,
   onStageClick,
   onStageWheelScrub,
+  onStageThreeFingerPan,
   onStageTouchStart,
   onStageTouchMove,
   onStageTouchEnd,
@@ -703,10 +716,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     isRecording,
     soundSeparation,
     reactivityScale,
+    lineagePan,
+    carvingScale,
     readTelemetry,
     getPlaybackTime,
     getDurationSec,
     onStageWheelScrub,
+    onStageThreeFingerPan,
     onActiveLookChange,
     onActiveCompositionChange,
   });
@@ -724,10 +740,13 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     isRecording,
     soundSeparation,
     reactivityScale,
+    lineagePan,
+    carvingScale,
     readTelemetry,
     getPlaybackTime,
     getDurationSec,
     onStageWheelScrub,
+    onStageThreeFingerPan,
     onActiveLookChange,
     onActiveCompositionChange,
   };
@@ -766,9 +785,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     chapterFade: 0,
     smoothSoundSeparation: soundSeparation,
     smoothReactivity: reactivityScale ?? 1.15,
+    smoothLineagePan: lineagePan ?? 0,
+    smoothCarvingScale: carvingScale ?? 1,
     smoothStereoPan: 0,
     smoothStereoSpread: 0.22,
     smoothBassPitch: 0.35,
+    lastBridgeTrackId: track.id,
     autoSceneOffset: 0,
     confluenceCueAt: -1,
     confluenceKicks: 0,
@@ -841,6 +863,17 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       e.preventDefault();
       // Pinch-zoom (Ctrl+wheel on trackpads) is intentionally disabled; stage auto-fills viewport
       if (e.ctrlKey || e.metaKey) return;
+      const scale = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 320 : 1;
+      const normDx = e.deltaX * scale;
+      const normDy = e.deltaY * scale;
+      if (e.altKey) {
+        const dx = Math.abs(normDx) > 0.2 ? clamp(normDx / 620, -0.25, 0.25) : 0;
+        const dy = Math.abs(normDy) > 0.2 ? clamp(-normDy / 620, -0.25, 0.25) : 0;
+        if (dx !== 0 || dy !== 0) {
+          propsRef.current.onStageThreeFingerPan?.(dx, dy);
+        }
+        return;
+      }
       if (e.shiftKey) {
         cutDensityRef.current = clamp(
           cutDensityRef.current + (e.deltaY > 0 ? -0.15 : 0.15),
@@ -849,14 +882,31 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         );
         return;
       }
-      const scale = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 320 : 1;
-      const normDy = e.deltaY * scale;
       if (Math.abs(normDy) > 0.25) {
         propsRef.current.onStageWheelScrub?.(clamp(normDy / 640, -0.35, 0.35));
       }
     };
+
+    // Non-passive multi-touch guard prevents iOS Safari's native 3-finger Undo/Copy/Paste HUD from hijacking 3-finger pans
+    const onNativeTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
+    const onNativeTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 1) {
+        e.preventDefault();
+      }
+    };
+
     canvas.addEventListener('wheel', onWheel, { passive: false });
-    return () => canvas.removeEventListener('wheel', onWheel);
+    canvas.addEventListener('touchstart', onNativeTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('touchstart', onNativeTouchStart);
+      canvas.removeEventListener('touchmove', onNativeTouchMove);
+    };
   }, []);
 
   useEffect(() => {
@@ -918,6 +968,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
     const sequence=new ArchiveSequence();
     const liveVoices=new LiveSoundVoices();
     const adaptiveDirector=new AdaptiveAudioDirector();
+    const autoBridgeTracker=new BeatMorphBridgeTracker<PetroglyphSceneComposition>();
     let lastAttrSyncMs=0;
     let captured:ArchivePlacement[]=[];
     let captureScale=1;
@@ -1271,6 +1322,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         isRecording: recording,
         soundSeparation: separationProp,
         reactivityScale: reactProp,
+        lineagePan: lineagePanProp,
+        carvingScale: carvingScaleProp,
         readTelemetry: sampleTel,
         getPlaybackTime: getTrackTime,
         getDurationSec: getTrackDuration,
@@ -1292,10 +1345,12 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const r = tel.rhythm;
       const st = stateRef.current;
 
-      // Silky ProMotion-style spring damping for 2-finger separation, 3-finger reactivity, and binaural stereo parallax
+      // Silky ProMotion-style spring damping for 2-finger separation, 3-finger sculpting, and binaural stereo parallax
       const smoothAlpha = 1 - Math.exp(-dt * 16);
       st.smoothSoundSeparation += ((separationProp??DEFAULT_SOUND_SEPARATION)-st.smoothSoundSeparation)*smoothAlpha;
-      st.smoothReactivity += (clamp(reactProp ?? 1.15, 0.4, 2.4) - st.smoothReactivity) * smoothAlpha;
+      st.smoothReactivity += (clamp(reactProp ?? 1.15, 0.45, 2.4) - st.smoothReactivity) * smoothAlpha;
+      st.smoothLineagePan += (clamp(lineagePanProp ?? 0, -16, 16) - st.smoothLineagePan) * smoothAlpha;
+      st.smoothCarvingScale += (clamp(carvingScaleProp ?? 1, 0.68, 1.38) - st.smoothCarvingScale) * smoothAlpha;
       st.smoothStereoPan += (r.stereoPan - st.smoothStereoPan) * (1 - Math.exp(-dt * 11));
       st.smoothStereoSpread += (r.stereoSpread - st.smoothStereoSpread) * (1 - Math.exp(-dt * 8));
       st.smoothBassPitch += (r.bassPitch - st.smoothBassPitch) * (1 - Math.exp(-dt * 10));
@@ -1444,7 +1499,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           ? sceneCue.look
           : activeTrack.defaultLook;
 
-      const activeComp: PetroglyphSceneComposition =
+      const desiredComp: PetroglyphSceneComposition =
         counterweightAuto
           ? 'adaptive_ensemble'
           : confluenceCue
@@ -1465,18 +1520,26 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             : activeTrack.defaultComposition
           : compMode;
 
-      // Resolve gradual intermediate morphological view state (manual continuum OR beat-quantized auto bridge)
+      if (st.lastBridgeTrackId !== activeTrack.id) {
+        st.lastBridgeTrackId = activeTrack.id;
+        autoBridgeTracker.reset(desiredComp);
+      }
+
+      // Resolve gradual intermediate morphological view state (manual continuum OR beat-quantized auto bridge across ALL tracks)
+      let activeComp: PetroglyphSceneComposition = desiredComp;
       let effectiveMorphTarget: PetroglyphSceneComposition | null = null;
       let effectiveMorphBlend = 0;
       let effectiveMorphCollection: ArchiveCollectionId = currentCollection;
-      if (
-        compMode !== 'auto' &&
-        morphTargetProp &&
-        morphTargetProp !== activeComp &&
-        (morphBlendProp ?? 0) > 0.001
-      ) {
-        effectiveMorphTarget = morphTargetProp;
-        effectiveMorphBlend = clamp(morphBlendProp ?? 0, 0, 1);
+      if (compMode !== 'auto') {
+        autoBridgeTracker.reset(desiredComp);
+        if (
+          morphTargetProp &&
+          morphTargetProp !== activeComp &&
+          (morphBlendProp ?? 0) > 0.001
+        ) {
+          effectiveMorphTarget = morphTargetProp;
+          effectiveMorphBlend = clamp(morphBlendProp ?? 0, 0, 1);
+        }
       } else if (
         confluenceCue &&
         confluenceLiveEnv &&
@@ -1484,6 +1547,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         !confluenceSplit &&
         !confluenceCue.montage?.length
       ) {
+        autoBridgeTracker.reset(desiredComp);
         let nextCue = null;
         for (let ci = 0; ci < CONFLUENCE_CUES.length; ci++) {
           if (CONFLUENCE_CUES[ci].at > confluenceCue.at) {
@@ -1511,6 +1575,23 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
               (chosenCollection ?? 'all') === 'all' ? nextCue.collection : currentCollection;
           }
         }
+      } else if (!counterweightAuto && !fraktalAuto && !kammerAuto) {
+        const hardCut =
+          !playing ||
+          trackTime <= 0.2 ||
+          confluenceBlackout ||
+          Boolean(confluenceSplit) ||
+          Boolean(confluenceCue?.montage?.length) ||
+          Boolean(confluenceCue?.hit) ||
+          Boolean(confluenceCue?.flash) ||
+          Boolean(confluenceCue?.strobe) ||
+          r.dropImpact >= 0.48;
+        const pulseToken =
+          r.beatCount + r.kickCount + Math.floor(adaptiveDirective.tempoClock * 2);
+        const bridge = autoBridgeTracker.update(desiredComp, pulseToken, playing, hardCut, 4);
+        activeComp = bridge.fromView;
+        effectiveMorphTarget = bridge.toView;
+        effectiveMorphBlend = bridge.blend;
       }
 
       const displayPrimaryComp: PetroglyphSceneComposition =
@@ -3859,6 +3940,35 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         }
       }else if(silence)sequence.clear();
 
+      // Apply universal polyphonic pitch-register, binaural L/R stereo & 147-D timbre chalk articulation on non-idea views
+      if (
+        forms.length > 0 &&
+        playing &&
+        (!isIdeaScene(activeComp) || (effectiveMorphTarget !== null && !isIdeaScene(effectiveMorphTarget)))
+      ) {
+        forms = applyPolyphonicChalkResonance(
+          forms,
+          w,
+          h,
+          adaptiveDirective,
+          playing,
+          clamp(st.smoothReactivity / 1.15, 0.5, 1.4)
+        );
+      }
+
+      // Apply tactile 3-finger horizontal (archive lineage walk) and 3-finger vertical (carving calibre/relief) controls
+      if (forms.length > 0) {
+        forms = sculptPlacementsWithThreeFingerControls(
+          forms,
+          archive,
+          st.smoothLineagePan,
+          st.smoothCarvingScale,
+          w,
+          h,
+          currentCollection
+        );
+      }
+
       const confluenceOverlaySince =
         confluencePulse?.sincePulse ??
         (playing && st.lastOnsetTime > 0
@@ -3927,8 +4037,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         for (const n of forms) if (onScreen(n)) drawForm(n);
       }
       if (activeLookId === 'void') {
+        const reliefBoost = clamp(0.82 + (st.smoothCarvingScale - 1) * 0.55, 0.62, 1.28);
         const haloStrength =
-          confluenceCue || confluenceTrackActive
+          (confluenceCue || confluenceTrackActive
             ? computeConfluenceHaloStrength({
                 isDense: isDenseDisplay,
                 echo: confluenceShot?.echo ?? 0,
@@ -3937,7 +4048,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
                 subEnergy: Math.max(sub, adaptiveDirective.stems.kick * 0.75),
                 midEnergy: Math.max(mid, adaptiveDirective.stems.voice * 0.65),
               })
-            : (isDenseDisplay ? 0.25 : 0.55) * (1 - (confluenceShot?.echo ?? 0));
+            : (isDenseDisplay ? 0.25 : 0.55) * (1 - (confluenceShot?.echo ?? 0))) * reliefBoost;
         halo(haloStrength);
       }
       const vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.hypot(w, h) * 0.56);

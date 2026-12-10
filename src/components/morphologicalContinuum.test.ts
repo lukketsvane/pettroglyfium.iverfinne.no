@@ -11,8 +11,10 @@ import {
 import { silhouetteDescriptor, silhouetteDistance } from './archiveMorphology';
 import { buildIdeaSceneFrame } from './ideaScenes';
 import {
+  BeatMorphBridgeTracker,
   MORPH_STEPS_PER_VIEW,
   morphologicalBridgeGlyph,
+  morphologicalGeodesicChain,
   resolveContinuumCursor,
   stepContinuumCursor,
   synthesizeMorphologicalView,
@@ -87,7 +89,7 @@ test('resolveContinuumCursor and stepContinuumCursor traverse all gradual steps 
   assert.equal(sWrap.blend, (MORPH_STEPS_PER_VIEW - 1) / MORPH_STEPS_PER_VIEW);
 });
 
-test('morphologicalBridgeGlyph selects authentic intermediate archive carvings in 147-D silhouette space', () => {
+test('morphologicalGeodesicChain and morphologicalBridgeGlyph select diverse intermediate archive carvings in 147-D space', () => {
   const shipSlice = archive.getCollectionSlice('ships')!;
   const humanSlice = archive.getCollectionSlice('humans')!;
   const gShip = archive.getGlyph(shipSlice.start + 12);
@@ -96,9 +98,18 @@ test('morphologicalBridgeGlyph selects authentic intermediate archive carvings i
   assert.equal(morphologicalBridgeGlyph(archive, gShip, gHuman, 0, 'all'), gShip);
   assert.equal(morphologicalBridgeGlyph(archive, gShip, gHuman, 1, 'all'), gHuman);
 
+  const chain = morphologicalGeodesicChain(archive, gShip, gHuman, 'all');
+  assert.equal(chain.length, MORPH_STEPS_PER_VIEW + 1);
+  assert.equal(chain[0], gShip);
+  assert.equal(chain[MORPH_STEPS_PER_VIEW], gHuman);
+  const uniqueIndices = new Set(chain.map((g) => g.archiveIndex));
+  assert.ok(
+    uniqueIndices.size >= 5,
+    `expected deduplicated geodesic chain to traverse >= 5 distinct archive carvings, got ${uniqueIndices.size}`
+  );
+
   const gMid = morphologicalBridgeGlyph(archive, gShip, gHuman, 0.5, 'all');
   assert.ok(gMid.contours.length >= 1);
-  // Memoized O(1) lookup returns exact same BuiltGlyph reference
   assert.equal(morphologicalBridgeGlyph(archive, gShip, gHuman, 0.5, 'all'), gMid);
 
   const dShip = silhouetteDescriptor(gShip.contours);
@@ -111,18 +122,40 @@ test('morphologicalBridgeGlyph selects authentic intermediate archive carvings i
   );
 });
 
-test('synthesizeMorphologicalView produces full-bodied intermediate compositions with zero shrink-to-zero collapse', () => {
+test('synthesizeMorphologicalView produces full-bodied, collision-relaxed intermediate compositions with exact endpoints', () => {
   const w = 1440;
   const h = 900;
+  const solarWall = buildIdeaSceneFrame('idea_solar_wall', w, h, archive, SAMPLE_DIRECTIVE, false, 'all');
+  const medallion = buildIdeaSceneFrame('idea_ship_medallion', w, h, archive, SAMPLE_DIRECTIVE, false, 'all');
   const sparse = buildIdeaSceneFrame('idea_three_registers', w, h, archive, SAMPLE_DIRECTIVE, true, 'all');
-  const medallion = buildIdeaSceneFrame('idea_ship_medallion', w, h, archive, SAMPLE_DIRECTIVE, true, 'all');
-  assert.equal(sparse.length, 16);
-  assert.equal(medallion.length, 55);
 
   const at0 = synthesizeMorphologicalView(archive, sparse, medallion, 0, w, h, 'all');
   const at1 = synthesizeMorphologicalView(archive, sparse, medallion, 1, w, h, 'all');
   assert.equal(at0.length, sparse.length);
   assert.equal(at1.length, medallion.length);
+  for (let i = 0; i < sparse.length; i++) {
+    assert.equal(at0[i].x, sparse[i].x);
+    assert.equal(at0[i].y, sparse[i].y);
+  }
+
+  // Verify solar_wall -> ship_medallion midpoint (blend=0.5) prevents center pileup overlaps
+  const midWallMedallion = synthesizeMorphologicalView(archive, solarWall, medallion, 0.5, w, h, 'all');
+  let severeOverlaps = 0;
+  for (let i = 0; i < midWallMedallion.length; i++) {
+    for (let j = i + 1; j < midWallMedallion.length; j++) {
+      const dist = Math.hypot(
+        midWallMedallion[i].x - midWallMedallion[j].x,
+        midWallMedallion[i].y - midWallMedallion[j].y
+      );
+      const minClear = (midWallMedallion[i].size + midWallMedallion[j].size) * 0.16;
+      if (dist < minClear) severeOverlaps++;
+    }
+  }
+  assert.equal(
+    severeOverlaps,
+    0,
+    `expected zero severe center pileups at blend=0.5 between solar_wall and ship_medallion, got ${severeOverlaps}`
+  );
 
   const minEndpointSize = Math.min(
     ...sparse.map((p) => p.size),
@@ -149,4 +182,45 @@ test('synthesizeMorphologicalView produces full-bodied intermediate compositions
       assert.ok(p.glyph.contours.length >= 1);
     }
   }
+});
+
+test('BeatMorphBridgeTracker steps strictly on musical pulses, freezes or snaps cleanly when paused or hardCut', () => {
+  const tracker = new BeatMorphBridgeTracker<string>();
+
+  // Initial anchor -> pure view, blend 0
+  assert.deepEqual(tracker.update('idea_solar_wall', 10, true, false, 4), {
+    fromView: 'idea_solar_wall',
+    toView: null,
+    blend: 0,
+  });
+
+  // Smooth auto shift -> enters step 1/4
+  assert.deepEqual(tracker.update('idea_fjord_armada', 10, true, false, 4), {
+    fromView: 'idea_solar_wall',
+    toView: 'idea_fjord_armada',
+    blend: 0.25,
+  });
+
+  // Same pulse token -> holds exact morphological coordinate without timed drift
+  assert.deepEqual(tracker.update('idea_fjord_armada', 10, true, false, 4), {
+    fromView: 'idea_solar_wall',
+    toView: 'idea_fjord_armada',
+    blend: 0.25,
+  });
+
+  // Next musical beat -> advances to 2/4 and 3/4, then completes at 4/4
+  assert.equal(tracker.update('idea_fjord_armada', 11, true, false, 4).blend, 0.5);
+  assert.equal(tracker.update('idea_fjord_armada', 12, true, false, 4).blend, 0.75);
+  assert.deepEqual(tracker.update('idea_fjord_armada', 13, true, false, 4), {
+    fromView: 'idea_fjord_armada',
+    toView: null,
+    blend: 0,
+  });
+
+  // Hard drop impact cuts immediately with zero intermediate steps
+  assert.deepEqual(tracker.update('idea_labyrinth_sanctuary', 14, true, true, 4), {
+    fromView: 'idea_labyrinth_sanctuary',
+    toView: null,
+    blend: 0,
+  });
 });

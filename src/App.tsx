@@ -28,6 +28,8 @@ import { clamp } from './audio/dspMath';
 import {
   IosStageGestureController,
   adjustSoundSeparation,
+  adjustThreeFingerHorizontal,
+  adjustThreeFingerVertical,
   isBottomCornerPoint,
   type IosGestureAction,
   type TouchPointSample,
@@ -39,6 +41,10 @@ interface SavedStagePrefs {
   soundSeparation?: number;
   reactivityScale?: number;
   masterVolume?: number;
+  lineagePan?: number;
+  carvingScale?: number;
+  stereoWidth?: number;
+  sonicTilt?: number;
   activeCollection?: ArchiveCollectionId;
 }
 
@@ -59,11 +65,27 @@ function loadSavedStagePrefs(): SavedStagePrefs {
           : undefined,
       reactivityScale:
         typeof parsed.reactivityScale === 'number'
-          ? clamp(parsed.reactivityScale, 0.4, 2.4)
+          ? clamp(parsed.reactivityScale, 0.45, 2.4)
           : undefined,
       masterVolume:
         typeof parsed.masterVolume === 'number'
-          ? clamp(parsed.masterVolume, 0, 1)
+          ? clamp(parsed.masterVolume, 0.18, 1)
+          : undefined,
+      lineagePan:
+        typeof parsed.lineagePan === 'number'
+          ? clamp(parsed.lineagePan, -16, 16)
+          : undefined,
+      carvingScale:
+        typeof parsed.carvingScale === 'number'
+          ? clamp(parsed.carvingScale, 0.68, 1.38)
+          : undefined,
+      stereoWidth:
+        typeof parsed.stereoWidth === 'number'
+          ? clamp(parsed.stereoWidth, 60, 165)
+          : undefined,
+      sonicTilt:
+        typeof parsed.sonicTilt === 'number'
+          ? clamp(parsed.sonicTilt, -1, 1)
           : undefined,
       activeCollection:
         typeof parsed.activeCollection === 'string' &&
@@ -155,6 +177,18 @@ export default function App() {
   const [masterVolume, setMasterVolume] = useState<number>(
     initialPrefsRef.current.masterVolume ?? 0.92
   );
+  const [lineagePan, setLineagePan] = useState<number>(
+    initialPrefsRef.current.lineagePan ?? 0
+  );
+  const [carvingScale, setCarvingScale] = useState<number>(
+    initialPrefsRef.current.carvingScale ?? 1
+  );
+  const [stereoWidth, setStereoWidth] = useState<number>(
+    initialPrefsRef.current.stereoWidth ?? 100
+  );
+  const [sonicTilt, setSonicTilt] = useState<number>(
+    initialPrefsRef.current.sonicTilt ?? 0
+  );
   const [activeCollection, setActiveCollection] = useState<ArchiveCollectionId>(
     initialPrefsRef.current.activeCollection ?? 'all'
   );
@@ -221,6 +255,28 @@ export default function App() {
     };
   }, []);
 
+  const sculptedMasteringParams = {
+    ...SUITE_TRACK.signatureParams,
+    stereoWidth: Math.round(stereoWidth),
+    eqSubDb: Number((sonicTilt * 2.6).toFixed(2)),
+    eqLowMidDb: Number((sonicTilt * 0.9).toFixed(2)),
+    eqPresenceDb: Number((sonicTilt * 1.6).toFixed(2)),
+    eqAirDb: Number((sonicTilt * 1.4).toFixed(2)),
+    tapeDrive: Math.round(Math.max(0, sonicTilt) * 34),
+  };
+
+  useEffect(() => {
+    engineRef.current?.updateParams({
+      ...SUITE_TRACK.signatureParams,
+      stereoWidth: Math.round(stereoWidth),
+      eqSubDb: Number((sonicTilt * 2.6).toFixed(2)),
+      eqLowMidDb: Number((sonicTilt * 0.9).toFixed(2)),
+      eqPresenceDb: Number((sonicTilt * 1.6).toFixed(2)),
+      eqAirDb: Number((sonicTilt * 1.4).toFixed(2)),
+      tapeDrive: Math.round(Math.max(0, sonicTilt) * 34),
+    });
+  }, [sonicTilt, stereoWidth]);
+
   // Persist pan/volume preferences quietly for instant iPhone Home Screen relaunch
   useEffect(() => {
     try {
@@ -230,13 +286,26 @@ export default function App() {
           soundSeparation: Number(soundSeparation.toFixed(3)),
           reactivityScale: Number(reactivityScale.toFixed(3)),
           masterVolume: Number(masterVolume.toFixed(3)),
+          lineagePan: Number(lineagePan.toFixed(3)),
+          carvingScale: Number(carvingScale.toFixed(3)),
+          stereoWidth: Number(stereoWidth.toFixed(1)),
+          sonicTilt: Number(sonicTilt.toFixed(3)),
           activeCollection,
         })
       );
     } catch {
       // Ignore storage quota / private mode restrictions
     }
-  }, [soundSeparation, reactivityScale, masterVolume, activeCollection]);
+  }, [
+    soundSeparation,
+    reactivityScale,
+    masterVolume,
+    lineagePan,
+    carvingScale,
+    stereoWidth,
+    sonicTilt,
+    activeCollection,
+  ]);
 
   // Prevent native iOS Safari gesturestart/gesturechange pinch hijack over the full-bleed stage
   useEffect(() => {
@@ -506,6 +575,42 @@ export default function App() {
     }
   }, [activeTrack.id, isRecording]);
 
+  const pan3HStateRef = useRef({ lineagePan, reactivityScale, stereoWidth });
+  pan3HStateRef.current = { lineagePan, reactivityScale, stereoWidth };
+  const pan3VStateRef = useRef({ carvingScale, sonicTilt, masterVolume });
+  pan3VStateRef.current = { carvingScale, sonicTilt, masterVolume };
+
+  const applyThreeFingerHorizontalDelta = useCallback((deltaNormX: number) => {
+    const next = adjustThreeFingerHorizontal(pan3HStateRef.current, deltaNormX);
+    pan3HStateRef.current = next;
+    setLineagePan(next.lineagePan);
+    setReactivityScale(next.reactivityScale);
+    setStereoWidth(next.stereoWidth);
+  }, []);
+
+  const applyThreeFingerVerticalDelta = useCallback((deltaNormY: number) => {
+    const next = adjustThreeFingerVertical(pan3VStateRef.current, deltaNormY);
+    pan3VStateRef.current = next;
+    setCarvingScale(next.carvingScale);
+    setSonicTilt(next.sonicTilt);
+    setMasterVolume(next.masterVolume);
+    engineRef.current?.setVolume(next.masterVolume);
+  }, []);
+
+  const handleStageThreeFingerPan = useCallback(
+    (deltaNormX: number, deltaNormY: number) => {
+      if (deltaNormX !== 0) {
+        setLastGesture('pan3-horizontal');
+        applyThreeFingerHorizontalDelta(deltaNormX);
+      }
+      if (deltaNormY !== 0) {
+        setLastGesture('pan3-vertical');
+        applyThreeFingerVerticalDelta(deltaNormY);
+      }
+    },
+    [applyThreeFingerHorizontalDelta, applyThreeFingerVerticalDelta]
+  );
+
   // Execute zero-UI iPhone / iOS gestures (including 2-finger & 3-finger vertical/horizontal pan)
   const handleIosGestureAction = useCallback(
     (action: IosGestureAction) => {
@@ -533,16 +638,12 @@ export default function App() {
           setSoundSeparation(s=>adjustSoundSeparation(s,action.deltaNormY));
           break;
         case 'pan3-horizontal':
-          // 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain
-          setReactivityScale((r) => clamp(r + action.deltaNormX * 2.2, 0.4, 2.4));
+          // 3-finger horizontal pan -> continuous archive carving lineage morph + M/S stereo width + reactivity
+          applyThreeFingerHorizontalDelta(action.deltaNormX);
           break;
         case 'pan3-vertical':
-          // 3-finger vertical pan -> continuous master audio volume
-          setMasterVolume((v) => {
-            const next = clamp(v + action.deltaNormY * 1.25, 0, 1);
-            engineRef.current?.setVolume(next);
-            return next;
-          });
+          // 3-finger vertical pan -> continuous carving calibre/relief + harmonic warmth tilt + master volume
+          applyThreeFingerVerticalDelta(action.deltaNormY);
           break;
         case 'toggle-auto-scene':
           if (compModeRef.current === 'auto') {
@@ -572,6 +673,10 @@ export default function App() {
           setGestureSeedBump((n) => n + 1);
           setSoundSeparation(DEFAULT_SOUND_SEPARATION);
           setReactivityScale(1.15);
+          setLineagePan(0);
+          setCarvingScale(1);
+          setStereoWidth(100);
+          setSonicTilt(0);
           break;
         case 'toggle-record':
           void handleToggleRecord();
@@ -580,6 +685,8 @@ export default function App() {
     },
     [
       applyManualCursor,
+      applyThreeFingerHorizontalDelta,
+      applyThreeFingerVerticalDelta,
       handleScrubComposition,
       handleStepComposition,
       handleTogglePlay,
@@ -735,6 +842,10 @@ export default function App() {
         setActiveCollection('all');
         setSoundSeparation(DEFAULT_SOUND_SEPARATION);
         setReactivityScale(1.15);
+        setLineagePan(0);
+        setCarvingScale(1);
+        setStereoWidth(100);
+        setSonicTilt(0);
       } else if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
         handleCycleCollection(e.shiftKey ? -1 : 1);
@@ -760,10 +871,18 @@ export default function App() {
         handleCycleComposition();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        handleStepComposition(e.shiftKey ? MORPH_STEPS_PER_VIEW : 1);
+        if (e.altKey) {
+          handleStageThreeFingerPan(0, 0.08);
+        } else {
+          handleStepComposition(e.shiftKey ? MORPH_STEPS_PER_VIEW : 1);
+        }
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        handleStepComposition(e.shiftKey ? -MORPH_STEPS_PER_VIEW : -1);
+        if (e.altKey) {
+          handleStageThreeFingerPan(0, -0.08);
+        } else {
+          handleStepComposition(e.shiftKey ? -MORPH_STEPS_PER_VIEW : -1);
+        }
       } else if (e.key === 'o' || e.key === 'O') {
         e.preventDefault();
         openAudioUploadPicker(e.shiftKey ? 'append' : 'replace');
@@ -775,14 +894,18 @@ export default function App() {
         void engineRef.current?.prevTrack().catch(() => {});
       } else if (e.key === '[' || e.key === 'ArrowLeft') {
         e.preventDefault();
-        if (e.shiftKey) {
+        if (e.altKey && e.key === 'ArrowLeft') {
+          handleStageThreeFingerPan(-0.08, 0);
+        } else if (e.shiftKey) {
           void engineRef.current?.prevTrack().catch(() => {});
         } else if (engineRef.current) {
           engineRef.current.seek(engineRef.current.getCurrentTime() - 10);
         }
       } else if (e.key === ']' || e.key === 'ArrowRight') {
         e.preventDefault();
-        if (e.shiftKey) {
+        if (e.altKey && e.key === 'ArrowRight') {
+          handleStageThreeFingerPan(0.08, 0);
+        } else if (e.shiftKey) {
           void engineRef.current?.nextTrack().catch(() => {});
         } else if (engineRef.current) {
           engineRef.current.seek(engineRef.current.getCurrentTime() + 10);
@@ -805,6 +928,7 @@ export default function App() {
     handleCycleCollection,
     handleCycleComposition,
     handleCycleLook,
+    handleStageThreeFingerPan,
     handleStepComposition,
     handleTogglePlay,
     handleToggleRecord,
@@ -846,6 +970,10 @@ export default function App() {
       data-sound-separation={soundSeparation.toFixed(2)}
       data-reactivity-scale={reactivityScale.toFixed(2)}
       data-master-volume={masterVolume.toFixed(2)}
+      data-lineage-pan={lineagePan.toFixed(2)}
+      data-carving-scale={carvingScale.toFixed(2)}
+      data-stereo-width={String(Math.round(stereoWidth))}
+      data-sonic-tilt={sonicTilt.toFixed(2)}
       data-last-gesture={lastGesture}
     >
       {/* Hidden multi-file audio picker (activated via invisible bottom-left/bottom-right taps, 'O', or drag-and-drop) */}
@@ -874,18 +1002,21 @@ export default function App() {
         morphTargetComposition={composition === 'auto' ? undefined : continuum.toView}
         morphBlend={composition === 'auto' ? 0 : continuum.blend}
         activeCollection={activeCollection}
-        params={SUITE_TRACK.signatureParams}
+        params={sculptedMasteringParams}
         bypassed={false}
         isPlaying={isPlaying}
         isRecording={isRecording}
         soundSeparation={soundSeparation}
         reactivityScale={reactivityScale}
+        lineagePan={lineagePan}
+        carvingScale={carvingScale}
         gestureSeedBump={gestureSeedBump}
         readTelemetry={readTelemetry}
         getPlaybackTime={getPlaybackTime}
         getDurationSec={getDurationSec}
         onStageClick={handleStageTap}
         onStageWheelScrub={handleScrubComposition}
+        onStageThreeFingerPan={handleStageThreeFingerPan}
         onStageTouchStart={handleStageTouchStart}
         onStageTouchMove={handleStageTouchMove}
         onStageTouchEnd={handleStageTouchEnd}

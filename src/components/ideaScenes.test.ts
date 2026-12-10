@@ -93,9 +93,12 @@ const VIEWPORTS: ReadonlyArray<[number, number]> = [
 ];
 
 describe('ideaScenes', () => {
-  it('registers all 10 reference compositions (including IMG_7320 solar wall) and full-frame/dense sets', () => {
-    assert.equal(IDEA_SCENES.length, 10);
+  it('registers all 13 reference and ceremonial compositions (including IMG_7320 solar wall) and full-frame/dense sets', () => {
+    assert.equal(IDEA_SCENES.length, 13);
     assert.equal(IDEA_SCENES[0].id, 'idea_solar_wall');
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_fjord_armada'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_stag_constellation'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_labyrinth_sanctuary'));
     for (const s of IDEA_SCENES) {
       assert.ok(isIdeaScene(s.id), `expected ${s.id} to pass isIdeaScene`);
       assert.ok(IDEA_DENSE_SCENES.has(s.id), `expected ${s.id} in IDEA_DENSE_SCENES`);
@@ -197,6 +200,17 @@ describe('ideaScenes', () => {
     const totem = buildIdeaSceneFrame('idea_heraldic_totem', 390, 844, archive, dir, false, 'all');
     const avgX = totem.reduce((sum, p) => sum + p.x, 0) / totem.length;
     assert.ok(Math.abs(avgX - 195) < 1.5, `expected bilateral center x~195, got ${avgX}`);
+
+    // 6. Ceremonial Fjord Armada, Stag Constellation, and Solar Labyrinth render rich structured ensembles
+    const armada = buildIdeaSceneFrame('idea_fjord_armada', 1440, 900, archive, dir, false, 'all');
+    assert.ok(armada.length >= 28, `expected armada fleet + sky + shore adorants, got ${armada.length}`);
+
+    const stags = buildIdeaSceneFrame('idea_stag_constellation', 1440, 900, archive, dir, false, 'all');
+    assert.ok(stags.length >= 26, `expected stag migration + twin star rosettes, got ${stags.length}`);
+
+    const labyrinth = buildIdeaSceneFrame('idea_labyrinth_sanctuary', 1440, 900, archive, dir, false, 'all');
+    assert.ok(labyrinth.length >= 70, `expected concentric labyrinth rings + portals, got ${labyrinth.length}`);
+    assert.ok(Math.abs(labyrinth[0].x - 720) < 4 && Math.abs(labyrinth[0].y - 450) < 4);
   });
 
   it('guarantees zero drift when paused (!playing), zero envelope size pulsing, and strict activeCollection filtering', () => {

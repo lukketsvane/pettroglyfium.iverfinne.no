@@ -44,8 +44,50 @@ export const IOS_GESTURE_THRESHOLDS = {
   bottomCornerXMargin: 0.24,
 } as const;
 
-export function adjustSoundSeparation(value:number,deltaNormY:number):number {
-  return Math.max(0,Math.min(1,value+deltaNormY*2.6));
+export function adjustSoundSeparation(value: number, deltaNormY: number): number {
+  return Math.max(0, Math.min(1, value + deltaNormY * 2.6));
+}
+
+export interface ThreeFingerHorizontalState {
+  lineagePan: number;
+  reactivityScale: number;
+  stereoWidth: number;
+}
+
+export interface ThreeFingerVerticalState {
+  carvingScale: number;
+  sonicTilt: number;
+  masterVolume: number;
+}
+
+/**
+ * Maps a continuous 3-finger horizontal pan increment (`deltaNormX`, fraction of stage width)
+ * to simultaneous sculptural archive-lineage morphing, visual reactivity gain, and M/S stereo width.
+ */
+export function adjustThreeFingerHorizontal(
+  state: ThreeFingerHorizontalState,
+  deltaNormX: number
+): ThreeFingerHorizontalState {
+  if (!Number.isFinite(deltaNormX) || deltaNormX === 0) return state;
+  const lineagePan = Math.max(-16, Math.min(16, state.lineagePan + deltaNormX * 14));
+  const reactivityScale = Math.max(0.45, Math.min(2.4, state.reactivityScale + deltaNormX * 1.9));
+  const stereoWidth = Math.max(60, Math.min(165, state.stereoWidth + deltaNormX * 95));
+  return { lineagePan, reactivityScale, stereoWidth };
+}
+
+/**
+ * Maps a continuous 3-finger vertical pan increment (`deltaNormY`, positive = drag up)
+ * to simultaneous sculptural carving calibre/relief, harmonic tilt warmth, and master volume.
+ */
+export function adjustThreeFingerVertical(
+  state: ThreeFingerVerticalState,
+  deltaNormY: number
+): ThreeFingerVerticalState {
+  if (!Number.isFinite(deltaNormY) || deltaNormY === 0) return state;
+  const carvingScale = Math.max(0.68, Math.min(1.38, state.carvingScale + deltaNormY * 0.92));
+  const sonicTilt = Math.max(-1, Math.min(1, state.sonicTilt + deltaNormY * 2.1));
+  const masterVolume = Math.max(0.18, Math.min(1, state.masterVolume + deltaNormY * 1.15));
+  return { carvingScale, sonicTilt, masterVolume };
 }
 
 export function isBottomCornerPoint(
@@ -120,10 +162,10 @@ export interface MultiTouchGestureCallbacks {
  *  - 1-finger vertical drag -> continuous morphological continuum scrub across all gradual view steps
  *  - 2-finger horizontal pan -> continuous real-time audio timeline scrub
  *  - 2-finger vertical pan -> continuous separation of sonic structures
- *  - 2-finger tap -> re-seed glyphs & reset scale/reactivity
+ *  - 2-finger tap -> re-seed glyphs & reset sculptural axes
  *  - 2-finger long press -> toggle silent canvas+audio capture
- *  - 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain
- *  - 3-finger vertical pan -> continuous master audio volume
+ *  - 3-finger horizontal pan -> continuous archive carving lineage morph + M/S stereo width + reactivity
+ *  - 3-finger vertical pan -> continuous carving calibre/relief + harmonic warmth tilt + master volume
  *  - 3-finger tap -> toggle auto-choreography lock
  */
 export class IosStageGestureController {
@@ -143,7 +185,10 @@ export class IosStageGestureController {
   private prevMidX = 0;
   private prevMidY = 0;
   private startDist = 0;
-  private multiMode: 'none' | 'pan-h' | 'pan-v' = 'none';
+  private accum3Dx = 0;
+  private accum3Dy = 0;
+  private prevTouches = new Map<number, { x: number; y: number }>();
+  private multiMode: 'none' | 'pan-h' | 'pan-v' | 'pan-xy' = 'none';
 
   // Double-tap disambiguation
   private pendingSingleTapTimer: number | null = null;
@@ -172,12 +217,47 @@ export class IosStageGestureController {
     }
   }
 
+  private snapshotTouchMap(touches: TouchPointSample[]): void {
+    this.prevTouches.clear();
+    for (let i = 0; i < touches.length; i++) {
+      const t = touches[i];
+      this.prevTouches.set(t.id, { x: t.x, y: t.y });
+    }
+  }
+
+  private computeMatchedStepDelta(touches: TouchPointSample[], fallbackMid: { x: number; y: number }): {
+    stepDx: number;
+    stepDy: number;
+  } {
+    let sumDx = 0;
+    let sumDy = 0;
+    let matched = 0;
+    for (let i = 0; i < touches.length; i++) {
+      const t = touches[i];
+      const prev = this.prevTouches.get(t.id);
+      if (prev) {
+        sumDx += t.x - prev.x;
+        sumDy += t.y - prev.y;
+        matched++;
+      }
+    }
+    this.snapshotTouchMap(touches);
+    if (matched > 0) {
+      return { stepDx: sumDx / matched, stepDy: sumDy / matched };
+    }
+    return {
+      stepDx: fallbackMid.x - this.prevMidX,
+      stepDy: fallbackMid.y - this.prevMidY,
+    };
+  }
+
   public handleTouchStart(touches: TouchPointSample[], nowMs = performance.now()): void {
     this.callbacks.onAudioUnlock?.();
     const count = touches.length;
     if (count === 0) return;
 
-    if (count >= 3 && this.maxTouchCount === 2 && this.multiMode === 'pan-h') {
+    const prevPeak = this.maxTouchCount;
+    if (count >= 3 && prevPeak === 2 && this.multiMode === 'pan-h') {
       this.callbacks.onAction({ type: 'pan2-horizontal-end' });
     }
     if (count > this.maxTouchCount) {
@@ -194,6 +274,7 @@ export class IosStageGestureController {
       this.oneFingerScrub = false;
       this.longPressFired = false;
       this.multiMode = 'none';
+      this.snapshotTouchMap(touches);
       this.clearLongPress();
     } else if (count === 2 && this.maxTouchCount <= 2) {
       this.clearPendingSingleTap();
@@ -212,6 +293,7 @@ export class IosStageGestureController {
         touches[1].x - touches[0].x,
         touches[1].y - touches[0].y
       );
+      this.snapshotTouchMap(touches);
 
       this.longPressTimer = window.setTimeout(() => {
         if (!this.moved && this.maxTouchCount === 2) {
@@ -222,16 +304,22 @@ export class IosStageGestureController {
     } else if (count >= 3) {
       this.clearPendingSingleTap();
       this.clearLongPress();
-      this.startTimeMs = nowMs;
-      this.moved = false;
-      this.oneFingerScrub = false;
-      this.longPressFired = false;
-      this.multiMode = 'none';
       const mid = computeCentroid(touches);
+      if (prevPeak < 3) {
+        // Fresh escalation to 3-finger control surface
+        this.startTimeMs = nowMs;
+        this.moved = false;
+        this.oneFingerScrub = false;
+        this.longPressFired = false;
+        this.multiMode = 'none';
+        this.accum3Dx = 0;
+        this.accum3Dy = 0;
+        this.startX = mid.x;
+        this.startY = mid.y;
+      }
       this.prevMidX = mid.x;
       this.prevMidY = mid.y;
-      this.startX = mid.x;
-      this.startY = mid.y;
+      this.snapshotTouchMap(touches);
     }
   }
 
@@ -253,6 +341,7 @@ export class IosStageGestureController {
 
       this.lastX = nextX;
       this.lastY = nextY;
+      this.snapshotTouchMap(touches);
 
       if (!this.oneFingerScrub) {
         if (
@@ -330,19 +419,21 @@ export class IosStageGestureController {
 
       this.prevMidX = mid.x;
       this.prevMidY = mid.y;
+      this.snapshotTouchMap(touches);
       return;
     }
 
-    if (count >= 3) {
+    // 3-finger horizontal & vertical pan controls (remains smooth even if 1 of 3 fingers grazes off screen edge)
+    if (count >= 3 || (this.maxTouchCount >= 3 && count >= 2)) {
       const mid = computeCentroid(touches);
-      const totalDx = mid.x - this.startX;
-      const totalDy = mid.y - this.startY;
-      const stepDx = mid.x - this.prevMidX;
-      const stepDy = mid.y - this.prevMidY;
+      const { stepDx, stepDy } = this.computeMatchedStepDelta(touches, mid);
+      this.accum3Dx += stepDx;
+      this.accum3Dy += stepDy;
+      const wasUnlocked = this.multiMode === 'none';
 
       if (this.multiMode === 'none') {
-        const absTotalX = Math.abs(totalDx);
-        const absTotalY = Math.abs(totalDy);
+        const absTotalX = Math.abs(this.accum3Dx);
+        const absTotalY = Math.abs(this.accum3Dy);
         if (
           absTotalX >= IOS_GESTURE_THRESHOLDS.multiPanStartPx &&
           absTotalX >= absTotalY * IOS_GESTURE_THRESHOLDS.panAxisRatio
@@ -353,20 +444,29 @@ export class IosStageGestureController {
           absTotalY >= absTotalX * IOS_GESTURE_THRESHOLDS.panAxisRatio
         ) {
           this.multiMode = 'pan-v';
+        } else if (
+          Math.hypot(this.accum3Dx, this.accum3Dy) >= IOS_GESTURE_THRESHOLDS.multiPanStartPx * 1.45
+        ) {
+          // Deliberate ~45-degree 3-finger diagonal drag drives both horizontal & vertical controls smoothly
+          this.multiMode = 'pan-xy';
         }
       }
 
-      if (this.multiMode === 'pan-h') {
+      if (this.multiMode === 'pan-h' || this.multiMode === 'pan-xy') {
         this.moved = true;
-        const deltaNormX = stepDx / width;
-        if (Math.abs(deltaNormX) > 0.001) {
+        const rawDx = wasUnlocked ? this.accum3Dx : stepDx;
+        const deltaNormX = rawDx / width;
+        if (deltaNormX !== 0) {
           this.callbacks.onAction({ type: 'pan3-horizontal', deltaNormX });
         }
-      } else if (this.multiMode === 'pan-v') {
+      }
+
+      if (this.multiMode === 'pan-v' || this.multiMode === 'pan-xy') {
         this.moved = true;
-        // Dragging up gives positive deltaNormY -> louder master volume
-        const deltaNormY = -stepDy / height;
-        if (Math.abs(deltaNormY) > 0.001) {
+        // Dragging up gives positive deltaNormY -> bolder carving relief + warmer harmonic bloom & gain
+        const rawDy = wasUnlocked ? this.accum3Dy : stepDy;
+        const deltaNormY = -rawDy / height;
+        if (deltaNormY !== 0) {
           this.callbacks.onAction({ type: 'pan3-vertical', deltaNormY });
         }
       }
@@ -385,10 +485,12 @@ export class IosStageGestureController {
       this.multiMode = 'none';
     }
     if (remainingCount > 0) {
+      // Keep prevTouches intact so remaining fingers match by touch.id on the next move frame with zero centroid jump
       return;
     }
 
     this.clearLongPress();
+    this.prevTouches.clear();
     const durationMs = nowMs - this.startTimeMs;
     const peakFingers = this.maxTouchCount;
     const wasLongPress = this.longPressFired;
@@ -404,6 +506,8 @@ export class IosStageGestureController {
     this.moved = false;
     this.oneFingerScrub = false;
     this.longPressFired = false;
+    this.accum3Dx = 0;
+    this.accum3Dy = 0;
     this.multiMode = 'none';
 
     if (wasLongPress) return;
@@ -477,5 +581,6 @@ export class IosStageGestureController {
   public dispose(): void {
     this.clearLongPress();
     this.clearPendingSingleTap();
+    this.prevTouches.clear();
   }
 }
