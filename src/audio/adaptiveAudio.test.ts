@@ -100,7 +100,8 @@ function addSubKick(
 test('Confluence is the default on-load track with its scored music video', () => {
   assert.equal(PRELOADED_TRACKS[0].id, 'confluence');
   assert.equal(SUITE_TRACK.id, 'confluence');
-  assert.equal(SUITE_TRACK.audioUrl, '/assets/aistudio/Confluence_v6.mp3');
+  assert.equal(SUITE_TRACK.audioUrl, '/assets/aistudio/Confluence_v6_506fba8c.mp3');
+  assert.equal(SUITE_TRACK.fallbackAudioUrl, '/assets/aistudio/Confluence_v6.mp3');
   assert.equal(SUITE_TRACK.defaultComposition, 'nn_monolith');
   assert.equal(SUITE_TRACK.defaultLook, 'void');
   assert.ok(SUITE_TRACK.durationSec > 545 && SUITE_TRACK.durationSec < 555);

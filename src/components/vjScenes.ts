@@ -212,12 +212,12 @@ export function uprightRotation(rotation: number): number {
   return Math.max(-MAX_TILT, Math.min(MAX_TILT, a));
 }
 
-export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, y: number, size: number, rotation: number, flip: boolean, shade: number) {
+export function drawGlyph(ctx: CanvasRenderingContext2D, glyph: BuiltGlyph, x: number, y: number, size: number, rotation: number, flip: boolean, shade: number, freeRot = false) {
   const bounds=getGlyphBounds(glyph);
   if(!bounds)return;
   ctx.save();
   ctx.translate(x,y);
-  ctx.rotate(uprightRotation(rotation));
+  ctx.rotate(freeRot ? rotation : uprightRotation(rotation));
   const k = size/bounds[2];
   ctx.scale(flip ? -k : k,k);
   ctx.translate(-bounds[0],-bounds[1]);

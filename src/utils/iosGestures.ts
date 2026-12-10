@@ -9,7 +9,6 @@ export type IosGestureAction =
   | { type: 'prev-composition' }
   | { type: 'reseed-glyphs' }
   | { type: 'toggle-record' }
-  | { type: 'pinch-zoom'; scaleFactor: number }
   | { type: 'pan2-horizontal'; deltaNormX: number }
   | { type: 'pan2-horizontal-end' }
   | { type: 'pan2-vertical'; deltaNormY: number }
@@ -139,12 +138,11 @@ export class IosStageGestureController {
   private longPressFired = false;
   private longPressTimer: number | null = null;
 
-  // Multi-finger pan & pinch state
-  private prevPinchDist = 0;
-  private startPinchDist = 0;
+  // Multi-finger pan state (pinch-zoom disabled; stage auto-fills viewport)
   private prevMidX = 0;
   private prevMidY = 0;
-  private multiMode: 'none' | 'pinch' | 'pan-h' | 'pan-v' = 'none';
+  private startDist = 0;
+  private multiMode: 'none' | 'pan-h' | 'pan-v' = 'none';
 
   // Double-tap disambiguation
   private pendingSingleTapTimer: number | null = null;
@@ -203,15 +201,14 @@ export class IosStageGestureController {
       this.longPressFired = false;
       this.multiMode = 'none';
       const mid = computeCentroid(touches);
-      this.prevPinchDist = Math.hypot(
-        touches[1].x - touches[0].x,
-        touches[1].y - touches[0].y
-      );
-      this.startPinchDist = this.prevPinchDist;
       this.prevMidX = mid.x;
       this.prevMidY = mid.y;
       this.startX = mid.x;
       this.startY = mid.y;
+      this.startDist = Math.hypot(
+        touches[1].x - touches[0].x,
+        touches[1].y - touches[0].y
+      );
 
       this.longPressTimer = window.setTimeout(() => {
         if (!this.moved && this.maxTouchCount === 2) {
@@ -264,22 +261,10 @@ export class IosStageGestureController {
       const stepDy = mid.y - this.prevMidY;
       const wasUnlocked = this.multiMode === 'none';
 
-      const ratio = this.prevPinchDist > 8 ? dist / this.prevPinchDist : 1;
-      const initialRatio = this.startPinchDist > 8 ? dist / this.startPinchDist : 1;
-
       if (this.multiMode === 'none') {
         const absTotalX = Math.abs(totalDx);
         const absTotalY = Math.abs(totalDy);
-        const totalDist = Math.hypot(totalDx, totalDy);
-
-        // Distinguish parallel 2-finger pan from deliberate pinch zoom
         if (
-          this.startPinchDist > 12 &&
-          Math.abs(initialRatio - 1) >= IOS_GESTURE_THRESHOLDS.pinchMinDeltaRatio &&
-          Math.abs(dist-this.startPinchDist) > Math.max(4,totalDist*1.5)
-        ) {
-          this.multiMode = 'pinch';
-        } else if (
           absTotalX >= IOS_GESTURE_THRESHOLDS.multiPanStartPx &&
           absTotalX >= absTotalY * IOS_GESTURE_THRESHOLDS.panAxisRatio
         ) {
@@ -289,17 +274,16 @@ export class IosStageGestureController {
           absTotalY >= absTotalX * IOS_GESTURE_THRESHOLDS.panAxisRatio
         ) {
           this.multiMode = 'pan-v';
+        } else if (
+          (dist > 0 && Math.hypot(stepDx, stepDy) > IOS_GESTURE_THRESHOLDS.tapMaxMovePx) ||
+          Math.abs(dist - this.startDist) > IOS_GESTURE_THRESHOLDS.tapMaxMovePx
+        ) {
+          this.moved = true;
+          this.clearLongPress();
         }
       }
 
-      if (this.multiMode === 'pinch') {
-        this.moved = true;
-        this.clearLongPress();
-        const scaleFactor=wasUnlocked?initialRatio:ratio;
-        if (Math.abs(scaleFactor-1) > 0.004) {
-          this.callbacks.onAction({ type: 'pinch-zoom', scaleFactor });
-        }
-      } else if (this.multiMode === 'pan-h') {
+      if (this.multiMode === 'pan-h') {
         this.moved = true;
         this.clearLongPress();
         const deltaNormX = (wasUnlocked ? totalDx : stepDx) / width;
@@ -316,7 +300,6 @@ export class IosStageGestureController {
         }
       }
 
-      this.prevPinchDist = dist;
       this.prevMidX = mid.x;
       this.prevMidY = mid.y;
       return;
@@ -392,7 +375,6 @@ export class IosStageGestureController {
     this.moved = false;
     this.longPressFired = false;
     this.multiMode = 'none';
-    this.prevPinchDist = 0;
 
     if (wasLongPress) return;
 

@@ -1,5 +1,6 @@
 {
   "name": "Pettroglyfium",
+  "description": "Full-bleed Nordic petroglyph music-video visualizer and real-time Web Audio mastering stage.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

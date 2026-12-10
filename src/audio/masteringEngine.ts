@@ -219,6 +219,8 @@ function buildMasteringGraph(
 export interface PlaylistEntry {
   name: string;
   url: string;
+  fallbackUrl?: string;
+  triedFallback?: boolean;
   isObjectUrl: boolean;
   durationSec?: number;
   trackId?: string;
@@ -432,6 +434,21 @@ export class MasteringAudioEngine {
       });
 
       audio.addEventListener('error', () => {
+        const activeEntry = this.playlist[this.playlistIndex];
+        if (activeEntry && activeEntry.fallbackUrl && !activeEntry.triedFallback) {
+          activeEntry.triedFallback = true;
+          activeEntry.url = activeEntry.fallbackUrl;
+          this.activeMediaUrl = activeEntry.url;
+          this.cancelScratch();
+          this.scratchDeck.load(activeEntry.url);
+          audio.src = encodeURI(activeEntry.url);
+          audio.load();
+          this.emitPlaylistChange();
+          if (this.isPlaying) {
+            audio.play().catch(() => {});
+          }
+          return;
+        }
         if (!this.isCustomPlaylist && this.fallbackIndex < this.fallbackMediaUrls.length) {
           const nextUrl = this.fallbackMediaUrls[this.fallbackIndex++];
           this.activeMediaUrl = nextUrl;
@@ -508,6 +525,8 @@ export class MasteringAudioEngine {
     this.playlist = tracks.map((t) => ({
       name: t.title,
       url: t.audioUrl,
+      fallbackUrl: t.fallbackAudioUrl,
+      triedFallback: false,
       isObjectUrl: false,
       durationSec: t.durationSec,
       trackId: t.id,

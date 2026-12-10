@@ -94,7 +94,7 @@ test('preloaded 8-track looping playlist starts with Confluence', () => {
   assert.deepEqual(
     PRELOADED_TRACKS.map((t) => t.audioUrl),
     [
-      '/assets/aistudio/Confluence_v6.mp3',
+      '/assets/aistudio/Confluence_v6_506fba8c.mp3',
       '/assets/aistudio/Mosseveien_Counterweight_5edfa584.mp3',
       '/assets/aistudio/Sprakmaskina_05_Kammerkonsert.mp3',
       '/assets/aistudio/Sprakmaskina_Fraktal_f0f07fdb.mp3',

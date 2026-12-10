@@ -158,7 +158,7 @@ test('two-finger scrubbing retains initial movement, reverses, and does not trig
   ctrl.dispose();
 });
 
-test('pinch remains independent of audio scrubbing', () => {
+test('symmetric pinch/spread emits zero zoom or accidental scrubbing actions', () => {
   const actions: IosGestureAction[] = [];
   const ctrl = new IosStageGestureController({
     onAction: a => actions.push(a),
@@ -167,8 +167,7 @@ test('pinch remains independent of audio scrubbing', () => {
   ctrl.handleTouchStart([{id:1,x:140,y:400},{id:2,x:220,y:400}],100);
   ctrl.handleTouchMove([{id:1,x:120,y:400},{id:2,x:240,y:400}]);
   ctrl.handleTouchEnd(0,220);
-  assert.ok(actions.length > 0);
-  assert.ok(actions.every(a => a.type === 'pinch-zoom'));
+  assert.equal(actions.length, 0);
   ctrl.dispose();
 });
 
@@ -205,15 +204,13 @@ test('vertical drag retains initial movement, tiny increments and direction desp
   ctrl.dispose();
 });
 
-test('gradual pinch retains cumulative finger distance and does not become vertical separation',()=>{
+test('gradual pinch/spread produces zero zoom and does not leak into vertical separation',()=>{
   const actions:IosGestureAction[]=[];
   const ctrl=new IosStageGestureController({onAction:a=>actions.push(a),getRect:()=>IPHONE_RECT});
   const points=(span:number)=>[{id:1,x:180-span/2,y:420},{id:2,x:180+span/2,y:420}];
   ctrl.handleTouchStart(points(80),100);
   for(const span of [82,84,86,90,100,120])ctrl.handleTouchMove(points(span));
   ctrl.handleTouchEnd(0,300);
-  assert.ok(actions.length>0&&actions.every(a=>a.type==='pinch-zoom'));
-  const factor=actions.filter(a=>a.type==='pinch-zoom').reduce((s,a)=>s*a.scaleFactor,1);
-  assert.ok(Math.abs(factor-1.5)<1e-9);
+  assert.equal(actions.length, 0);
   ctrl.dispose();
 });

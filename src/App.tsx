@@ -17,6 +17,7 @@ import {
 } from './audio/petroglyphLib';
 import { PetroglyphCanvas } from './components/PetroglyphCanvas';
 import { DEFAULT_SOUND_SEPARATION } from './components/soundEmbodiment';
+import { IDEA_SCENES } from './components/ideaScenes';
 import { VJ_SCENES } from './components/vjScenes';
 import { clamp } from './audio/dspMath';
 import {
@@ -30,7 +31,6 @@ import {
 const STAGE_PREFS_KEY = 'auralis_stage_prefs_v1';
 
 interface SavedStagePrefs {
-  gestureScale?: number;
   soundSeparation?: number;
   reactivityScale?: number;
   masterVolume?: number;
@@ -48,10 +48,6 @@ function loadSavedStagePrefs(): SavedStagePrefs {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as SavedStagePrefs;
     return {
-      gestureScale:
-        typeof parsed.gestureScale === 'number'
-          ? clamp(parsed.gestureScale, 0.9, 1.95)
-          : undefined,
       soundSeparation:
         typeof parsed.soundSeparation === 'number'
           ? clamp(parsed.soundSeparation, 0, 1)
@@ -77,6 +73,7 @@ function loadSavedStagePrefs(): SavedStagePrefs {
 
 /** Curated 100% archival Obsidian-Chalk compositions navigated seamlessly via vertical swipe or arrows */
 const SWIPE_COMPOSITIONS: PetroglyphSceneComposition[] = [
+  ...IDEA_SCENES.map(({ id }) => id),
   'adaptive_ensemble',
   'inspo_sanctuary_mural',
   'inspo_solar_river',
@@ -144,9 +141,6 @@ export default function App() {
   if (initialPrefsRef.current === null) {
     initialPrefsRef.current = loadSavedStagePrefs();
   }
-  const [gestureScale, setGestureScale] = useState<number>(
-    initialPrefsRef.current.gestureScale ?? 1.0
-  );
   const [soundSeparation,setSoundSeparation]=useState(initialPrefsRef.current.soundSeparation??DEFAULT_SOUND_SEPARATION);
   const [reactivityScale, setReactivityScale] = useState<number>(
     initialPrefsRef.current.reactivityScale ?? 1.15
@@ -220,7 +214,6 @@ export default function App() {
       window.localStorage.setItem(
         STAGE_PREFS_KEY,
         JSON.stringify({
-          gestureScale: Number(gestureScale.toFixed(3)),
           soundSeparation: Number(soundSeparation.toFixed(3)),
           reactivityScale: Number(reactivityScale.toFixed(3)),
           masterVolume: Number(masterVolume.toFixed(3)),
@@ -230,7 +223,7 @@ export default function App() {
     } catch {
       // Ignore storage quota / private mode restrictions
     }
-  }, [gestureScale, soundSeparation, reactivityScale, masterVolume, activeCollection]);
+  }, [soundSeparation, reactivityScale, masterVolume, activeCollection]);
 
   // Prevent native iOS Safari gesturestart/gesturechange pinch hijack over the full-bleed stage
   useEffect(() => {
@@ -494,9 +487,6 @@ export default function App() {
         case 'pan2-vertical':
           setSoundSeparation(s=>adjustSoundSeparation(s,action.deltaNormY));
           break;
-        case 'pinch-zoom':
-          setGestureScale((s) => clamp(s * action.scaleFactor, 0.9, 1.95));
-          break;
         case 'pan3-horizontal':
           // 3-finger horizontal pan -> continuous rhythm & instrument visual reactivity gain
           setReactivityScale((r) => clamp(r + action.deltaNormX * 2.2, 0.4, 2.4));
@@ -526,7 +516,6 @@ export default function App() {
           break;
         case 'reseed-glyphs':
           setGestureSeedBump((n) => n + 1);
-          setGestureScale(1.0);
           setSoundSeparation(DEFAULT_SOUND_SEPARATION);
           setReactivityScale(1.15);
           break;
@@ -689,7 +678,6 @@ export default function App() {
         setLookOverride(null);
         setComposition('auto');
         setActiveCollection('all');
-        setGestureScale(1.0);
         setSoundSeparation(DEFAULT_SOUND_SEPARATION);
         setReactivityScale(1.15);
       } else if (e.key === 'c' || e.key === 'C') {
@@ -797,7 +785,6 @@ export default function App() {
       data-active-composition={renderedComp}
       data-active-collection={activeCollection}
       data-composition-mode={composition}
-      data-gesture-zoom={gestureScale.toFixed(2)}
       data-sound-separation={soundSeparation.toFixed(2)}
       data-reactivity-scale={reactivityScale.toFixed(2)}
       data-master-volume={masterVolume.toFixed(2)}
@@ -831,7 +818,6 @@ export default function App() {
         bypassed={false}
         isPlaying={isPlaying}
         isRecording={isRecording}
-        gestureScale={gestureScale}
         soundSeparation={soundSeparation}
         reactivityScale={reactivityScale}
         gestureSeedBump={gestureSeedBump}

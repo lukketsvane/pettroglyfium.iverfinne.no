@@ -1,5 +1,5 @@
 import type { ArchiveCollectionId } from '../audio/petroglyphLib';
-import type { PetroglyphSceneComposition } from '../types/mastering';
+import type { PetroglyphLookId, PetroglyphSceneComposition } from '../types/mastering';
 
 export const CONFLUENCE_TRACK_ID = 'confluence';
 export const CONFLUENCE_DURATION = 550.53;
@@ -46,7 +46,7 @@ export interface ConfluenceCue {
   composition: PetroglyphSceneComposition;
   collection: ArchiveCollectionId;
   blackout?: boolean;
-  look?: 'void' | 'paper';
+  look?: PetroglyphLookId;
   split?: ConfluenceSplit;
   camera?: ConfluenceCamera;
   zoom?: number;
@@ -109,13 +109,13 @@ const twin = (collection: ArchiveCollectionId, extra: Omit<ConfluenceSplit, 'col
 });
 
 export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
-  cue(0, 'I · Kjelde', 'nn_monolith', 'entire_corpus_highlight', { split: twin('world', { solo: 'left' }), camera: 'push', zoom: 1.1, span: 0.25, energy: 0.6, iris: 3.9 }),
+  cue(0, 'I · Kjelde', 'inspo_hollow_rosette', 'entire_corpus_highlight', { split: twin('world', { solo: 'left' }), camera: 'push', zoom: 1.1, span: 0.25, energy: 0.6, iris: 3.9 }),
   dark(12.31, 'I · Stille', { fade: 1.8 }),
-  cue(18.62, 'I · Andre kjelde', 'nn_monolith', 'entire_corpus_highlight', { split: twin('world', { solo: 'right' }), camera: 'pull', zoom: 1.15, span: 0.3, energy: 0.65 }),
+  cue(18.62, 'I · Andre kjelde', 'inspo_sanctuary_mural', 'entire_corpus_highlight', { split: twin('world', { solo: 'right' }), camera: 'pull', zoom: 1.15, span: 0.3, energy: 0.65 }),
   dark(24.8, 'I · Stille', { fade: 0.6 }),
-  cue(30.86, 'I · Glimt', 'nn_echo_trail', 'ships', { split: twin('world'), camera: 'drift', zoom: 1.35, energy: 0.5, fade: 4.6, echo: 0.35 }),
+  cue(30.86, 'I · Glimt', 'view_bloom', 'ships', { split: twin('world'), camera: 'drift', zoom: 1.25, energy: 0.55, fade: 4.6, echo: 0.3 }),
 
-  cue(35.53, 'II · Første straum', 'nn_echo_trail', 'ships', { split: twin('world'), camera: 'converge', energy: 0.85, hit: 0.06, dissolve: 1 }),
+  cue(35.53, 'II · Første straum', 'nn_twin_vortex', 'ships', { split: twin('world'), camera: 'converge', energy: 0.85, hit: 0.06, dissolve: 1 }),
   cue(44.95, 'II · To elvar', 'inspo_solar_river', 'ships', { split: twin('world'), camera: 'rise', energy: 0.9, depth: 0.7, dissolve: 0.8 }),
   cue(53.2, 'II · Fossar', 'view_rain', 'ships', { split: twin('world'), camera: 'hold', energy: 0.95, dissolve: 0.8 }),
   cue(61.21, 'II · Straumdrag', 'outline_river', 'humans', { split: twin('world', { merge: true }), camera: 'push', span: 0.2, energy: 1.05, dissolve: 0.6 }),
@@ -124,48 +124,48 @@ export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
   cue(67.43, 'III · Samløp', 'vj_mirror', 'all', { camera: 'pull', span: 0.35, energy: 1.1, hit: 0.18, flash: 0.4, spin: 0.05 }),
   cue(73.4, 'III · Krusning', 'view_ripple', 'all', { camera: 'push', span: 0.2, energy: 1.1, spin: 0.08 }),
   cue(77.46, 'III · Tunnel', 'tunnel_mandala', 'ships', { camera: 'push', span: 0.25, energy: 1.1, spin: 0.25, jump: [1, 1.25], jumpEvery: 4 }),
-  cue(81.71, 'III · Skjold', 'cross_rosette', 'humans', { camera: 'hold', energy: 1 }),
-  cue(83.82, 'III · Stilla', 'nn_monolith', 'ships', { camera: 'dive', zoom: 1.3, span: 0.75, energy: 0.7 }),
+  cue(81.71, 'III · Skjold', 'idea_hub_triskelion', 'humans', { camera: 'hold', energy: 1, dissolve: 0.5 }),
+  cue(83.82, 'III · Stilla', 'idea_shaman_story', 'ships', { camera: 'dive', zoom: 1.0, span: 0.65, energy: 0.7 }),
 
   cue(86.01, 'IV · Hovudstraumen', 'fractal_spiral', 'all', { camera: 'pull', span: 0.3, energy: 1.2, hit: 0.2, flash: 0.45, spin: 0.12 }),
   cue(94.2, 'IV · Rutenett', 'view_grid', 'world', { camera: 'hold', energy: 1.2, jump: [1, 1.35], jumpEvery: 4 }),
-  cue(102.24, 'IV · Vev', 'tapestry', 'world', { camera: 'rise', zoom: 1.05, energy: 1.2 }),
+  cue(102.24, 'IV · Vev', 'idea_diagonal_wave', 'world', { camera: 'rise', zoom: 1.0, energy: 1.2, dissolve: 0.7 }),
   cue(110.39, 'IV · Flokk', 'view_herd', 'animals', { camera: 'hold', energy: 1.25, jump: [1, 1.2], jumpEvery: 4 }),
   cue(118.58, 'IV · Frise', 'view_frieze', 'ships', { camera: 'push', span: 0.12, energy: 1.25 }),
-  cue(126.48, 'IV · Klode', 'view_globe', 'world', { camera: 'push', span: 0.15, energy: 1.25 }),
+  cue(126.48, 'IV · Klode', 'view_globe', 'world', { camera: 'push', span: 0.15, energy: 1.25, dissolve: 0.6 }),
   cue(134.33, 'IV · Tunnel', 'tunnel_mandala', 'all', { camera: 'push', span: 0.35, energy: 1.35, hit: 0.1, flash: 0.15, spin: 0.3, echo: 0.4 }),
-  cue(142.45, 'IV · Kvervel', 'vj_hex_weave', 'all', { camera: 'drift', zoom: 1.2, energy: 1.35, jump: [1, 1.5] }),
-  cue(150.33, 'IV · Kvartett', 'quartet', 'animals', { camera: 'push', span: 0.2, energy: 1.35 }),
+  cue(142.45, 'IV · Kvervel', 'idea_checker_quilt', 'all', { camera: 'drift', zoom: 1.02, energy: 1.35, jump: [1, 1.2] }),
+  cue(150.33, 'IV · Slektsky', 'idea_nebula_plume', 'animals', { camera: 'push', span: 0.15, energy: 1.35, dissolve: 0.6 }),
   cue(154.34, 'IV · Skjold', 'cross_rosette', 'humans', { camera: 'hold', zoom: 1.05, energy: 1.4, hit: 0.08, jump: [1, 1.25, 1.5] }),
   cue(158.57, 'IV · Fall', 'vj_mirror', 'ships', { camera: 'dive', span: 0.6, energy: 1.4, strobe: true }),
   dark(160.06, 'IV · Brot'),
   cue(161.98, 'IV · Attkome', 'view_warp', 'entire_corpus_highlight', { camera: 'hold', energy: 1.3, hit: 0.18, flash: 0.5 }),
   cue(166.35, 'IV · Fase', 'vj_phase_field', 'all', { camera: 'drift', zoom: 1.2, energy: 1.3, jump: [1, 1.4], jumpEvery: 4 }),
-  cue(174.75, 'IV · Kaleidoskop', 'kaleidoscope', 'world', { camera: 'push', span: 0.25, energy: 1.3, spin: 0.1 }),
+  cue(174.75, 'IV · Kaleidoskop', 'nn_sacred_clusters', 'world', { camera: 'push', span: 0.25, energy: 1.3, spin: 0.1, dissolve: 0.6 }),
   cue(182.79, 'IV · Oppstiging', 'view_helix', 'humans', { camera: 'rise', energy: 1.25 }),
-  cue(188.78, 'IV · Søyle', 'view_column', 'world', { camera: 'hold', energy: 0.95, dissolve: 0.6 }),
+  cue(188.78, 'IV · Stjernekart', 'inspo_geodesic_map', 'world', { camera: 'hold', energy: 0.95, dissolve: 0.7 }),
   dark(195.51, 'IV · Pust'),
   cue(196.05, 'IV · Krasj', 'radial_ring', 'symbols', { camera: 'pull', span: 0.5, energy: 0.9, hit: 0.22, flash: 0.75, spin: 0.2 }),
 
   cue(199.55, 'V · Delta', 'inspo_lineage_spire', 'humans', { look: paper, camera: 'rise', zoom: 1.05, energy: 0.85, iris: 1.5 }),
   cue(214.9, 'V · Skrift', 'view_script', 'symbols', { look: paper, camera: 'hold', energy: 0.7, dissolve: 0.8 }),
-  cue(223.1, 'V · Flokk', 'lattice', 'world', { look: paper, camera: 'push', span: 0.2, energy: 0.7, dissolve: 0.8 }),
+  cue(223.1, 'V · Kart', 'idea_three_registers', 'world', { look: paper, camera: 'push', span: 0.1, energy: 0.7, dissolve: 0.9 }),
   cue(231.34, 'V · Oppslag', 'nn_contact_sheet', 'humans', { look: paper, split: twin('world'), camera: 'hold', energy: 0.75, dissolve: 0.8 }),
-  cue(239.51, 'V · Mønster', 'view_wallpaper', 'symbols', { look: paper, camera: 'drift', energy: 0.75, dissolve: 0.8 }),
-  cue(247.48, 'V · Veggmåleri', 'view_mosaic', 'all', { look: paper, camera: 'drift', energy: 0.8, dissolve: 0.8 }),
-  cue(255.54, 'V · Tre', 'triskelion', 'world', { look: paper, camera: 'hold', zoom: 1.1, energy: 0.75, spin: 0.15, dissolve: 0.8 }),
+  cue(239.51, 'V · Mønster', 'idea_checker_quilt', 'symbols', { look: paper, camera: 'drift', energy: 0.75, dissolve: 0.8 }),
+  cue(247.48, 'V · Veggmåleri', 'idea_heraldic_totem', 'all', { look: paper, camera: 'drift', energy: 0.8, dissolve: 0.9 }),
+  cue(255.54, 'V · Tre', 'inspo_phylogeny_cloud', 'world', { look: paper, camera: 'hold', zoom: 1.06, energy: 0.75, spin: 0.05, dissolve: 0.9 }),
   cue(263.94, 'V · Blom', 'view_bloom', 'world', { look: paper, camera: 'hold', zoom: 1.05, energy: 0.8, dissolve: 0.8 }),
-  cue(272.21, 'V · Kaleidoskop', 'nn_kaleidoscope', 'symbols', { look: paper, camera: 'push', span: 0.25, energy: 0.8, spin: 0.1, dissolve: 0.8 }),
+  cue(272.21, 'V · Rosett', 'inspo_hollow_rosette', 'symbols', { look: paper, camera: 'push', span: 0.22, energy: 0.8, spin: 0.08, dissolve: 0.8 }),
   cue(280.75, 'V · Venting', 'nn_monolith', 'symbols', { look: paper, camera: 'dive', zoom: 1.2, span: 0.9, energy: 0.7, dissolve: 1 }),
 
   cue(285.35, 'VI · Stigande vatn', 'view_sea', 'ships', { camera: 'rise', energy: 0.9, hit: 0.12, flash: 0.3 }),
-  cue(297.01, 'VI · Stim', 'view_school', 'animals', { camera: 'drift', energy: 0.95 }),
-  cue(304.88, 'VI · To elvar', 'outline_river', 'humans', { split: twin('world'), camera: 'rise', energy: 1, depth: 0.7 }),
-  cue(312.75, 'VI · Bane', 'view_atom', 'all', { camera: 'pull', span: 0.15, energy: 1 }),
+  cue(297.01, 'VI · Stim', 'view_school', 'animals', { look: 'water', camera: 'drift', energy: 0.95, dissolve: 1.1 }),
+  cue(304.88, 'VI · To elvar', 'outline_river', 'humans', { look: 'water', split: twin('world'), camera: 'rise', energy: 1, depth: 0.7, dissolve: 0.8 }),
+  cue(312.75, 'VI · Bane', 'view_atom', 'all', { camera: 'pull', span: 0.15, energy: 1, dissolve: 1.0 }),
   cue(320.62, 'VI · Interferens', 'view_pendulum', 'world', { camera: 'hold', energy: 1 }),
   cue(328.56, 'VI · Varde', 'view_cairn', 'humans', { camera: 'hold', energy: 1.05 }),
   cue(336.76, 'VI · Prosesjon', 'vj_spiral', 'ships', { split: twin('world'), camera: 'converge', energy: 1.05 }),
-  cue(345.02, 'VI · Trefot', 'vj_triskelion', 'humans', { camera: 'drift', zoom: 1.05, energy: 1.1, spin: 0.12 }),
+  cue(345.02, 'VI · Trefot', 'idea_ship_medallion', 'humans', { camera: 'drift', zoom: 1.0, energy: 1.1, spin: 0.08 }),
   cue(353.06, 'VI · Frise', 'view_frieze', 'world', { camera: 'hold', energy: 1.1 }),
   cue(361.19, 'VI · Ringar', 'view_rings', 'animals', { camera: 'pull', span: 0.2, energy: 1.15 }),
   cue(369.45, 'VI · Mosaikk', 'view_mosaic', 'all', { camera: 'drift', energy: 1.2, jump: [1, 1.3] }),
@@ -183,33 +183,33 @@ export const CONFLUENCE_CUES: readonly ConfluenceCue[] = [
   cue(429.82, 'VI · Fase', 'vj_phase_field', 'all', { camera: 'hold', zoom: 1.15, energy: 1.4, montage: ['vj_phase_field', 'view_pendulum', 'vj_hex_weave', 'view_grid'], montageEvery: 2 }),
   cue(433.87, 'VI · Blink', 'vj_mirror', 'ships', { camera: 'push', span: 0.2, energy: 1.4, strobe: true }),
 
-  cue(434.98, 'VII · Tvillingar', 'nn_cross_corpus', 'cross_corpus_matches', { camera: 'hold', energy: 1 }),
-  cue(438.07, 'VII · Spegel', 'vertical_twin', 'cross_corpus_matches', { split: twin('cross_corpus_matches', { mirror: true }), camera: 'hold', energy: 1.05 }),
-  cue(442.01, 'VII · Par', 'nn_monolith', 'cross_corpus_matches', { split: twin('cross_corpus_matches', { mirror: true }), camera: 'push', span: 0.3, energy: 1.05 }),
-  cue(446.1, 'VII · Møte', 'nn_echo_trail', 'cross_corpus_matches', { split: twin('cross_corpus_matches', { mirror: true, merge: true }), camera: 'push', span: 0.25, energy: 1.15 }),
+  cue(434.98, 'VII · Tvillingar', 'nn_cross_corpus', 'cross_corpus_matches', { look: 'plum', camera: 'hold', energy: 1, dissolve: 0.9 }),
+  cue(438.07, 'VII · Spegel', 'vertical_twin', 'cross_corpus_matches', { look: 'plum', split: twin('cross_corpus_matches', { mirror: true }), camera: 'hold', energy: 1.05, dissolve: 0.7 }),
+  cue(442.01, 'VII · Par', 'inspo_hollow_rosette', 'cross_corpus_matches', { look: 'ochre', split: twin('cross_corpus_matches', { mirror: true }), camera: 'push', span: 0.3, energy: 1.05, dissolve: 0.9 }),
+  cue(446.1, 'VII · Møte', 'inspo_sanctuary_mural', 'cross_corpus_matches', { look: 'ochre', split: twin('cross_corpus_matches', { mirror: true, merge: true }), camera: 'push', span: 0.25, energy: 1.15, dissolve: 0.8 }),
 
-  cue(450.17, 'VIII · Samløpet', 'inspo_sanctuary_mural', 'all', { camera: 'pull', span: 0.35, energy: 1.45, hit: 0.2, flash: 0.5 }),
-  cue(454.16, 'VIII · Spegling', 'vj_mirror', 'ships', { camera: 'push', span: 0.15, energy: 1.45, spin: 0.06, jump: [1, 1.35] }),
-  cue(458.25, 'VIII · Spiral', 'view_helix', 'all', { camera: 'push', span: 0.2, energy: 1.45, spin: 0.1 }),
-  cue(462.31, 'VIII · Klode', 'view_globe', 'animals', { camera: 'hold', energy: 1.45, jump: [1, 1.2, 1.4] }),
+  cue(450.17, 'VIII · Samløpet', 'idea_heraldic_totem', 'all', { look: 'ember', camera: 'pull', span: 0.2, energy: 1.45, hit: 0.2, flash: 0.5, dissolve: 0.5 }),
+  cue(454.16, 'VIII · Spegling', 'vj_mirror', 'ships', { look: 'ember', camera: 'push', span: 0.15, energy: 1.45, spin: 0.06, jump: [1, 1.35] }),
+  cue(458.25, 'VIII · Spiral', 'idea_ship_medallion', 'all', { look: 'ember', camera: 'push', span: 0.12, energy: 1.45, spin: 0.08, dissolve: 0.6 }),
+  cue(462.31, 'VIII · Klode', 'view_globe', 'animals', { look: 'ember', camera: 'hold', energy: 1.45, jump: [1, 1.2, 1.4] }),
   cue(466.42, 'VIII · Topp', 'tunnel_mandala', 'entire_corpus_highlight', { look: paper, camera: 'push', span: 0.3, energy: 1.5, hit: 0.14, flash: 0.35, spin: 0.3 }),
-  cue(470.41, 'VIII · Djupfart', 'view_warp', 'all', { camera: 'hold', energy: 1.5 }),
+  cue(470.41, 'VIII · Djupfart', 'view_warp', 'all', { camera: 'hold', energy: 1.5, dissolve: 0.5 }),
   cue(474.57, 'VIII · Sol', 'mirror', 'world', { camera: 'pull', span: 0.2, energy: 1.5, spin: 0.08 }),
-  cue(478.63, 'VIII · Montasje', 'vj_hex_weave', 'all', { camera: 'hold', zoom: 1.1, energy: 1.5, montage: ['vj_hex_weave', 'vj_mirror', 'view_rings', 'view_globe', 'kaleidoscope', 'view_ripple', 'view_grid', 'view_bloom', 'view_mosaic', 'view_burst', 'chorus_clash'], montageEvery: 1 }),
+  cue(478.63, 'VIII · Montasje', 'vj_hex_weave', 'all', { camera: 'hold', zoom: 1.02, energy: 1.5, montage: ['vj_hex_weave', 'vj_mirror', 'idea_ship_medallion', 'idea_diagonal_wave', 'idea_hub_triskelion', 'idea_checker_quilt', 'view_rings', 'view_globe', 'view_bloom', 'view_burst', 'chorus_clash'], montageEvery: 1 }),
   cue(482.74, 'VIII · Blink', 'vj_mirror', 'all', { camera: 'push', span: 0.2, energy: 1.5, strobe: true }),
   cue(484.83, 'VIII · Lyft', 'view_carousel', 'humans', { camera: 'hold', energy: 1.35 }),
   cue(490.82, 'VIII · Bane', 'vj_orbit', 'all', { camera: 'pull', span: 0.25, energy: 1.4, spin: 0.25, echo: 0.4 }),
-  cue(494.84, 'VIII · Siste flaum', 'inspo_vortex_plume', 'all', { camera: 'push', span: 0.3, energy: 1.45, hit: 0.08, spin: 0.45, echo: 0.5 }),
+  cue(494.84, 'VIII · Siste flaum', 'idea_funnel_vortex', 'all', { camera: 'push', span: 0.18, energy: 1.45, hit: 0.08, echo: 0.4 }),
 
-  cue(498.86, 'Koda · Utløp', 'view_frieze', 'ships', { split: twin('world'), camera: 'sink', energy: 1, echo: 0.3 }),
+  cue(498.86, 'Koda · Utløp', 'view_frieze', 'ships', { split: twin('world'), camera: 'sink', energy: 1, echo: 0.3, dissolve: 0.9 }),
   cue(507.8, 'Koda · Fossar', 'view_rain', 'ships', { split: twin('world'), camera: 'hold', energy: 0.8, echo: 0.4, dissolve: 1 }),
-  cue(516.55, 'Koda · Figur', 'hero', 'world', { camera: 'hold', zoom: 1.1, energy: 0.65, hit: 0.06, dissolve: 1.2 }),
+  cue(516.55, 'Koda · Figur', 'idea_shaman_story', 'world', { look: 'ochre', camera: 'hold', zoom: 1.0, energy: 0.65, hit: 0.06, dissolve: 1.2 }),
   dark(520.82, 'Koda · Stille', { fade: 1 }),
   cue(522.43, 'Koda · Teikn', 'view_script', 'symbols', { camera: 'push', zoom: 1.05, span: 0.1, energy: 0.5, fade: 1.6 }),
-  cue(524.84, 'Koda · Siste ferd', 'view_sea', 'ships', { camera: 'hold', energy: 0.7, echo: 0.3, dissolve: 1.2 }),
+  cue(524.84, 'Koda · Siste ferd', 'view_sea', 'ships', { look: 'water', camera: 'hold', energy: 0.7, echo: 0.3, dissolve: 1.2 }),
   dark(534.55, 'Koda · Stille', { iris: 3.6 }),
-  cue(536.03, 'Koda · Ekko', 'nn_monolith', 'ships', { split: twin('world', { solo: 'left' }), camera: 'hold', zoom: 1.2, energy: 0.55, hit: 0.05 }),
-  cue(540.58, 'Koda · Kjelde', 'nn_monolith', 'ships', { split: twin('world', { solo: 'right' }), camera: 'pull', zoom: 1.1, span: 0.3, energy: 0.5 }),
+  cue(536.03, 'Koda · Ekko', 'inspo_hollow_rosette', 'ships', { split: twin('world', { solo: 'left' }), camera: 'hold', zoom: 1.15, energy: 0.55, hit: 0.05 }),
+  cue(540.58, 'Koda · Kjelde', 'inspo_sanctuary_mural', 'ships', { split: twin('world', { solo: 'right' }), camera: 'pull', zoom: 1.1, span: 0.3, energy: 0.5 }),
   dark(547.41, 'Koda · Mørke', { iris: 5 }),
 ];
 

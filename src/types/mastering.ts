@@ -1,4 +1,5 @@
 import type { VjSceneId } from '../components/vjScenes';
+import type { IdeaSceneId } from '../components/ideaScenes';
 import type { SoundStructure } from '../audio/audioStructure';
 
 export type PetroglyphLookId =
@@ -21,6 +22,7 @@ export type MusicalRegime =
 
 export type PetroglyphSceneComposition =
   | 'adaptive_ensemble'
+  | IdeaSceneId
   | 'inspo_sanctuary_mural'
   | 'inspo_solar_river'
   | 'inspo_vortex_plume'

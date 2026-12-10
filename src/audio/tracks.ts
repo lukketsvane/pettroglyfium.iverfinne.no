@@ -1,3 +1,4 @@
+import { IDEA_SCENES } from '../components/ideaScenes';
 import { VJ_SCENES } from '../components/vjScenes';
 import { CONFLUENCE_TRACK_ID } from '../components/confluenceScore';
 import type {
@@ -139,14 +140,15 @@ export const PETROGLYPH_LOOKS: Record<PetroglyphLookId, PetroglyphLookSpec> = {
   paper: {
     id: 'paper',
     label: 'Archival Paper',
-    bg: '#FAFAFA',
-    ink: '18,18,20',
-    ghost: '116,120,126',
-    fleck: '95,98,104',
-    shard: '150,154,160',
+    bg: '#F8F5EE',
+    ink: '22,20,18',
+    ghost: '124,118,110',
+    fleck: '104,98,90',
+    shard: '158,150,140',
     isLightPaper: true,
     rings: false,
-    tex: 0.04,
+    tex: 0.045,
+    voidMist: 'rgba(255, 253, 248, 0.68)',
   },
   water: {
     id: 'water',
@@ -178,6 +180,7 @@ export const LOOK_LIST: PetroglyphLookSpec[] = [
 
 export const COMPOSITION_MODES: Array<{ id: PetroglyphComposition; label: string }> = [
   { id: 'auto', label: 'Adaptive Source Choreography' },
+  ...IDEA_SCENES,
   { id: 'adaptive_ensemble', label: 'Living Instrument Chorus (Adaptive)' },
   { id: 'inspo_sanctuary_mural', label: 'Solar Sanctuary Mural' },
   { id: 'inspo_solar_river', label: 'Celestial S-Curve Solar River' },
@@ -250,6 +253,7 @@ const TRANSPARENT_MASTER_PARAMS: MasteringParams = {
 };
 
 export const SUITE_SCENES: TrackDefinition['scenes'] = [
+  ...IDEA_SCENES.map(({ id }) => ({ look: 'void' as const, composition: id })),
   { look: 'void', composition: 'adaptive_ensemble' },
   { look: 'void', composition: 'inspo_sanctuary_mural' },
   { look: 'void', composition: 'inspo_solar_river' },
@@ -294,7 +298,8 @@ export const PRELOADED_TRACKS: TrackDefinition[] = [
     musicalKey: 'Unknown',
     durationSec: 550.53,
     bars: 269,
-    audioUrl: '/assets/aistudio/Confluence_v6.mp3',
+    audioUrl: '/assets/aistudio/Confluence_v6_506fba8c.mp3',
+    fallbackAudioUrl: '/assets/aistudio/Confluence_v6.mp3',
     accentHex: '#FFFFFF',
     accentSecondaryHex: '#A1A5AA',
     accentRgb: [255, 255, 255],

@@ -149,7 +149,8 @@ function warp(w: number, h: number, pick: Pick, t: number, speed: number): Archi
     const size = (m * 0.05) / z;
     if (size > m * 0.75 || x < -size || x > w + size || y < -size || y > h + size) continue;
     const shade = Math.round(255 * Math.min(1, Math.max(0.15, 1.25 - z)));
-    parts.push({ z, p: place(i, pick(i * 41 - cycle), x, y, size, shade) });
+    const p = place(i, pick(i * 41 - cycle), x, y, size, shade);
+    parts.push({ z, p: z > 0.68 ? { ...p, hollow: true, hollowWeight: 0.85 } : p });
   }
   return parts.sort((a, b) => b.z - a.z).map((q) => q.p);
 }
@@ -167,7 +168,9 @@ function rings(w: number, h: number, pick: Pick, t: number, step: number, speed:
     const spin = (k % 2 === 0 ? 1 : -1) * (0.22 - 0.015 * k) * speed * t;
     for (let j = 0; j < n; j++) {
       const a = spin + (j / n) * Math.PI * 2;
-      out.push(place(1 + k * 100 + j, pick(k * 131 + j + shift), w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r, size));
+      const shade = Math.round(255 * Math.max(0.52, 1 - k * 0.055));
+      const p = place(1 + k * 100 + j, pick(k * 131 + j + shift), w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r, size, shade);
+      out.push(k >= 2 && k % 2 === 1 ? { ...p, hollow: true, hollowWeight: 0.88 } : p);
     }
   }
   return out;
@@ -560,7 +563,8 @@ function burst(w: number, h: number, pick: Pick, beat: number, since: number): A
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2 + k * 2.399963;
       const stretch = h > w * 1.3 ? 1.5 : 1;
-      out.push(place(k * 20 + i, pick(k * 17 + i), w / 2 + Math.cos(a) * reach, h / 2 + Math.sin(a) * reach * stretch, m * 0.1 * (0.6 + 0.5 * fade), Math.round(255 * fade)));
+      const p = place(k * 20 + i, pick(k * 17 + i), w / 2 + Math.cos(a) * reach, h / 2 + Math.sin(a) * reach * stretch, m * 0.1 * (0.6 + 0.5 * fade), Math.round(255 * fade));
+      out.push(j >= 2 ? { ...p, hollow: true, hollowWeight: 0.86 } : p);
     }
   }
   out.push(place(-1, pick(kicks * 3 + 1), w / 2, h / 2, m * 0.24 * (1 + 0.15 * Math.exp(-since * 6))));

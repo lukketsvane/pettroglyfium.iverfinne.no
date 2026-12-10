@@ -12,6 +12,7 @@ export type ArchivePlacement = {
   shade: number;
   hollow?: boolean;
   hollowWeight?: number;
+  freeRot?: boolean;
 };
 
 export type ArchiveEdgeOverlay = {
@@ -108,7 +109,8 @@ export class ArchiveViewMorph {
   private height=0;
   private duration=1.85;
 
-  frame(key:string,target:ArchivePlacement[],time:number,w:number,h:number):ArchivePlacement[] {
+  frame(key:string,target:ArchivePlacement[],time:number,w:number,h:number,durationSec=this.duration):ArchivePlacement[] {
+    const dur=Math.max(0.15,durationSec);
     if(this.key===null||this.width!==w||this.height!==h){
       this.key=key;this.width=w;this.height=h;this.previous=target;this.pairs=[];
       return target;
@@ -117,11 +119,11 @@ export class ArchiveViewMorph {
       this.key=key;this.start=time;
       this.pairs=pairArchiveViews(this.previous,target,w,h);
     }
-    if(!this.pairs.length||time-this.start>=this.duration){
+    if(!this.pairs.length||time-this.start>=dur){
       this.pairs=[];this.previous=target;
       return target;
     }
-    const p=Math.max(0,(time-this.start)/this.duration);
+    const p=Math.max(0,(time-this.start)/dur);
     const live=new Map(target.map(n=>[n.key,n])),matched=new Set<number>(),out:ArchivePlacement[]=[];
     for(const pair of this.pairs){
       const b=pair.targetKey===null?pair.to:live.get(pair.targetKey)??{...pair.to,size:0};
