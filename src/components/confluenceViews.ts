@@ -106,31 +106,53 @@ function stream(
   return out;
 }
 
-function frieze(w: number, h: number, pick: Pick, t: number, speed: number): ArchivePlacement[] {
-  const pattern = w >= h ? [0.55, 1, 0.55] : [0.55, 1, 0.55, 1, 0.55];
-  const big = Math.min(h / (pattern.reduce((a, b) => a + b, 0) * 1.6), w * 0.32);
-  const total = pattern.reduce((a, b) => a + b * big * 1.6, 0);
-  let y = (h - total) / 2;
+function frieze(w: number, h: number, pick: Pick, t: number, step: number, speed: number, since = 1): ArchivePlacement[] {
+  const rows = w >= h ? 3 : 5;
+  const cols = w >= h ? 6 : 3;
+  const padX = w * 0.06;
+  const padY = h * 0.06;
+  const cellW = (w - padX * 2) / cols;
+  const cellH = (h - padY * 2) / rows;
+  const pulse = 1 + 0.08 * Math.exp(-since * 6);
+  const walkBase = Math.max(0, Math.floor(step));
   const out: ArchivePlacement[] = [];
-  pattern.forEach((p, r) => {
-    const size = big * p;
-    const cy = y + size * 0.8;
-    y += size * 1.6;
+  for (let r = 0; r < rows; r++) {
+    const heroRow = r % 2 === 1;
+    const rowCols = heroRow ? Math.max(2, cols - 1) : cols;
+    const rowCellW = (w - padX * 2) / rowCols;
+    const baseSize = Math.min(rowCellW, cellH) * (heroRow ? 0.74 : 0.58);
+    const cy = padY + (r + 0.5) * cellH;
     const dir = r % 2 === 0 ? 1 : -1;
-    out.push(...stream(w, cy, size, dir * size * 0.55 * speed, t, r * 211, pick, r * 100, true));
-  });
+    for (let c = 0; c < rowCols; c++) {
+      const sway = Math.sin(t * 1.4 * speed + r * 1.3 + c * 0.8) * rowCellW * 0.06 * dir;
+      const cx = padX + (c + 0.5) * rowCellW + sway;
+      const walkIdx = r * 47 + c * 3 + dir * walkBase;
+      out.push(place(r * 100 + c, pick(walkIdx), cx, cy, baseSize * pulse));
+    }
+  }
   return out;
 }
 
-function rain(w: number, h: number, pick: Pick, t: number, speed: number): ArchivePlacement[] {
+function rain(w: number, h: number, pick: Pick, t: number, step: number, speed: number, since = 1): ArchivePlacement[] {
   const cols = w >= h ? 5 : 3;
-  const cw = w / cols;
-  const scale = [0.52, 0.78, 0.6, 0.86, 0.56];
+  const rows = h > w * 1.2 ? 6 : 4;
+  const padX = w * 0.07;
+  const padY = h * 0.06;
+  const cw = (w - padX * 2) / cols;
+  const ch = (h - padY * 2) / rows;
+  const pulse = 1 + 0.08 * Math.exp(-since * 6.5);
+  const walkBase = Math.max(0, Math.floor(step));
   const out: ArchivePlacement[] = [];
   for (let c = 0; c < cols; c++) {
-    const size = cw * scale[c % scale.length];
-    const v = size * (0.45 + 0.35 * hash(c + 3)) * speed;
-    out.push(...stream(h, (c + 0.5) * cw, size, v, t, c * 307, pick, c * 100, false));
+    const colScale = [0.68, 0.82, 0.72, 0.84, 0.68][c % 5];
+    const baseSize = Math.min(cw, ch) * colScale;
+    const cx = padX + (c + 0.5) * cw;
+    for (let r = 0; r < rows; r++) {
+      const stagger = ((c % 2) * 0.16 - 0.08) * ch;
+      const bob = Math.sin(t * 1.6 * speed + c * 1.1 + r * 0.9) * ch * 0.06;
+      const cy = Math.max(padY + baseSize * 0.52, Math.min(h - padY - baseSize * 0.52, padY + (r + 0.5) * ch + stagger + bob));
+      out.push(place(c * 100 + r, pick(c * 61 + r * 2 + walkBase), cx, cy, baseSize * pulse));
+    }
   }
   return out;
 }
@@ -176,14 +198,24 @@ function rings(w: number, h: number, pick: Pick, t: number, step: number, speed:
   return out;
 }
 
-function column(w: number, h: number, pick: Pick, t: number, speed: number): ArchivePlacement[] {
-  const big = Math.min(w * 0.5, h * 0.22);
-  const small = big * 0.38;
-  return [
-    ...stream(h, w / 2, big, -big * 0.32 * speed, t, 17, pick, 0, false),
-    ...stream(h, w / 2 - big * 0.95, small, small * 0.6 * speed, t, 503, pick, 200, false),
-    ...stream(h, w / 2 + big * 0.95, small, small * 0.6 * speed, t, 907, pick, 400, false),
-  ];
+function column(w: number, h: number, pick: Pick, t: number, step: number, speed: number, since = 1): ArchivePlacement[] {
+  const rows = h > w * 1.2 ? 5 : 4;
+  const padY = h * 0.07;
+  const ch = (h - padY * 2) / rows;
+  const big = Math.min(w * 0.34, ch * 0.78);
+  const small = Math.min(w * 0.16, ch * 0.52);
+  const sideX = Math.min(w * 0.33, big * 0.86 + small * 0.75);
+  const pulse = 1 + 0.08 * Math.exp(-since * 6);
+  const walkBase = Math.max(0, Math.floor(step));
+  const out: ArchivePlacement[] = [];
+  for (let r = 0; r < rows; r++) {
+    const cy = padY + (r + 0.5) * ch;
+    const breath = Math.sin(t * 1.2 * speed + r * 0.9) * ch * 0.04;
+    out.push(place(r, pick(17 + r * 3 + walkBase), w / 2, cy - breath, big * pulse));
+    out.push(place(200 + r, pick(113 + r * 2 + walkBase), w / 2 - sideX, cy + breath, small * pulse));
+    out.push(place(400 + r, pick(227 + r * 2 + walkBase), w / 2 + sideX, cy + breath, small * pulse));
+  }
+  return out;
 }
 
 const mosaicCache = new Map<string, Array<{ x: number; y: number; r: number }>>();
@@ -286,24 +318,40 @@ function helix(w: number, h: number, pick: Pick, t: number, speed: number): Arch
   return backToFront(parts);
 }
 
-function herd(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
-  const m = Math.min(w, h);
-  const lanes = h > w * 1.3 ? 7 : 5;
-  const hop = Math.exp(-since * 5);
+function herd(w: number, h: number, pick: Pick, t: number, step: number, speed: number, since: number): ArchivePlacement[] {
+  const lanes = h > w * 1.25 ? 6 : 4;
+  const baseCols = w >= h ? 5 : 3;
+  const padX = w * 0.075;
+  const padY = h * 0.065;
+  const usableW = Math.max(1, w - padX * 2);
+  const usableH = Math.max(1, h - padY * 2);
+  const laneH = usableH / lanes;
+  const hop = Math.exp(-since * 6.5);
+  const walkStep = Math.max(0, Math.floor(step));
   const out: ArchivePlacement[] = [];
+
   for (let l = 0; l < lanes; l++) {
-    const d = l / (lanes - 1);
-    const depth = 0.55 + 0.45 * d;
-    const size = m * 0.2 * depth;
-    const y = h * (0.14 + 0.74 * d);
-    const spacing = size * (1.7 + 0.8 * hash(l + 1));
-    const off = t * m * 0.11 * depth * speed * (0.85 + 0.3 * hash(l + 5)) + hash(l + 9) * spacing * 4;
-    const last = Math.floor((w + size - off) / spacing);
-    for (let i = Math.ceil((-size - off) / spacing); i <= last; i++) {
-      const gait = Math.abs(Math.sin(t * 5 * speed + i * 1.7 + l));
-      const lift = size * (0.06 * gait + 0.3 * hop * (0.5 + 0.5 * hash(i * 7 + l)));
-      const jitter = size * 0.18 * (hash(i * 3 + l) - 0.5);
-      out.push(place(l * 1000 + i, pick(l * 977 + i * 13), i * spacing + off, y - lift + jitter, size * (0.9 + 0.2 * hash(i + l * 31)), Math.round(255 * (0.45 + 0.55 * depth))));
+    const d = lanes <= 1 ? 0.5 : l / (lanes - 1);
+    const depth = 0.76 + 0.24 * d;
+    const cols = l % 2 === 1 && baseCols >= 4 ? baseCols - 1 : baseCols;
+    const colW = usableW / cols;
+    const baseSize = Math.min(colW * 0.68, laneH * 0.74) * depth;
+    const yBase = padY + (l + 0.5) * laneH;
+    const staggerX = cols === baseCols ? ((l % 2) - 0.5) * colW * 0.16 : 0;
+
+    for (let c = 0; c < cols; c++) {
+      const id = l * 31 + c;
+      const swayX = Math.sin(t * 1.35 * speed + l * 1.4 + c * 1.1) * colW * 0.055;
+      const hopLift = baseSize * 0.14 * hop * (0.65 + 0.35 * hash(id * 7 + 3));
+      const sizePulse = 1 + 0.08 * hop * (0.6 + 0.4 * hash(id * 5 + 1));
+      const size = baseSize * (0.94 + 0.12 * hash(id * 11)) * sizePulse;
+      const minX = size * 0.56 + 6;
+      const minY = size * 0.56 + 6;
+      const x = Math.max(minX, Math.min(w - minX, padX + (c + 0.5) * colW + staggerX + swayX));
+      const y = Math.max(minY, Math.min(h - minY, yBase - hopLift));
+      // Step sequentially along the similarity-matched animal walk on musical pulses!
+      const glyphIdx = l * 29 + c * 4 + walkStep;
+      out.push(place(l * 100 + c, pick(glyphIdx), x, y, size, 255));
     }
   }
   return out;
@@ -421,25 +469,32 @@ function atom(w: number, h: number, pick: Pick, t: number, step: number, beat: n
   return backToFront(parts);
 }
 
-function sea(w: number, h: number, pick: Pick, t: number, speed: number, since: number): ArchivePlacement[] {
-  const m = Math.min(w, h);
-  const rows = h > w * 1.3 ? 6 : 4;
-  const swell = 1 + 0.7 * Math.exp(-since * 3);
+function sea(w: number, h: number, pick: Pick, t: number, step: number, speed: number, since: number): ArchivePlacement[] {
+  const rows = h > w * 1.25 ? 5 : 4;
+  const baseCols = w >= h ? 5 : 3;
+  const padX = w * 0.08;
+  const padY = h * 0.075;
+  const usableW = Math.max(1, w - padX * 2);
+  const usableH = Math.max(1, h - padY * 2);
+  const rowH = usableH / rows;
+  const swell = 1 + 0.45 * Math.exp(-since * 4.5);
+  const walkStep = Math.max(0, Math.floor(step));
   const out: ArchivePlacement[] = [];
   for (let r = 0; r < rows; r++) {
-    const d = r / (rows - 1);
-    const depth = 0.5 + 0.5 * d;
-    const size = m * 0.22 * depth;
-    const spacing = size * 1.6;
-    const kx = (Math.PI * 2) / (m * (0.9 + 0.4 * hash(r + 2)));
-    const amp = size * 0.32 * swell;
-    const drift = t * m * 0.05 * depth * speed * (r % 2 ? -1 : 1);
-    const last = Math.floor((w + size - drift) / spacing);
-    for (let i = Math.ceil((-size - drift) / spacing); i <= last; i++) {
-      const x = i * spacing + drift;
-      const ph = kx * x - 1.3 * speed * t + r * 1.3;
-      const p = place(r * 1000 + i, pick(r * 613 + i * 11), x, h * (0.16 + 0.72 * d) + amp * Math.sin(ph), size, Math.round(255 * (0.45 + 0.55 * depth)));
-      out.push({ ...p, rot: Math.atan(amp * kx * Math.cos(ph)) * 0.8, flip: r % 2 === 1 });
+    const d = rows <= 1 ? 0.5 : r / (rows - 1);
+    const depth = 0.74 + 0.26 * d;
+    const cols = r % 2 === 1 && baseCols >= 4 ? baseCols - 1 : baseCols;
+    const colW = usableW / cols;
+    const size = Math.min(colW * 0.72, rowH * 0.74) * depth * (1 + 0.07 * Math.exp(-since * 6));
+    const amp = Math.min(rowH * 0.16, size * 0.22 * swell);
+    for (let c = 0; c < cols; c++) {
+      const minX = size * 0.56 + 6;
+      const minY = size * 0.56 + 6;
+      const x = Math.max(minX, Math.min(w - minX, padX + (c + 0.5) * colW + Math.sin(t * 0.9 * speed + r) * colW * 0.05));
+      const ph = (c / Math.max(1, cols)) * Math.PI * 2 - 1.5 * speed * t + r * 1.2;
+      const y = Math.max(minY, Math.min(h - minY, padY + (r + 0.5) * rowH + amp * Math.sin(ph)));
+      const p = place(r * 100 + c, pick(r * 43 + c * 3 + walkStep), x, y, size, 255);
+      out.push({ ...p, rot: Math.atan(0.22 * Math.cos(ph)) * 0.65, flip: r % 2 === 1 });
     }
   }
   return out;
@@ -588,15 +643,15 @@ export function buildConfluenceView(
     case 'view_grid':
       return grid(w, h, pick, step);
     case 'view_frieze':
-      return frieze(w, h, pick, t, speed);
+      return frieze(w, h, pick, t, step, speed, since);
     case 'view_rain':
-      return rain(w, h, pick, t, speed);
+      return rain(w, h, pick, t, step, speed, since);
     case 'view_warp':
       return warp(w, h, pick, t, speed);
     case 'view_rings':
       return rings(w, h, pick, t, step, speed);
     case 'view_column':
-      return column(w, h, pick, t, speed);
+      return column(w, h, pick, t, step, speed, since);
     case 'view_mosaic':
       return mosaic(w, h, pick, step);
     case 'view_globe':
@@ -606,7 +661,7 @@ export function buildConfluenceView(
     case 'view_helix':
       return helix(w, h, pick, t, speed);
     case 'view_herd':
-      return herd(w, h, pick, t, speed, since);
+      return herd(w, h, pick, t, step, speed, since);
     case 'view_pendulum':
       return pendulum(w, h, pick, t, step, speed);
     case 'view_script':
@@ -618,7 +673,7 @@ export function buildConfluenceView(
     case 'view_atom':
       return atom(w, h, pick, t, step, beat, speed);
     case 'view_sea':
-      return sea(w, h, pick, t, speed, since);
+      return sea(w, h, pick, t, step, speed, since);
     case 'view_bloom':
       return bloom(w, h, pick, t, beat, since);
     case 'view_cairn':
