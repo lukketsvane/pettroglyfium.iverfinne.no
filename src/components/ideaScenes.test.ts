@@ -93,12 +93,18 @@ const VIEWPORTS: ReadonlyArray<[number, number]> = [
 ];
 
 describe('ideaScenes', () => {
-  it('registers all 13 reference and ceremonial compositions (including IMG_7320 solar wall) and full-frame/dense sets', () => {
-    assert.equal(IDEA_SCENES.length, 13);
+  it('registers all 26 reference, ceremonial, spoken-word, and solo compositions and full-frame/dense sets', () => {
+    assert.equal(IDEA_SCENES.length, 26);
     assert.equal(IDEA_SCENES[0].id, 'idea_solar_wall');
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_twin_gyres'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_butterfly_portal'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_shadow_zig_zag'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_chevron_pyramid'));
     assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_fjord_armada'));
     assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_stag_constellation'));
     assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_labyrinth_sanctuary'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_spoken_dialogue'));
+    assert.ok(IDEA_SCENES.some((s) => s.id === 'idea_chamber_solo'));
     for (const s of IDEA_SCENES) {
       assert.ok(isIdeaScene(s.id), `expected ${s.id} to pass isIdeaScene`);
       assert.ok(IDEA_DENSE_SCENES.has(s.id), `expected ${s.id} in IDEA_DENSE_SCENES`);
@@ -211,6 +217,108 @@ describe('ideaScenes', () => {
     const labyrinth = buildIdeaSceneFrame('idea_labyrinth_sanctuary', 1440, 900, archive, dir, false, 'all');
     assert.ok(labyrinth.length >= 70, `expected concentric labyrinth rings + portals, got ${labyrinth.length}`);
     assert.ok(Math.abs(labyrinth[0].x - 720) < 4 && Math.abs(labyrinth[0].y - 450) < 4);
+
+    // 7. New IMG_7332..IMG_7362 & 9FD58030 gallery archetypes satisfy structural signatures
+    const shadowZig = buildIdeaSceneFrame('idea_shadow_zig_zag', 390, 844, archive, dir, false, 'all');
+    assert.equal(shadowZig.length, 16);
+    for (let d = 0; d < 7; d++) {
+      const hollowTwin = shadowZig[d * 2];
+      const solidLead = shadowZig[d * 2 + 1];
+      assert.equal(hollowTwin.hollow, true, 'shadow twin must render as crisp hollow outline');
+      assert.ok(!solidLead.hollow, 'foreground striding dancer must render as solid chalk');
+      assert.equal(hollowTwin.glyph.archiveIndex, solidLead.glyph.archiveIndex);
+    }
+
+    const oculus = buildIdeaSceneFrame('idea_oculus_ring_dance', 1440, 900, archive, dir, false, 'all');
+    for (const p of oculus) {
+      const dist = Math.hypot(p.x - 720, p.y - 450);
+      assert.ok(dist >= 900 * 0.21, `oculus center must stay open, got carving at r=${dist}`);
+    }
+
+    const chevron = buildIdeaSceneFrame('idea_chevron_pyramid', 1440, 900, archive, dir, false, 'all');
+    const chevronAvgX = chevron.reduce((sum, p) => sum + p.x, 0) / chevron.length;
+    assert.ok(Math.abs(chevronAvgX - 720) < 1e-4, `chevron pyramid must be bilaterally symmetric, got avgX=${chevronAvgX}`);
+
+    const chasm = buildIdeaSceneFrame('idea_void_chasm', 1440, 900, archive, dir, false, 'all');
+    const chasmAvgX = chasm.reduce((sum, p) => sum + p.x, 0) / chasm.length;
+    const chasmAvgY = chasm.reduce((sum, p) => sum + p.y, 0) / chasm.length;
+    assert.ok(Math.abs(chasmAvgX - 720) < 1e-4 && Math.abs(chasmAvgY - 450) < 1e-4);
+
+    const hourglass = buildIdeaSceneFrame('idea_hourglass_monolith', 390, 844, archive, dir, false, 'all');
+    assert.ok(Math.abs(hourglass[0].x - 195) < 1 && Math.abs(hourglass[0].y - 422) < 1);
+    assert.ok(hourglass[0].size > hourglass[1].size * 6, 'center giant must tower over hourglass specimen cells');
+
+    // 8. Prosodic Storyteller steps 1-to-1 on syllableWalk & activates eastern dialogue listener; Chamber Solo expands with acousticDensity
+    const spokenA = buildIdeaSceneFrame(
+      'idea_spoken_dialogue',
+      1440,
+      900,
+      archive,
+      makeDirective({ syllableWalk: 4, speechConfidence: 0.85, antiphonySide: 0, utteranceIndex: 1 }),
+      true,
+      'all'
+    );
+    const spokenA2 = buildIdeaSceneFrame(
+      'idea_spoken_dialogue',
+      1440,
+      900,
+      archive,
+      makeDirective({ syllableWalk: 4, speechConfidence: 0.85, antiphonySide: 0, utteranceIndex: 1, tempoClock: 99 }),
+      true,
+      'all'
+    );
+    const spokenB = buildIdeaSceneFrame(
+      'idea_spoken_dialogue',
+      1440,
+      900,
+      archive,
+      makeDirective({ syllableWalk: 5, speechConfidence: 0.85, antiphonySide: 1, utteranceIndex: 1 }),
+      true,
+      'all'
+    );
+    assert.equal(spokenA[1].hollow, true, 'eastern listener stays hollow outline during mono monologue');
+    assert.equal(spokenB[1].hollow, false, 'eastern listener turns solid chalk when right-channel speaker answers');
+    assert.deepEqual(
+      spokenA.map((p) => p.glyph.archiveIndex),
+      spokenA2.map((p) => p.glyph.archiveIndex),
+      'spoken dialogue glyphs must hold steady between syllables without time-drift'
+    );
+    assert.notDeepEqual(
+      spokenA.map((p) => p.glyph.archiveIndex),
+      spokenB.map((p) => p.glyph.archiveIndex),
+      'spoken dialogue verse must advance cleanly when syllableWalk increments'
+    );
+
+    const soloIntimate = buildIdeaSceneFrame(
+      'idea_chamber_solo',
+      1440,
+      900,
+      archive,
+      makeDirective({ acousticDensity: 0.14 }),
+      true,
+      'all'
+    );
+    const soloChamber = buildIdeaSceneFrame(
+      'idea_chamber_solo',
+      1440,
+      900,
+      archive,
+      makeDirective({ acousticDensity: 0.5 }),
+      true,
+      'all'
+    );
+    const soloEnsemble = buildIdeaSceneFrame(
+      'idea_chamber_solo',
+      1440,
+      900,
+      archive,
+      makeDirective({ acousticDensity: 0.82 }),
+      true,
+      'all'
+    );
+    assert.equal(soloIntimate.length, 13);
+    assert.equal(soloChamber.length, 17);
+    assert.equal(soloEnsemble.length, 25);
   });
 
   it('guarantees zero drift when paused (!playing), zero envelope size pulsing, and strict activeCollection filtering', () => {

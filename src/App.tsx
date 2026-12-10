@@ -6,7 +6,6 @@ import type {
 } from './types/mastering';
 import {
   COMPOSITION_MODES,
-  LOOK_LIST,
   PRELOADED_TRACKS,
   SUITE_TRACK,
 } from './audio/tracks';
@@ -152,15 +151,32 @@ export default function App() {
     ? SUITE_TRACK
     : (PRELOADED_TRACKS[playlistIndex] ?? SUITE_TRACK);
 
-  // Pure Obsidian Chalk monochrome stage on #000000 — zero visible UI, zero drawers
-  const [lookOverride, setLookOverride] = useState<PetroglyphLookId | null>(null);
-  const [renderedLook, setRenderedLook] = useState<PetroglyphLookId>(
-    SUITE_TRACK.defaultLook
+  // Pure #000000 & #FFFFFF monochrome stage — zero gradients, zero visible UI, zero drawers
+  const [lookOverride, setLookOverride] = useState<PetroglyphLookId | null>('void');
+  const [renderedLook, setRenderedLook] = useState<PetroglyphLookId>('void');
+  const initialQueryComp = (() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const q = new URLSearchParams(window.location.search).get('view');
+      if (q && SWIPE_COMPOSITIONS.includes(q as PetroglyphSceneComposition)) {
+        return q as PetroglyphSceneComposition;
+      }
+    } catch {
+      // Ignore malformed URL query params
+    }
+    return null;
+  })();
+
+  const [composition, setComposition] = useState<PetroglyphComposition>(
+    initialQueryComp ?? 'auto'
   );
-  const [composition, setComposition] = useState<PetroglyphComposition>('auto');
-  const [viewCursor, setViewCursor] = useState<number>(0);
+  const [viewCursor, setViewCursor] = useState<number>(() => {
+    if (!initialQueryComp) return 0;
+    const idx = SWIPE_COMPOSITIONS.indexOf(initialQueryComp);
+    return idx >= 0 ? idx : 0;
+  });
   const [renderedComp, setRenderedComp] = useState<PetroglyphSceneComposition>(
-    SUITE_TRACK.defaultComposition
+    initialQueryComp ?? SUITE_TRACK.defaultComposition
   );
   const continuum = resolveContinuumCursor(SWIPE_COMPOSITIONS, viewCursor);
   const [audioSourceUrl, setAudioSourceUrl] = useState<string>(SUITE_TRACK.audioUrl);
@@ -218,8 +234,8 @@ export default function App() {
   }
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--studio-accent', activeTrack.accentHex);
-  }, [activeTrack.accentHex]);
+    document.documentElement.style.setProperty('--studio-accent', '#FFFFFF');
+  }, []);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -488,13 +504,20 @@ export default function App() {
     [applyManualCursor, resolveBaseCursor]
   );
 
+  const handleToggleAutoProgramme = useCallback(() => {
+    if (compModeRef.current === 'auto') {
+      const idx = SWIPE_COMPOSITIONS.indexOf(renderedCompRef.current);
+      applyManualCursor(idx >= 0 ? idx : 0);
+    } else {
+      compModeRef.current = 'auto';
+      setComposition('auto');
+    }
+  }, [applyManualCursor]);
+
   const handleCycleLook = useCallback(() => {
-    const currentId = lookOverride ?? renderedLook;
-    const idx = LOOK_LIST.findIndex((l) => l.id === currentId);
-    const nextLook = LOOK_LIST[(idx + 1) % LOOK_LIST.length].id;
-    setLookOverride(nextLook);
-    setRenderedLook(nextLook);
-  }, [lookOverride, renderedLook]);
+    setLookOverride('void');
+    setRenderedLook('void');
+  }, []);
 
   const handleCycleComposition = useCallback(() => {
     const idx = COMPOSITION_MODES.findIndex((m) => m.id === composition);
@@ -646,13 +669,8 @@ export default function App() {
           applyThreeFingerVerticalDelta(action.deltaNormY);
           break;
         case 'toggle-auto-scene':
-          if (compModeRef.current === 'auto') {
-            const idx = SWIPE_COMPOSITIONS.indexOf(renderedCompRef.current);
-            applyManualCursor(idx >= 0 ? idx : 0);
-          } else {
-            compModeRef.current = 'auto';
-            setComposition('auto');
-          }
+          // 3-finger tap toggles ON/OFF for Auto-Composite / Programme
+          handleToggleAutoProgramme();
           break;
         case 'next-track':
           void engineRef.current?.nextTrack().catch(() => {});
@@ -684,11 +702,11 @@ export default function App() {
       }
     },
     [
-      applyManualCursor,
       applyThreeFingerHorizontalDelta,
       applyThreeFingerVerticalDelta,
       handleScrubComposition,
       handleStepComposition,
+      handleToggleAutoProgramme,
       handleTogglePlay,
       handleToggleRecord,
       openAudioUploadPicker,
@@ -863,6 +881,10 @@ export default function App() {
         ];
         const picked = v4Keys[Number(e.key) - 1];
         if (picked) setActiveCollection(picked);
+      } else if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        setLastGesture('toggle-auto-scene');
+        handleToggleAutoProgramme();
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         handleCycleLook();
@@ -930,6 +952,7 @@ export default function App() {
     handleCycleLook,
     handleStageThreeFingerPan,
     handleStepComposition,
+    handleToggleAutoProgramme,
     handleTogglePlay,
     handleToggleRecord,
     openAudioUploadPicker,
@@ -964,6 +987,7 @@ export default function App() {
       data-active-composition={renderedComp}
       data-active-collection={activeCollection}
       data-composition-mode={composition}
+      data-auto-programme={composition === 'auto' ? 'on' : 'off'}
       data-morph-from={composition === 'auto' ? renderedComp : continuum.fromView}
       data-morph-to={composition === 'auto' ? renderedComp : continuum.toView}
       data-morph-blend={composition === 'auto' ? '0.000' : continuum.blend.toFixed(3)}
@@ -996,6 +1020,7 @@ export default function App() {
       {/* Pure 100% Full-Bleed Petroglyph Stage — Zero Visible UI Everywhere */}
       <PetroglyphCanvas
         track={activeTrack}
+        trackSourceKey={isCustomPlaylist ? `custom:${playlistIndex}:${audioSourceUrl}` : activeTrack.id}
         scoredTrack={!isCustomPlaylist}
         lookOverride={lookOverride}
         composition={composition === 'auto' ? 'auto' : continuum.fromView}

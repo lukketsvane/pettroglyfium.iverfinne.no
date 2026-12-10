@@ -166,7 +166,7 @@ export interface MultiTouchGestureCallbacks {
  *  - 2-finger long press -> toggle silent canvas+audio capture
  *  - 3-finger horizontal pan -> continuous archive carving lineage morph + M/S stereo width + reactivity
  *  - 3-finger vertical pan -> continuous carving calibre/relief + harmonic warmth tilt + master volume
- *  - 3-finger tap -> toggle auto-choreography lock
+ *  - 3-finger tap -> toggle ON/OFF auto-composite / programme choreography
  */
 export class IosStageGestureController {
   private readonly callbacks: MultiTouchGestureCallbacks;
@@ -317,6 +317,8 @@ export class IosStageGestureController {
         this.startX = mid.x;
         this.startY = mid.y;
       }
+      this.lastX = mid.x;
+      this.lastY = mid.y;
       this.prevMidX = mid.x;
       this.prevMidY = mid.y;
       this.snapshotTouchMap(touches);
@@ -513,7 +515,7 @@ export class IosStageGestureController {
     if (wasLongPress) return;
 
     if (peakFingers >= 3) {
-      if (!wasMoved && durationMs <= IOS_GESTURE_THRESHOLDS.tapMaxDurationMs + 100) {
+      if (!wasMoved && durationMs <= IOS_GESTURE_THRESHOLDS.tapMaxDurationMs + 220) {
         this.callbacks.onAction({ type: 'toggle-auto-scene' });
       }
       return;

@@ -335,6 +335,20 @@ export interface RhythmSyncState {
   leftActivity?: number;
   /** Pre-emphasized right-channel transient/melodic activity (0..1) */
   rightActivity?: number;
+  /** Conversational human speech prosody confidence (0 = music/drums/steady tone, 1 = natural spoken voice) */
+  speechPresence?: number;
+  /** Spoken syllable impulse envelope (0..1, crisp attack on every syllable) */
+  syllableHit?: number;
+  /** True on the exact frame a spoken syllable / word onset articulates */
+  syllableOnset?: boolean;
+  /** Monotonic count of detected spoken syllables */
+  syllableCount?: number;
+  /** Vowel jaw/F1-F2 formant openness (0 = closed hum/u/m, 1 = open vowel a/e/o) */
+  vowelOpenness?: number;
+  /** Plosive & sibilant consonant crispness (0 = pure vowel, 1 = crisp p/t/k/s/sh) */
+  consonantCrispness?: number;
+  /** Duration in seconds of the current inter-word / inter-sentence breath pause */
+  phraseGapSec?: number;
 }
 
 export interface LiveTelemetry {

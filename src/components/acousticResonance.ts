@@ -118,6 +118,9 @@ export function applyPolyphonicChalkResonance(
     1
   );
   const beatFlash = clamp(directive.tempoBeatPulse, 0, 1);
+  const tempoLock = clamp(directive.tempoConfidence ?? 0, 0, 1);
+  const beatPhase = clamp(directive.beatPhase ?? 0, 0, 1);
+  const beatWaveAmp = tempoLock * clamp(kick * 0.52 + perc * 0.36 + beatFlash * 0.44, 0, 1);
 
   const out = new Array<ArchivePlacement>(forms.length);
   for (let i = 0; i < forms.length; i++) {
@@ -132,19 +135,21 @@ export function applyPolyphonicChalkResonance(
     const ny = clamp(f.y / safeH, 0, 1); // 0 sky .. 1 deep earth
     const nr = Math.min(1.4, Math.hypot(nx, ny * 2 - 1)); // 0 core .. 1.4 corner
 
-    // 1. Vertical frequency-register coupling on the rock face
+    // 1. Vertical frequency-register coupling + radial tempo-locked beat wavefront on the rock face
     const lowZone = clamp(1 - Math.abs(ny - 0.84) / 0.44, 0, 1);
     const midZone = clamp(1 - Math.abs(ny - 0.52) / 0.42, 0, 1);
     const voiceZone = Math.exp(-Math.pow((ny - voiceHorizonY) / 0.24, 2));
     const skyZone = clamp(1 - ny / 0.46, 0, 1);
     const coreZone = clamp(1 - nr / 0.65, 0, 1);
+    const beatWave = beatWaveAmp * (0.5 + 0.5 * Math.cos(Math.PI * 2 * (nr * 0.68 - beatPhase)));
 
     const spatialDrive =
-      lowZone * (kick * 0.58 + bass * 0.52) +
-      midZone * (harmony * 0.54 + perc * 0.36) +
+      lowZone * (kick * 0.56 + bass * 0.52) +
+      midZone * (harmony * 0.52 + perc * 0.34) +
       voiceZone * (voice * 0.86 + highMel * 0.34) +
       skyZone * (highMel * 0.56 + air * 0.62) +
-      coreZone * (kick * 0.48 + beatFlash * 0.34);
+      coreZone * (kick * 0.44 + beatFlash * 0.32) +
+      beatWave * 0.38;
 
     // 2. Morphological 147-D silhouette-to-instrument affinity
     const aff = getGlyphTimbreAffinity(f.glyph);

@@ -12,6 +12,7 @@ const HPSS_MIN_HZ = 28;
 const HPSS_MAX_HZ = 16000;
 const VOICE_COMB_STEPS = 64;
 const BASS_COMB_STEPS = 40;
+const SPEECH_COMB_STEPS = 36;
 
 class AdaptiveFluxDetector {
   private readonly history = new Float32Array(FLUX_HISTORY_LEN);
@@ -158,6 +159,7 @@ export class RhythmInstrumentTracker {
   private readonly harmonyPadDet = new AdaptiveFluxDetector(1.22, 0.014, 0.14, 5.4, 0.026);
   private readonly percTransDet = new AdaptiveFluxDetector(1.24, 0.016, 0.072, 13.5, 0.032);
   private readonly highMelodicDet = new AdaptiveFluxDetector(1.22, 0.012, 0.08, 8.2, 0.025);
+  private readonly syllableDet = new AdaptiveFluxDetector(0.92, 0.01, 0.072, 11.5, 0.02);
 
   // Zero-allocation 2D Log-Band HPSS (64 log bands 28..16000 Hz x 7-frame circular buffer)
   private readonly bandBinStart = new Int32Array(HPSS_BANDS);
@@ -172,6 +174,7 @@ export class RhythmInstrumentTracker {
   private readonly median7 = new Float32Array(7);
   private readonly voiceCombFreqs = new Float32Array(VOICE_COMB_STEPS);
   private readonly bassCombFreqs = new Float32Array(BASS_COMB_STEPS);
+  private readonly speechCombFreqs = new Float32Array(SPEECH_COMB_STEPS);
   private hpssWrite = 0;
   private cachedLogSr = -1;
   private cachedLogLen = -1;
@@ -246,9 +249,19 @@ export class RhythmInstrumentTracker {
   private smoothedRightActivity = 0;
   private diffPeakEma = 0.04;
 
+  // Speech prosody, syllabic modulation (2-8 Hz), formant openness & breath-gap state
+  private speechFastEnv = 0;
+  private speechSlowEnv = 0;
+  private speechModEma = 0;
+  private speechVoicedEma = 0;
+  private smoothedSpeechPresence = 0;
+  private smoothedVowelOpenness = 0;
+  private smoothedConsonantCrispness = 0;
+  private currentSilenceGapSec = 0;
+
   // Scratch mono buffers for zero-GC time-domain autocorrelation pitch tracking
-  private readonly monoScratch = new Float32Array(512);
-  private readonly monoHighScratch = new Float32Array(512);
+  private readonly monoScratch = new Float32Array(2048);
+  private readonly monoHighScratch = new Float32Array(2048);
 
   // Reusable output object (zero per-frame GC pressure)
   private readonly state: RhythmSyncState = {
@@ -327,6 +340,13 @@ export class RhythmInstrumentTracker {
     transientPan: 0,
     leftActivity: 0,
     rightActivity: 0,
+    speechPresence: 0,
+    syllableHit: 0,
+    syllableOnset: false,
+    syllableCount: 0,
+    vowelOpenness: 0,
+    consonantCrispness: 0,
+    phraseGapSec: 0,
   };
 
   constructor(fftSize = 2048) {
@@ -349,6 +369,10 @@ export class RhythmInstrumentTracker {
     for (let i = 0; i < BASS_COMB_STEPS; i++) {
       this.bassCombFreqs[i] = 36 * Math.pow(bassRatio, i);
     }
+    const speechRatio = Math.pow(360 / 76, 1 / (SPEECH_COMB_STEPS - 1));
+    for (let i = 0; i < SPEECH_COMB_STEPS; i++) {
+      this.speechCombFreqs[i] = 76 * Math.pow(speechRatio, i);
+    }
   }
 
   public reset(initialBpm = 110): void {
@@ -362,6 +386,7 @@ export class RhythmInstrumentTracker {
     this.harmonyPadDet.reset();
     this.percTransDet.reset();
     this.highMelodicDet.reset();
+    this.syllableDet.reset();
     this.hpssHistory.fill(0);
     this.hMag.fill(0);
     this.pMag.fill(0);
@@ -431,6 +456,14 @@ export class RhythmInstrumentTracker {
     this.smoothedLeftActivity = 0;
     this.smoothedRightActivity = 0;
     this.diffPeakEma = 0.04;
+    this.speechFastEnv = 0;
+    this.speechSlowEnv = 0;
+    this.speechModEma = 0;
+    this.speechVoicedEma = 0;
+    this.smoothedSpeechPresence = 0;
+    this.smoothedVowelOpenness = 0;
+    this.smoothedConsonantCrispness = 0;
+    this.currentSilenceGapSec = 0;
     this.state.subBassEnv = 0;
     this.state.pitchedBassEnv = 0;
     this.state.bassVoicing = 0;
@@ -451,6 +484,13 @@ export class RhythmInstrumentTracker {
     this.state.transientPan = 0;
     this.state.leftActivity = 0;
     this.state.rightActivity = 0;
+    this.state.speechPresence = 0;
+    this.state.syllableHit = 0;
+    this.state.syllableOnset = false;
+    this.state.syllableCount = 0;
+    this.state.vowelOpenness = 0;
+    this.state.consonantCrispness = 0;
+    this.state.phraseGapSec = 0;
   }
 
   private updateLogBandMapping(sr: number, freqLen: number): void {
@@ -558,6 +598,64 @@ export class RhythmInstrumentTracker {
           1
         );
         const levelScale = clamp(Math.max(e1, score * 0.6) * 3.0, 0, 1);
+        bestVoicing = contrast * levelScale;
+      }
+    }
+
+    this.combOutHz = bestHz;
+    this.combOutVoicing = bestVoicing;
+    this.combOutScore = bestScore;
+  }
+
+  /**
+   * 6-harmonic sub-octave-immune speech F0 comb across 76..360 Hz (male baritone through soprano speech).
+   * Rejects sub-octave halving via odd-harmonic support and rejects polyphonic chords via inter-harmonic valleys.
+   */
+  private computeSpeechHarmonicComb(
+    freqBytes: Uint8Array,
+    binHz: number,
+    nyquist: number
+  ): void {
+    let bestScore = 0;
+    let bestHz = 0;
+    let bestVoicing = 0;
+
+    for (let i = 0; i < this.speechCombFreqs.length; i++) {
+      const f0 = this.speechCombFreqs[i];
+      if (f0 * 2 >= nyquist) break;
+      const e1 = this.sampleSpecLinear(freqBytes, f0, binHz);
+      const e2 = this.sampleSpecLinear(freqBytes, f0 * 2, binHz);
+      const e3 = f0 * 3 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 3, binHz) : 0;
+      const e4 = f0 * 4 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 4, binHz) : 0;
+      const e5 = f0 * 5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 5, binHz) : 0;
+      const e6 = f0 * 6 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 6, binHz) : 0;
+
+      // Support both full-range mics (e1 strong) and phone/laptop mics (F1 harmonics e2/e3 strong),
+      // while strictly preventing f0/2 sub-octave halving via odd-harmonic energy check
+      if (e1 < 0.032 && (e2 < 0.05 || e3 < 0.05)) continue;
+      const oddEnergy = e1 + e3 * 0.85 + e5 * 0.65;
+      const evenEnergy = e2 + e4 * 0.8 + e6 * 0.6;
+      if (oddEnergy < evenEnergy * 0.42) continue;
+
+      const vThird = f0 * 1.25 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 1.25, binHz) : 0;
+      const v1 = f0 * 1.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 1.5, binHz) : 0;
+      const v2 = f0 * 2.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 2.5, binHz) : 0;
+      const v3 = f0 * 3.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 3.5, binHz) : 0;
+      const v4 = f0 * 4.5 < nyquist ? this.sampleSpecLinear(freqBytes, f0 * 4.5, binHz) : 0;
+
+      const pos = e1 + 0.82 * e2 + 0.72 * e3 + 0.58 * e4 + 0.44 * e5 + 0.32 * e6;
+      const valleyWeighted = 1.15 * vThird + 1.05 * v1 + 0.82 * v2 + 0.68 * v3 + 0.52 * v4;
+      const score = pos - 0.85 * valleyWeighted;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestHz = f0;
+        const contrast = clamp(
+          (pos - valleyWeighted * 1.12) / Math.max(0.14, pos + valleyWeighted),
+          0,
+          1
+        );
+        const levelScale = clamp(Math.max(e1, e2 * 0.85, score * 0.52) * 2.8, 0, 1);
         bestVoicing = contrast * levelScale;
       }
     }
@@ -690,7 +788,8 @@ export class RhythmInstrumentTracker {
     const startSample = n > 64 ? 12 : 0;
     const activeN = n - startSample;
     const minLag = Math.max(3, Math.floor(sr / 1100));
-    const maxLag = Math.min(Math.floor(sr / 135), Math.floor(activeN * 0.62));
+    const minPitchHz = len >= 1024 ? 76 : 135;
+    const maxLag = Math.min(Math.floor(sr / minPitchHz), Math.floor(activeN * 0.62));
     if (maxLag <= minLag + 2) {
       this.wavePitchHz = 0;
       this.wavePitchVoicing = 0;
@@ -906,6 +1005,14 @@ export class RhythmInstrumentTracker {
     const bPercMid1 = this.hzToBin(5800, sr, maxBin);
     const bHat0 = this.hzToBin(6200, sr, maxBin);
     const bHat1 = this.hzToBin(16000, sr, maxBin);
+    const bTrueSub0 = this.hzToBin(24, sr, maxBin);
+    const bTrueSub1 = this.hzToBin(72, sr, maxBin);
+    const bSpeechF1_0 = this.hzToBin(85, sr, maxBin);
+    const bSpeechF1_1 = this.hzToBin(880, sr, maxBin);
+    const bSpeechF2_0 = this.hzToBin(900, sr, maxBin);
+    const bSpeechF2_1 = this.hzToBin(2850, sr, maxBin);
+    const bSpeechSib0 = this.hzToBin(2600, sr, maxBin);
+    const bSpeechSib1 = this.hzToBin(9200, sr, maxBin);
 
     const kick = this.bandStats(freqBytes, bKick0, bKick1);
     const bass = this.bandStats(freqBytes, bKick1, bBass1);
@@ -915,6 +1022,10 @@ export class RhythmInstrumentTracker {
     const vocal = this.bandStats(freqBytes, bVocal0, bVocal1);
     const percMid = this.bandStats(freqBytes, bPercMid0, bPercMid1);
     const hat = this.bandStats(freqBytes, bHat0, bHat1);
+    const trueSub72 = this.bandStats(freqBytes, bTrueSub0, bTrueSub1);
+    const speechF1 = this.bandStats(freqBytes, bSpeechF1_0, bSpeechF1_1);
+    const speechF2 = this.bandStats(freqBytes, bSpeechF2_0, bSpeechF2_1);
+    const speechSib = this.bandStats(freqBytes, bSpeechSib0, bSpeechSib1);
 
     // Pitch centroids for melody (300–2800 Hz) and bassline (35–240 Hz)
     const rawCentroid = this.bandCentroid(freqBytes, bVocal0, bVocal1, this.smoothedCentroid);
@@ -1247,8 +1358,12 @@ export class RhythmInstrumentTracker {
     const vocalCrestNorm = clamp((vocal.crest - 1.7) / 4.2, 0, 1);
     const harmTonality = clamp(1 - harmonyBand.flatness * 1.28, 0, 1);
 
-    // 1-pole high-pass (~145 Hz) into monoHighScratch so 40-120 Hz sub-kicks/bass never mask 200-1000 Hz leads
-    const hpAlpha = 1 / (1 + (2 * Math.PI * 145) / sr);
+    // 1-pole high-pass (~78 Hz when syllabic speech is active so male speech 80-150 Hz tracks cleanly, ~145 Hz otherwise)
+    const hpCutoffHz =
+      trueSub72.energy < 0.16 && (this.speechModEma > 0.06 || this.smoothedSpeechPresence > 0.22)
+        ? 78
+        : 145;
+    const hpAlpha = 1 / (1 + (2 * Math.PI * hpCutoffHz) / sr);
     let hpPrevIn = len > 0 ? this.monoScratch[0] : 0;
     let hpPrevOut = 0;
     let sumHighSq = 0;
@@ -1269,11 +1384,13 @@ export class RhythmInstrumentTracker {
       this.estimateWaveformPitch(this.monoHighScratch, len, rmsHigh, sr);
     }
 
-    // Zero-alloc FFT Harmonic Comb / Subharmonic Summation (SHS) for Voice/Horn (155-1400 Hz) and Bass (36-240 Hz)
+    // Zero-alloc FFT Harmonic Comb / Subharmonic Summation (SHS) for Voice/Horn (155-1400 Hz), Speech (76-360 Hz), and Bass (36-240 Hz)
     const binHz = sr / this.fftSize;
     const nyquist = sr * 0.5;
     let voiceCombHz = 0;
     let voiceCombVoicing = 0;
+    let speechCombHz = 0;
+    let speechCombVoicing = 0;
     let bassCombHz = 0;
     let bassCombVoicing = 0;
 
@@ -1281,6 +1398,12 @@ export class RhythmInstrumentTracker {
       this.computeHarmonicComb(freqBytes, this.voiceCombFreqs, binHz, nyquist, false);
       voiceCombHz = this.combOutHz;
       voiceCombVoicing = this.combOutVoicing;
+
+      if (trueSub72.energy < 0.24) {
+        this.computeSpeechHarmonicComb(freqBytes, binHz, nyquist);
+        speechCombHz = this.combOutHz;
+        speechCombVoicing = this.combOutVoicing;
+      }
 
       this.computeHarmonicComb(freqBytes, this.bassCombFreqs, binHz, nyquist, true);
       bassCombHz = this.combOutHz;
@@ -1305,9 +1428,17 @@ export class RhythmInstrumentTracker {
         ? clamp(vocalTonality * 0.55 + vocalCrestNorm * 0.45, 0, 0.92)
         : 0;
 
+    const useLowSpeechComb =
+      speechCombVoicing >= 0.36 &&
+      speechCombHz >= 76 &&
+      (this.speechModEma > 0.055 || this.wavePitchVoicing > 0.46) &&
+      (voiceCombVoicing < 0.42 || speechCombVoicing > voiceCombVoicing * 1.04);
+
     const activePitchHz =
-      this.wavePitchVoicing >= 0.45 && this.wavePitchHz >= 145
+      this.wavePitchVoicing >= 0.45 && this.wavePitchHz >= 78
         ? this.wavePitchHz
+        : useLowSpeechComb
+        ? speechCombHz
         : voiceCombVoicing >= 0.38 && voiceCombHz > 0
         ? voiceCombHz
         : specVoicing >= 0.48 && specPeakHz >= 145 && specPeakHz <= 2400
@@ -1315,7 +1446,12 @@ export class RhythmInstrumentTracker {
         : 0;
     const rawVoicing = isSilent
       ? 0
-      : Math.max(this.wavePitchVoicing, voiceCombVoicing * 0.96, specVoicing * 0.85);
+      : Math.max(
+          this.wavePitchVoicing,
+          voiceCombVoicing * 0.96,
+          useLowSpeechComb ? speechCombVoicing * 0.96 : 0,
+          specVoicing * 0.85
+        );
     this.smoothedLeadVoicing +=
       (rawVoicing - this.smoothedLeadVoicing) * clamp(dt * (rawVoicing > this.smoothedLeadVoicing ? 16 : 9), 0.08, 0.6);
     if (this.smoothedLeadVoicing < 0.01) this.smoothedLeadVoicing = 0;
@@ -1329,8 +1465,8 @@ export class RhythmInstrumentTracker {
         this.smoothedLeadPitchHz > 0
           ? this.smoothedLeadPitchHz + (activePitchHz - this.smoothedLeadPitchHz) * clamp(dt * 18, 0.12, 0.65)
           : activePitchHz;
-      // Map musical register 95 Hz (G2) .. 960 Hz (B5) -> 0..1 logarithmically
-      const pitchNormTarget = clamp(Math.log2(this.smoothedLeadPitchHz / 95) / 3.35, 0, 1);
+      // Map musical & spoken register 82 Hz (E2 baritone) .. 915 Hz (A#5 soprano) -> 0..1 logarithmically
+      const pitchNormTarget = clamp(Math.log2(this.smoothedLeadPitchHz / 82) / 3.48, 0, 1);
       this.smoothedLeadPitchNorm += (pitchNormTarget - this.smoothedLeadPitchNorm) * clamp(dt * 15, 0.12, 0.6);
     } else if (isSilent) {
       this.smoothedLeadPitchHz = 0;
@@ -1338,6 +1474,112 @@ export class RhythmInstrumentTracker {
 
     const pitchJumpFlux = Math.abs(this.smoothedLeadPitchNorm - this.prevLeadPitchNorm) * 2.4;
     this.prevLeadPitchNorm = this.smoothedLeadPitchNorm;
+
+    // 3b. Conversational Speech Prosody, Vowel Formants (F1/F2), Consonant Crispness & 2-8 Hz Syllable Stream
+    const speechTractRaw = isSilent
+      ? 0
+      : clamp(speechF1.energy * 0.52 + speechF2.energy * 0.66 + speechSib.energy * 0.24, 0, 1);
+    const fastAlpha = speechTractRaw > this.speechFastEnv ? clamp(dt * 38, 0.2, 0.92) : clamp(dt * 18, 0.1, 0.7);
+    this.speechFastEnv += (speechTractRaw - this.speechFastEnv) * fastAlpha;
+    this.speechSlowEnv += (speechTractRaw - this.speechSlowEnv) * clamp(dt * 3.8, 0.02, 0.25);
+
+    const instSyllabicMod = isSilent
+      ? 0
+      : clamp(
+          Math.abs(this.speechFastEnv - this.speechSlowEnv) / Math.max(0.055, this.speechSlowEnv + 0.035),
+          0,
+          1.2
+        );
+    this.speechModEma +=
+      (instSyllabicMod - this.speechModEma) *
+      clamp(dt * (instSyllabicMod > this.speechModEma ? 10.5 : 4.6), 0.03, 0.6);
+    if (this.speechModEma < 0.005) this.speechModEma = 0;
+
+    const voicedSpeechFrame =
+      !isSilent &&
+      trueSub72.energy < 0.2 &&
+      speechF2.energy > 0.022 &&
+      ((speechCombVoicing >= 0.34 && speechCombHz >= 76 && speechCombHz <= 360) ||
+        (rawVoicing >= 0.48 && activePitchHz >= 76 && activePitchHz <= 440))
+        ? 1
+        : 0;
+    this.speechVoicedEma +=
+      (voicedSpeechFrame - this.speechVoicedEma) *
+      clamp(dt * (voicedSpeechFrame > this.speechVoicedEma ? 9.5 : 3.2), 0.02, 0.6);
+    if (this.speechVoicedEma < 0.005) this.speechVoicedEma = 0;
+
+    const syllableRawFlux = clamp(
+      speechF1.flux * 0.46 + speechF2.flux * 0.64 + speechSib.flux * 0.42 + pitchJumpFlux * 0.32,
+      0,
+      1
+    );
+    const syllableFired = this.syllableDet.step(
+      speechTractRaw,
+      syllableRawFlux,
+      timeSec,
+      dt,
+      isSilent || trueSub72.energy > 0.32
+    );
+
+    if (isSilent || speechTractRaw < 0.036) {
+      this.currentSilenceGapSec = Math.min(12, this.currentSilenceGapSec + dt);
+    } else if (syllableFired || speechTractRaw >= 0.055) {
+      this.currentSilenceGapSec = 0;
+    }
+
+    const rawVowelOpen =
+      !isSilent && rawVoicing > 0.22
+        ? clamp(
+            ((speechF1.energy * 0.48 + speechF2.energy * 0.88) /
+              Math.max(0.11, speechF1.energy * 0.85 + speechF2.energy * 0.5)) *
+              clamp(this.smoothedLeadVoicing * 1.4, 0.25, 1) *
+              0.72,
+            0,
+            1
+          )
+        : 0;
+    this.smoothedVowelOpenness +=
+      (rawVowelOpen - this.smoothedVowelOpenness) * clamp(dt * 18, 0.1, 0.65);
+    if (this.smoothedVowelOpenness < 0.008) this.smoothedVowelOpenness = 0;
+
+    const rawConsonant =
+      !isSilent && trueSub72.energy < 0.24
+        ? clamp(
+            (speechSib.energy * 0.52 + speechSib.flux * 0.78 + rawZcr * 0.44) *
+              clamp(1.18 - rawVoicing * 0.52, 0.35, 1),
+            0,
+            1
+          )
+        : 0;
+    this.smoothedConsonantCrispness +=
+      (rawConsonant - this.smoothedConsonantCrispness) *
+      clamp(dt * (rawConsonant > this.smoothedConsonantCrispness ? 36 : 14), 0.12, 0.85);
+    if (this.smoothedConsonantCrispness < 0.008) this.smoothedConsonantCrispness = 0;
+
+    const modScore = clamp((this.speechModEma - 0.11) / 0.22, 0, 1);
+    const voiceTractScore = clamp(this.speechVoicedEma * 1.42, 0, 1);
+    const noSubScore = clamp(1 - trueSub72.energy * 3.4 - this.rangeEnv[0] * 0.75, 0, 1);
+    const f2Presence = clamp((speechF2.energy - 0.018) / Math.max(0.04, speechF1.energy * 0.24), 0, 1);
+    const formantFocus = clamp(
+      ((speechF1.energy + speechF2.energy * 1.3) /
+        Math.max(0.08, trueSub72.energy * 2.2 + speechF1.energy + speechF2.energy + hat.energy * 1.15)) *
+        f2Presence,
+      0,
+      1
+    );
+    const rawSpeechPresence =
+      this.currentSilenceGapSec > 1.25
+        ? 0
+        : clamp(voiceTractScore * modScore * noSubScore * formantFocus * 1.65, 0, 1);
+    const speechPresenceRate =
+      rawSpeechPresence > this.smoothedSpeechPresence
+        ? 9.0
+        : this.currentSilenceGapSec > 1.1 || trueSub72.energy > 0.22 || modScore < 0.08
+        ? 5.5
+        : 1.4;
+    this.smoothedSpeechPresence +=
+      (rawSpeechPresence - this.smoothedSpeechPresence) * clamp(dt * speechPresenceRate, 0.015, 0.55);
+    if (this.smoothedSpeechPresence < 0.008) this.smoothedSpeechPresence = 0;
 
     // 4. Adaptive per-instrument onset triggers (5 legacy + 3 HPSS voice/harmony/percussion stems)
     const snareEnergy = clamp(snareBody.energy * 0.42 + snareCrack.energy * 0.58, 0, 1);
@@ -1355,15 +1597,28 @@ export class RhythmInstrumentTracker {
       isSilent
     );
 
-    // Voice/Solo Lead stem: rewards high tonality + spectral crest + voicing, suppresses broadband claps/noise
+    // Voice/Solo Lead stem: rewards high tonality + spectral crest + voicing + baritone/female speech formants
+    const speechBoost = this.smoothedSpeechPresence > 0.32 ? this.smoothedSpeechPresence * 0.45 : 0;
     const voiceGateFactor = clamp(
-      vocalTonality * 0.52 + vocalCrestNorm * 0.28 + this.smoothedLeadVoicing * 0.42 - midFlatness * 0.55,
+      vocalTonality * 0.52 +
+        vocalCrestNorm * 0.28 +
+        this.smoothedLeadVoicing * 0.42 +
+        speechBoost -
+        midFlatness * (this.smoothedSpeechPresence > 0.42 ? 0.25 : 0.55),
       0,
       1
     );
-    const voiceLeadRawEnergy = clamp(vocal.energy * (0.14 + voiceGateFactor * 1.15), 0, 1);
+    const vocalOrSpeechEnergy =
+      this.smoothedSpeechPresence > 0.35
+        ? Math.max(vocal.energy, speechTractRaw * 0.92)
+        : vocal.energy;
+    const vocalOrSpeechFlux =
+      this.smoothedSpeechPresence > 0.35
+        ? Math.max(vocal.flux, syllableRawFlux * 0.92)
+        : vocal.flux;
+    const voiceLeadRawEnergy = clamp(vocalOrSpeechEnergy * (0.14 + voiceGateFactor * 1.15), 0, 1);
     const voiceLeadRawFlux = clamp(
-      (vocal.flux * 0.82 + pitchJumpFlux * 0.35) * (0.2 + voiceGateFactor * 1.05),
+      (vocalOrSpeechFlux * 0.82 + pitchJumpFlux * 0.35) * (0.2 + voiceGateFactor * 1.05),
       0,
       1
     );
@@ -1465,7 +1720,11 @@ export class RhythmInstrumentTracker {
     }
 
     // 6. Rhythm Activity Gate & Audio Activity Gate — DROPS CLEANLY TO 0 WHEN RHYTHM STOPS!
-    const anyDrumHit = kickFired || snareFired || hatFired || percTransFired;
+    // Spoken consonants (p/t/k/s/sh) during unaccompanied speech must NOT masquerade as snare/hi-hat drum grooves
+    const isUnaccompaniedSpeech =
+      this.smoothedSpeechPresence > 0.44 && trueSub72.energy < 0.16 && !kickFired;
+    const anyDrumHit =
+      kickFired || (!isUnaccompaniedSpeech && (snareFired || hatFired || percTransFired));
     if (anyDrumHit) {
       this.lastRhythmHitSec = timeSec;
       this.rhythmActivity = 1.0;
@@ -1642,6 +1901,13 @@ export class RhythmInstrumentTracker {
     s.transientPan = this.smoothedTransientPan;
     s.leftActivity = this.smoothedLeftActivity;
     s.rightActivity = this.smoothedRightActivity;
+    s.speechPresence = this.smoothedSpeechPresence;
+    s.syllableHit = this.syllableDet.hit;
+    s.syllableOnset = syllableFired;
+    s.syllableCount = this.syllableDet.count;
+    s.vowelOpenness = this.smoothedVowelOpenness;
+    s.consonantCrispness = this.smoothedConsonantCrispness;
+    s.phraseGapSec = this.currentSilenceGapSec;
     return s;
   }
 
@@ -1653,6 +1919,12 @@ export class RhythmInstrumentTracker {
     const perc = Math.max(this.percTransDet.env, this.snareDet.env);
     const kick = this.kickDet.env;
     const bass = this.bassDet.env;
+
+    // Unaccompanied conversational human speech (baritone 80-155 Hz through soprano 165-360 Hz):
+    // Never misclassify spoken baritone fundamentals or crisp consonants as bass/chord beds or drum solos!
+    if (this.smoothedSpeechPresence > 0.42 && this.rangeEnv[0] < 0.34 && this.dropImpact < 0.35) {
+      return 'voice_lead';
+    }
 
     const multiStemCount =
       (kick > 0.26 ? 1 : 0) +
@@ -1785,6 +2057,12 @@ export class RhythmInstrumentTracker {
     s.transientPan = 0;
     s.leftActivity = 0;
     s.rightActivity = 0;
+    s.speechPresence = 0;
+    s.syllableHit = 0;
+    s.syllableOnset = false;
+    s.vowelOpenness = 0;
+    s.consonantCrispness = 0;
+    s.phraseGapSec = 0;
     return s;
   }
 }

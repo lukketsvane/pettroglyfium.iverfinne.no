@@ -14,6 +14,13 @@ export type DominantStemName =
   | 'bass'
   | 'air';
 
+export type AcousticScaleTier =
+  | 'stillness'
+  | 'spoken_word'
+  | 'solo_intimate'
+  | 'chamber_groove'
+  | 'full_ensemble';
+
 export interface AdaptiveStemLevels {
   kick: number;
   bass: number;
@@ -104,43 +111,96 @@ export interface AdaptiveAudioDirective {
   rightChoirWalk?: number;
   /** Monotonic musical chapter counter advancing on confirmed regimes, drops, and 16-beat phrases */
   phraseChapter?: number;
+  /** Hysteresis-stabilized 5-tier dynamic range scale from stillness & spoken word up to full ensemble */
+  scaleTier?: AcousticScaleTier;
+  /** Continuous multi-stem & spectral texture density (0 = silence, ~0.12 = speech/solo, ~0.5 = groove, 1 = full climax) */
+  acousticDensity?: number;
+  /** Conversational spoken-word confidence (0..1) */
+  speechConfidence?: number;
+  /** Syllable-locked discrete step accumulator (advances 1-to-1 on spoken syllables, holds still in breath pauses) */
+  syllableWalk?: number;
+  /** Crisp syllable articulation pulse (0..1) */
+  syllablePulse?: number;
+  /** Vowel jaw/F1-F2 formant openness (0..1) */
+  vowelOpenness?: number;
+  /** Plosive & sibilant consonant crispness (0..1) */
+  consonantCrispness?: number;
+  /** Current breath / inter-sentence pause duration in seconds */
+  phrasePauseSec?: number;
+  /** Monotonic spoken sentence / utterance counter advancing after breath pauses >= 0.28s */
+  utteranceIndex?: number;
 }
 
+const SPOKEN_WORD_SCENE_POOL: readonly PetroglyphSceneComposition[] = [
+  'idea_spoken_dialogue',
+  'adaptive_ensemble',
+  'idea_poetic_relics',
+  'idea_shadow_zig_zag',
+  'idea_three_registers',
+  'inspo_lineage_spire',
+];
+
+const SOLO_INTIMATE_SCENE_POOL: readonly PetroglyphSceneComposition[] = [
+  'idea_chamber_solo',
+  'adaptive_ensemble',
+  'idea_poetic_relics',
+  'idea_three_registers',
+  'inspo_lineage_spire',
+  'idea_heraldic_totem',
+];
+
 const REGIME_SCENE_POOLS: Record<MusicalRegime, readonly PetroglyphSceneComposition[]> = {
-  stillness: ['adaptive_ensemble', 'idea_three_registers', 'idea_labyrinth_sanctuary'],
-  voice_lead: [
+  stillness: [
+    'idea_poetic_relics',
+    'idea_chamber_solo',
+    'idea_three_registers',
     'adaptive_ensemble',
+    'idea_shadow_zig_zag',
+  ],
+  voice_lead: [
+    'idea_butterfly_portal',
+    'idea_shadow_zig_zag',
     'inspo_lineage_spire',
     'inspo_solar_river',
-    'idea_shaman_story',
+    'idea_hourglass_monolith',
+    'idea_stag_constellation',
+    'nn_totem_pillar',
   ],
   harmony_bed: [
-    'adaptive_ensemble',
+    'idea_twin_gyres',
+    'idea_oculus_ring_dance',
     'inspo_hollow_rosette',
     'inspo_geodesic_map',
-    'idea_ship_medallion',
+    'idea_void_chasm',
     'idea_labyrinth_sanctuary',
-  ],
-  percussion: [
-    'idea_checker_quilt',
-    'idea_hub_triskelion',
-    'idea_stag_constellation',
-    'inspo_hollow_rosette',
     'nn_sacred_clusters',
   ],
+  percussion: [
+    'idea_chevron_pyramid',
+    'idea_brick_ship_frieze',
+    'idea_checker_quilt',
+    'idea_hub_triskelion',
+    'inspo_hollow_rosette',
+    'nn_kaleidoscope',
+    'idea_ship_medallion',
+  ],
   groove: [
-    'idea_fjord_armada',
-    'idea_diagonal_wave',
+    'idea_twin_migration',
+    'idea_twin_gyres',
     'inspo_solar_river',
     'inspo_vortex_plume',
-    'idea_stag_constellation',
+    'idea_brick_ship_frieze',
+    'idea_fjord_armada',
+    'nn_twin_vortex',
   ],
   ensemble_climax: [
+    'idea_quad_tree_tapestry',
     'idea_solar_wall',
     'inspo_sanctuary_mural',
     'inspo_phylogeny_cloud',
-    'idea_heraldic_totem',
-    'idea_fjord_armada',
+    'idea_chevron_pyramid',
+    'nn_ceremonial_tapestry',
+    'idea_diagonal_wave',
   ],
 };
 
@@ -227,6 +287,24 @@ export class AdaptiveAudioDirector {
   private phraseChapter = 0;
   private chapterHoldSec = 0;
   private lastChapterBeat = 0;
+  private hasPickedInitialAutoComp = false;
+  private scaleTier: AcousticScaleTier = 'stillness';
+  private pendingScaleTier: AcousticScaleTier = 'stillness';
+  private pendingScaleTierSec = 0;
+  private smoothAcousticDensity = 0;
+  private smoothSpeechConfidence = 0;
+  private syllableWalk = 0;
+  private lastSyllableCount = 0;
+  private smoothSyllablePulse = 0;
+  private smoothVowelOpenness = 0;
+  private smoothConsonantCrispness = 0;
+  private phrasePauseSec = 0;
+  private maxSilenceInPauseSec = 0;
+  private hasSpokenSyllable = false;
+  private utteranceIndex = 0;
+  private lastChapterUtterance = 0;
+  private spokenPoolVisit = 0;
+  private soloPoolVisit = 0;
   private trackKey = '';
 
   public reset(trackKey = ''): void {
@@ -296,6 +374,24 @@ export class AdaptiveAudioDirector {
     this.phraseChapter = 0;
     this.chapterHoldSec = 0;
     this.lastChapterBeat = 0;
+    this.hasPickedInitialAutoComp = false;
+    this.scaleTier = 'stillness';
+    this.pendingScaleTier = 'stillness';
+    this.pendingScaleTierSec = 0;
+    this.smoothAcousticDensity = 0;
+    this.smoothSpeechConfidence = 0;
+    this.syllableWalk = 0;
+    this.lastSyllableCount = 0;
+    this.smoothSyllablePulse = 0;
+    this.smoothVowelOpenness = 0;
+    this.smoothConsonantCrispness = 0;
+    this.phrasePauseSec = 0;
+    this.maxSilenceInPauseSec = 0;
+    this.hasSpokenSyllable = false;
+    this.utteranceIndex = 0;
+    this.lastChapterUtterance = 0;
+    this.spokenPoolVisit = 0;
+    this.soloPoolVisit = 0;
   }
 
   public step(
@@ -354,6 +450,15 @@ export class AdaptiveAudioDirector {
         leftChoirWalk: this.leftChoirWalk,
         rightChoirWalk: this.rightChoirWalk,
         phraseChapter: this.phraseChapter,
+        scaleTier: 'stillness',
+        acousticDensity: 0,
+        speechConfidence: this.smoothSpeechConfidence,
+        syllableWalk: this.syllableWalk,
+        syllablePulse: 0,
+        vowelOpenness: 0,
+        consonantCrispness: 0,
+        phrasePauseSec: this.phrasePauseSec,
+        utteranceIndex: this.utteranceIndex,
       };
     }
 
@@ -414,13 +519,17 @@ export class AdaptiveAudioDirector {
     this.ranges.crackPerc = blend(this.ranges.crackPerc, targetCrackPerc, 42, 14.0);
     this.ranges.airShimmer = this.stems.air;
 
-    // 2. Smooth pitch, voicing, formants, register, and stereo antiphony field
+    // 2. Smooth pitch (with micro-tremor deadband), voicing, formants, register, and stereo antiphony field
     const targetPitch = clamp(r.leadPitchNorm ?? r.melodyCentroid ?? 0.48, 0, 1);
     const targetVoicing = clamp(r.leadVoicing ?? (targetVoice > 0.25 ? 0.5 : 0), 0, 1);
-    this.smoothPitchNorm += (targetPitch - this.smoothPitchNorm) * (1 - Math.exp(-safeDt * 12));
+    if (Math.abs(targetPitch - this.smoothPitchNorm) > 0.011) {
+      this.smoothPitchNorm += (targetPitch - this.smoothPitchNorm) * (1 - Math.exp(-safeDt * 8.5));
+    }
     this.smoothVoicing += (targetVoicing - this.smoothVoicing) * (1 - Math.exp(-safeDt * 10));
-    this.smoothPan += (r.stereoPan - this.smoothPan) * (1 - Math.exp(-safeDt * 11));
-    this.smoothSpread += (r.stereoSpread - this.smoothSpread) * (1 - Math.exp(-safeDt * 8));
+    if (Math.abs(r.stereoPan - this.smoothPan) > 0.012) {
+      this.smoothPan += (r.stereoPan - this.smoothPan) * (1 - Math.exp(-safeDt * 9));
+    }
+    this.smoothSpread += (r.stereoSpread - this.smoothSpread) * (1 - Math.exp(-safeDt * 7.5));
 
     const targetBassPitch = clamp(r.bassPitch ?? 0.35, 0, 1);
     const targetBassVoicing = isAudible ? clamp(r.bassVoicing ?? 0, 0, 1) : 0;
@@ -432,17 +541,21 @@ export class AdaptiveAudioDirector {
     const targetRegSpan = isAudible ? clamp(r.registerSpan ?? 0, 0, 1) : 0;
     const targetTransPan = isAudible ? clamp(r.transientPan ?? r.stereoPan, -1, 1) : 0;
 
-    this.smoothBassPitch += (targetBassPitch - this.smoothBassPitch) * (1 - Math.exp(-safeDt * 12));
+    if (Math.abs(targetBassPitch - this.smoothBassPitch) > 0.012) {
+      this.smoothBassPitch += (targetBassPitch - this.smoothBassPitch) * (1 - Math.exp(-safeDt * 8.5));
+    }
     this.smoothBassVoicing = blend(this.smoothBassVoicing, targetBassVoicing, 16, 9);
-    this.smoothHighMelodicPitch +=
-      (targetHighPitch - this.smoothHighMelodicPitch) * (1 - Math.exp(-safeDt * 14));
-    this.smoothFormantBrightness = blend(this.smoothFormantBrightness, targetFormant, 12, 8);
-    this.smoothHarmonicRichness = blend(this.smoothHarmonicRichness, targetRichness, 12, 8);
-    this.smoothRegisterLow = blend(this.smoothRegisterLow, targetRegLow, 12, 10);
-    this.smoothRegisterHigh = blend(this.smoothRegisterHigh, targetRegHigh, 12, 10);
-    this.smoothRegisterSpan = blend(this.smoothRegisterSpan, targetRegSpan, 12, 10);
+    if (Math.abs(targetHighPitch - this.smoothHighMelodicPitch) > 0.012) {
+      this.smoothHighMelodicPitch +=
+        (targetHighPitch - this.smoothHighMelodicPitch) * (1 - Math.exp(-safeDt * 9.5));
+    }
+    this.smoothFormantBrightness = blend(this.smoothFormantBrightness, targetFormant, 10, 7);
+    this.smoothHarmonicRichness = blend(this.smoothHarmonicRichness, targetRichness, 10, 7);
+    this.smoothRegisterLow = blend(this.smoothRegisterLow, targetRegLow, 10, 8);
+    this.smoothRegisterHigh = blend(this.smoothRegisterHigh, targetRegHigh, 10, 8);
+    this.smoothRegisterSpan = blend(this.smoothRegisterSpan, targetRegSpan, 10, 8);
     this.smoothTransientPan +=
-      (targetTransPan - this.smoothTransientPan) * (1 - Math.exp(-safeDt * 14));
+      (targetTransPan - this.smoothTransientPan) * (1 - Math.exp(-safeDt * 12));
 
     // Antiphony side with ~0.35s hysteresis on |transientPan| > 0.16
     let candSide: -1 | 0 | 1 = this.antiphonySide;
@@ -471,9 +584,9 @@ export class AdaptiveAudioDirector {
       this.pendingAntiphonySec = 0;
     }
 
-    // Sample melodic pitch contour every 75ms when voice/melody is sounding
+    // Sample melodic pitch contour calmly every 150ms when voice/melody is sounding (zero 75ms stair-jitter)
     this.pitchSampleTimer += safeDt;
-    if (this.pitchSampleTimer >= 0.075 && (this.stems.voice > 0.1 || this.stems.harmony > 0.12)) {
+    if (this.pitchSampleTimer >= 0.15 && (this.stems.voice > 0.1 || this.stems.harmony > 0.12)) {
       this.pitchSampleTimer = 0;
       for (let i = 0; i < PITCH_HISTORY_LEN - 1; i++) {
         this.pitchHistory[i] = this.pitchHistory[i + 1];
@@ -481,7 +594,7 @@ export class AdaptiveAudioDirector {
       this.pitchHistory[PITCH_HISTORY_LEN - 1] = this.smoothPitchNorm;
     }
 
-    // 3. Advance per-instrument audio-gated morphological walks (freeze cleanly when stem is silent!)
+    // 3. Advance per-instrument audio-gated morphological walks (crisp onsets + calm non-strobing legato glide)
     const voiceCount = r.voiceLeadCount ?? r.melodyCount;
     const harmCount = r.harmonyPadCount ?? 0;
     const percCount = Math.max(r.percTransientCount ?? 0, r.snareCount);
@@ -500,18 +613,18 @@ export class AdaptiveAudioDirector {
     this.lastBassCount = r.bassCount;
     this.lastAirCount = r.hatCount;
 
-    this.voiceWalk += dVoice * 1.0 + safeDt * this.stems.voice * 1.45 * react;
-    this.harmonyWalk += dHarm * 1.0 + safeDt * this.stems.harmony * 0.72 * react;
-    this.percWalk += dPerc * 1.5 + safeDt * this.stems.perc * 1.15 * react;
-    this.kickWalk += dKick * 1.2 + safeDt * this.stems.kick * 0.9 * react;
-    this.bassWalk += dBass * 0.9 + safeDt * this.stems.bass * 1.1 * react;
-    this.airWalk += dAir * 1.0 + safeDt * this.stems.air * 1.8 * react;
+    this.voiceWalk += dVoice * 1.0 + safeDt * this.stems.voice * 0.48 * react;
+    this.harmonyWalk += dHarm * 1.0 + safeDt * this.stems.harmony * 0.34 * react;
+    this.percWalk += dPerc * 1.2 + safeDt * this.stems.perc * 0.42 * react;
+    this.kickWalk += dKick * 1.0 + safeDt * this.stems.kick * 0.36 * react;
+    this.bassWalk += dBass * 0.95 + safeDt * this.stems.bass * 0.42 * react;
+    this.airWalk += dAir * 1.0 + safeDt * this.stems.air * 0.52 * react;
 
     const hmCount = r.highMelodicCount ?? 0;
     const dHm = Math.max(0, Math.min(4, hmCount - this.lastHighMelodicCount));
     this.lastHighMelodicCount = hmCount;
     if (isAudible) {
-      this.highMelodicWalk += dHm * 1.0 + safeDt * this.ranges.highMelodic * 1.35 * react;
+      this.highMelodicWalk += dHm * 1.0 + safeDt * this.ranges.highMelodic * 0.48 * react;
       const leftAct = clamp(
         r.leftActivity ?? (r.stereoPan < -0.1 ? r.audioActivity : r.audioActivity * 0.5),
         0,
@@ -524,11 +637,11 @@ export class AdaptiveAudioDirector {
       );
       if (leftAct > 0.04) {
         this.leftChoirWalk +=
-          safeDt * leftAct * (this.antiphonySide === -1 ? 1.45 : 0.85) * react;
+          safeDt * leftAct * (this.antiphonySide === -1 ? 0.68 : 0.4) * react;
       }
       if (rightAct > 0.04) {
         this.rightChoirWalk +=
-          safeDt * rightAct * (this.antiphonySide === 1 ? 1.45 : 0.85) * react;
+          safeDt * rightAct * (this.antiphonySide === 1 ? 0.68 : 0.4) * react;
       }
     }
 
@@ -538,6 +651,143 @@ export class AdaptiveAudioDirector {
     this.tempoClock += safeDt * beatsPerSec * rhythmicDrive * react;
     this.melodicFlow +=
       safeDt * (this.stems.voice * 1.2 + this.stems.harmony * 0.75 + this.stems.ambient * 0.35) * react;
+
+    // 4b. Speech prosody, 1-to-1 syllable articulation walk, breath-pause utterance counter & 5-tier dynamic density
+    const rawSpeech = clamp(r.speechPresence ?? 0, 0, 1);
+    const speechRate =
+      rawSpeech > this.smoothSpeechConfidence
+        ? 10.0
+        : (r.phraseGapSec ?? 0) > 1.1 || this.stems.kick > 0.28
+        ? 6.0
+        : 1.2;
+    this.smoothSpeechConfidence = blend(this.smoothSpeechConfidence, rawSpeech, 10.0, speechRate);
+    this.smoothVowelOpenness = blend(this.smoothVowelOpenness, isAudible ? clamp(r.vowelOpenness ?? 0, 0, 1) : 0, 22, 12);
+    this.smoothConsonantCrispness = blend(
+      this.smoothConsonantCrispness,
+      isAudible ? clamp(r.consonantCrispness ?? 0, 0, 1) : 0,
+      36,
+      15
+    );
+    this.smoothSyllablePulse = blend(
+      this.smoothSyllablePulse,
+      isAudible ? clamp(r.syllableHit ?? (r.voiceLeadHit ?? 0) * 0.85, 0, 1) : 0,
+      44,
+      13
+    );
+
+    const syllCount = r.syllableCount ?? voiceCount;
+    const dSyll = Math.max(0, Math.min(4, syllCount - this.lastSyllableCount));
+    this.lastSyllableCount = syllCount;
+
+    const speechQuietNow =
+      !isAudible ||
+      (r.phraseGapSec ?? 0) > 0.06 ||
+      (this.stems.voice < 0.075 && (r.syllableHit ?? 0) < 0.06 && dSyll === 0);
+
+    if (speechQuietNow) {
+      this.phrasePauseSec = Math.min(12, Math.max(this.phrasePauseSec + safeDt, r.phraseGapSec ?? 0));
+      this.maxSilenceInPauseSec = Math.max(this.maxSilenceInPauseSec, this.phrasePauseSec);
+    } else {
+      if (this.hasSpokenSyllable && this.maxSilenceInPauseSec >= 0.28 && (dSyll > 0 || this.stems.voice > 0.14)) {
+        this.utteranceIndex++;
+        this.maxSilenceInPauseSec = 0;
+      }
+      this.phrasePauseSec = 0;
+    }
+
+    if (isAudible && dSyll > 0) {
+      this.syllableWalk += dSyll;
+      this.hasSpokenSyllable = true;
+      this.maxSilenceInPauseSec = 0;
+    }
+
+    const soloSpeechDiscount =
+      this.stems.kick < 0.22
+        ? clamp((this.smoothSpeechConfidence - 0.18) / 0.42, 0, 1)
+        : 0;
+    const effBass = this.stems.bass * (1 - soloSpeechDiscount * 0.78);
+    const effHarm = this.stems.harmony * (1 - soloSpeechDiscount * 0.72);
+    const effPerc = this.stems.perc * (1 - soloSpeechDiscount * 0.72);
+
+    const activeLayerCount =
+      (this.stems.kick > 0.22 ? 1 : 0) +
+      (effBass > 0.22 ? 1 : 0) +
+      (effPerc > 0.22 ? 1 : 0) +
+      (effHarm > 0.22 ? 1 : 0) +
+      (this.stems.voice > 0.22 ? 1 : 0) +
+      (this.stems.air > 0.22 ? 1 : 0);
+    const stemEnergySum =
+      this.stems.kick * 1.15 +
+      effBass * 0.95 +
+      effPerc * 0.95 +
+      effHarm * 0.88 +
+      this.stems.voice * 0.72 +
+      this.stems.air * 0.62;
+    const layerNorm = clamp((activeLayerCount - 1) / 3.6, 0, 1);
+    const stemNorm = clamp(stemEnergySum / 2.75, 0, 1);
+    const activityDrive = clamp(
+      r.audioActivity * 0.24 + r.rhythmActivity * 0.28 + tempoConf * 0.14 + r.dropImpact * 0.26,
+      0,
+      0.72
+    );
+    const spectralBreadth = clamp(
+      this.smoothRegisterSpan * 0.2 + this.smoothHarmonicRichness * 0.18,
+      0,
+      0.34
+    );
+    const speechRestraint = 1 - soloSpeechDiscount * 0.64;
+    const rawDensity = !isAudible
+      ? 0
+      : clamp(
+          (layerNorm * 0.34 + stemNorm * 0.26 + activityDrive + spectralBreadth) * speechRestraint,
+          0.06,
+          1
+        );
+    this.smoothAcousticDensity = blend(this.smoothAcousticDensity, rawDensity, 7.5, 6.0);
+
+    const candTier: AcousticScaleTier = !isAudible && this.phrasePauseSec > 0.85
+      ? 'stillness'
+      : this.smoothSpeechConfidence >= 0.44 && this.stems.kick < 0.24 && r.dropImpact < 0.35
+      ? 'spoken_word'
+      : !isAudible && this.scaleTier === 'stillness'
+      ? 'stillness'
+      : this.smoothAcousticDensity >= 0.66 ||
+        r.dominantRole === 'ensemble_climax' ||
+        this.regime === 'ensemble_climax' ||
+        r.dropImpact > 0.48
+      ? 'full_ensemble'
+      : this.smoothAcousticDensity < 0.33 &&
+        r.rhythmActivity < 0.38 &&
+        tempoConf < 0.35 &&
+        this.stems.kick < 0.2 &&
+        activeLayerCount <= 2
+      ? 'solo_intimate'
+      : 'chamber_groove';
+
+    const prevScaleTier = this.scaleTier;
+    if (candTier !== this.scaleTier) {
+      if (candTier === this.pendingScaleTier) {
+        this.pendingScaleTierSec += safeDt;
+      } else {
+        this.pendingScaleTier = candTier;
+        this.pendingScaleTierSec = 0;
+      }
+      const tierConfirmSec =
+        this.scaleTier === 'stillness'
+          ? 0.28
+          : candTier === 'spoken_word' || candTier === 'full_ensemble'
+          ? 0.35
+          : candTier === 'stillness'
+          ? 1.2
+          : 0.72;
+      if (this.pendingScaleTierSec >= tierConfirmSec) {
+        this.scaleTier = candTier;
+        this.pendingScaleTierSec = 0;
+      }
+    } else {
+      this.pendingScaleTier = candTier;
+      this.pendingScaleTierSec = 0;
+    }
 
     // 5. Hysteresis-stabilized musical regime + source-aware auto scene transitions
     const rawRegime: MusicalRegime = r.dominantRole ?? 'stillness';
@@ -584,11 +834,13 @@ export class AdaptiveAudioDirector {
           chapterAdvanced = true;
         }
 
-        // Shift auto scene smoothly when a genuine new musical section begins (min 9s hold so scenes breathe!)
-        if (this.autoCompHoldSec >= 9.0 && rawRegime !== 'stillness') {
-          const pool = REGIME_SCENE_POOLS[rawRegime];
-          const visit = this.regimeVisitCount[rawRegime]++;
-          const nextComp = pool[visit % pool.length];
+        // Shift auto scene smoothly when a genuine new musical section begins (immediate on first exit from stillness, min 4.5s hold thereafter!)
+        if (
+          rawRegime !== 'stillness' &&
+          (!this.hasPickedInitialAutoComp || this.autoCompHoldSec >= 4.5)
+        ) {
+          const nextComp = this.pickNextAutoScene(rawRegime, this.scaleTier);
+          this.hasPickedInitialAutoComp = true;
           if (nextComp !== this.activeAutoComp) {
             this.activeAutoComp = nextComp;
             this.autoCompHoldSec = 0;
@@ -600,31 +852,63 @@ export class AdaptiveAudioDirector {
       this.pendingRegimeSec = 0;
     }
 
-    // Advance phraseChapter on confirmed drops or 16/32-beat phrases when active
-    if (!chapterAdvanced && isAudible && this.regime !== 'stillness') {
-      const dropTrigger = r.dropImpact > 0.55 && this.chapterHoldSec >= 4.0;
+    // Immediate scale-tier choreography shift when entering or transitioning across tiers
+    if (
+      prevScaleTier !== this.scaleTier &&
+      this.scaleTier !== 'stillness' &&
+      (this.scaleTier === 'spoken_word' || this.autoCompHoldSec >= 2.2)
+    ) {
+      const activeReg = this.regime === 'stillness' ? (rawRegime === 'stillness' ? 'voice_lead' : rawRegime) : this.regime;
+      const nextComp = this.pickNextAutoScene(activeReg, this.scaleTier);
+      this.hasPickedInitialAutoComp = true;
+      if (nextComp !== this.activeAutoComp) {
+        this.activeAutoComp = nextComp;
+        this.autoCompHoldSec = 0;
+      }
+    }
+
+    // Advance phraseChapter on confirmed drops, 16-beat musical bars, spoken sentence pairs, or sustained 6.5s phrases
+    if (!chapterAdvanced && isAudible && (this.regime !== 'stillness' || this.scaleTier === 'spoken_word')) {
+      const dropTrigger = r.dropImpact > 0.48 && this.chapterHoldSec >= 3.2;
       const beatPhraseTrigger =
         r.beatCount > 0 &&
         r.beatCount !== this.lastChapterBeat &&
         r.beatCount % 16 === 0 &&
-        r.rhythmActivity > 0.35 &&
-        this.chapterHoldSec >= 5.0;
-      if (dropTrigger || beatPhraseTrigger) {
+        r.rhythmActivity > 0.28 &&
+        this.chapterHoldSec >= 4.5;
+      const speechPhraseTrigger =
+        this.utteranceIndex > 0 &&
+        this.utteranceIndex !== this.lastChapterUtterance &&
+        this.utteranceIndex % 2 === 0 &&
+        this.chapterHoldSec >= 3.2;
+      const sustainedPhraseTrigger = this.chapterHoldSec >= 6.8;
+      if (dropTrigger || beatPhraseTrigger || speechPhraseTrigger || sustainedPhraseTrigger) {
         this.phraseChapter++;
         this.chapterHoldSec = 0;
         this.lastChapterBeat = r.beatCount;
+        this.lastChapterUtterance = this.utteranceIndex;
+        chapterAdvanced = true;
       }
     }
 
-    // Also allow gentle phrase rotation if staying in the same active regime for >24 seconds on a climax/drop
+    // Automatic programme scene swap on phrase chapters, drops, utterances, and musical cadences (~5.5–7.8s)
+    const hasMusicalSwapTrigger =
+      chapterAdvanced ||
+      r.dropImpact > 0.42 ||
+      r.kickOnset ||
+      r.snareOnset ||
+      dVoice > 0 ||
+      dSyll > 0 ||
+      this.autoCompHoldSec >= 7.8;
     if (
-      this.autoCompHoldSec >= 24.0 &&
-      this.regime !== 'stillness' &&
-      (r.dropImpact > 0.42 || (r.beatCount > 0 && r.beatCount % 32 === 0 && r.kickOnset))
+      isAudible &&
+      (this.regime !== 'stillness' || this.scaleTier === 'spoken_word') &&
+      this.autoCompHoldSec >= 5.5 &&
+      hasMusicalSwapTrigger
     ) {
-      const pool = REGIME_SCENE_POOLS[this.regime];
-      const visit = this.regimeVisitCount[this.regime]++;
-      this.activeAutoComp = pool[visit % pool.length];
+      const activeReg = this.regime === 'stillness' ? 'voice_lead' : this.regime;
+      this.activeAutoComp = this.pickNextAutoScene(activeReg, this.scaleTier);
+      this.hasPickedInitialAutoComp = true;
       this.autoCompHoldSec = 0;
     }
 
@@ -669,11 +953,49 @@ export class AdaptiveAudioDirector {
       leftChoirWalk: this.leftChoirWalk,
       rightChoirWalk: this.rightChoirWalk,
       phraseChapter: this.phraseChapter,
+      scaleTier: this.scaleTier,
+      acousticDensity: this.smoothAcousticDensity,
+      speechConfidence: this.smoothSpeechConfidence,
+      syllableWalk: this.syllableWalk,
+      syllablePulse: this.smoothSyllablePulse,
+      vowelOpenness: this.smoothVowelOpenness,
+      consonantCrispness: this.smoothConsonantCrispness,
+      phrasePauseSec: this.phrasePauseSec,
+      utteranceIndex: this.utteranceIndex,
     };
+  }
+
+  private pickNextAutoScene(
+    regime: MusicalRegime,
+    tier: AcousticScaleTier
+  ): PetroglyphSceneComposition {
+    if (tier === 'spoken_word') {
+      let cand = SPOKEN_WORD_SCENE_POOL[this.spokenPoolVisit++ % SPOKEN_WORD_SCENE_POOL.length];
+      if (cand === this.activeAutoComp && SPOKEN_WORD_SCENE_POOL.length > 1) {
+        cand = SPOKEN_WORD_SCENE_POOL[this.spokenPoolVisit++ % SPOKEN_WORD_SCENE_POOL.length];
+      }
+      return cand;
+    }
+    if (tier === 'solo_intimate' && (regime === 'voice_lead' || regime === 'harmony_bed')) {
+      let cand = SOLO_INTIMATE_SCENE_POOL[this.soloPoolVisit++ % SOLO_INTIMATE_SCENE_POOL.length];
+      if (cand === this.activeAutoComp && SOLO_INTIMATE_SCENE_POOL.length > 1) {
+        cand = SOLO_INTIMATE_SCENE_POOL[this.soloPoolVisit++ % SOLO_INTIMATE_SCENE_POOL.length];
+      }
+      return cand;
+    }
+    const pool = REGIME_SCENE_POOLS[regime];
+    let cand = pool[this.regimeVisitCount[regime]++ % pool.length];
+    if (cand === this.activeAutoComp && pool.length > 1) {
+      cand = pool[this.regimeVisitCount[regime]++ % pool.length];
+    }
+    return cand;
   }
 
   private pickDominantStem(audioActivity: number): DominantStemName {
     if (audioActivity < 0.055) return 'stillness';
+    if (this.smoothSpeechConfidence >= 0.44 && this.stems.kick < 0.24) {
+      return 'voice';
+    }
     const pairs: Array<[DominantStemName, number]> = [
       ['voice', this.stems.voice * 1.12],
       ['percussion', this.stems.perc * 1.06],

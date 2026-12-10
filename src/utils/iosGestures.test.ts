@@ -330,3 +330,54 @@ test('1-finger vertical drag scrubs continuously across intermediate morphologic
   assert.ok(Math.abs(netViews - 60 / (844 * 0.42)) < 1e-9);
   ctrl.dispose();
 });
+
+test('3-finger tap (simultaneous and staggered touch-down/lift) toggles auto-composite programme without misfiring play or reseed', () => {
+  const actions: IosGestureAction[] = [];
+  const ctrl = new IosStageGestureController({
+    onAction: (a) => actions.push(a),
+    getRect: () => IPHONE_RECT,
+  });
+
+  // 1. Simultaneous 3-finger tap -> toggle-auto-scene (turns OFF)
+  ctrl.handleTouchStart(
+    [
+      { id: 1, x: 110, y: 420 },
+      { id: 2, x: 195, y: 416 },
+      { id: 3, x: 280, y: 422 },
+    ],
+    100
+  );
+  ctrl.handleTouchEnd(0, 260);
+  assert.deepEqual(actions, [{ type: 'toggle-auto-scene' }]);
+
+  // 2. Staggered human 3-finger tap (1 -> 2 -> 3 down, slight 4px finger jitter, 3 -> 2 -> 1 -> 0 up over 450ms) -> toggle-auto-scene (turns ON)
+  actions.length = 0;
+  ctrl.handleTouchStart([{ id: 10, x: 112, y: 430 }], 500);
+  ctrl.handleTouchStart(
+    [
+      { id: 10, x: 113, y: 431 },
+      { id: 11, x: 196, y: 428 },
+    ],
+    522
+  );
+  ctrl.handleTouchStart(
+    [
+      { id: 10, x: 113, y: 431 },
+      { id: 11, x: 196, y: 428 },
+      { id: 12, x: 278, y: 432 },
+    ],
+    540
+  );
+  ctrl.handleTouchMove([
+    { id: 10, x: 116, y: 433 },
+    { id: 11, x: 199, y: 430 },
+    { id: 12, x: 281, y: 434 },
+  ]);
+  ctrl.handleTouchEnd(2, 930);
+  ctrl.handleTouchEnd(1, 955);
+  ctrl.handleTouchEnd(0, 980);
+
+  assert.deepEqual(actions, [{ type: 'toggle-auto-scene' }]);
+  ctrl.dispose();
+});
+

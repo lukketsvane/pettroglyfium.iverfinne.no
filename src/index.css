@@ -5,7 +5,7 @@
   :root {
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
-    --studio-accent: #F59E0B;
+    --studio-accent: #FFFFFF;
   }
 
   html,
@@ -22,7 +22,7 @@
     overflow: hidden;
     font-family: var(--font-sans);
     background-color: #000000;
-    color: #E6ECF5;
+    color: #FFFFFF;
     overscroll-behavior: none;
     touch-action: none;
     -webkit-user-select: none;

@@ -417,3 +417,203 @@ test('All 7 inspo scenes are registered in COMPOSITION_MODES, SUITE_SCENES, and 
     );
   }
 });
+
+function addSpokenSyllableFrame(
+  freq: Uint8Array,
+  left: Float32Array,
+  right: Float32Array,
+  f0Hz: number,
+  syllableEnv: number,
+  isOpenVowel: boolean,
+  hasConsonantBurst: boolean,
+  tSec: number
+) {
+  // Formant-shaped speech harmonics (F1 ~ 520-720 Hz when open, ~280 Hz when closed; F2 ~ 1450-2100 Hz)
+  const f1Center = isOpenVowel ? 660 : 310;
+  const f2Center = isOpenVowel ? 1380 : 2050;
+  for (let h = 1; h <= 14; h++) {
+    const hz = f0Hz * h;
+    if (hz > 4200) break;
+    const f1Gain = Math.exp(-Math.pow((hz - f1Center) / 290, 2));
+    const f2Gain = 0.72 * Math.exp(-Math.pow((hz - f2Center) / 460, 2));
+    const baseRoll = 0.42 / Math.pow(h, 0.55);
+    const hAmp = syllableEnv * Math.min(1, baseRoll + f1Gain * 0.68 + f2Gain * 0.52);
+    const bin = hzToBin(hz);
+    const mag = Math.min(255, Math.round(hAmp * 238));
+    freq[bin] = Math.max(freq[bin], mag);
+    if (bin > 0) freq[bin - 1] = Math.max(freq[bin - 1], Math.round(mag * 0.38));
+    if (bin < BIN_COUNT - 1) freq[bin + 1] = Math.max(freq[bin + 1], Math.round(mag * 0.38));
+  }
+
+  if (hasConsonantBurst) {
+    const s0 = hzToBin(3400);
+    const s1 = hzToBin(6800);
+    for (let b = s0; b <= s1; b += 2) {
+      freq[b] = Math.max(freq[b], Math.min(255, Math.round(0.46 * 195)));
+    }
+  }
+
+  for (let i = 0; i < left.length; i++) {
+    const ts = tSec + i / SR;
+    let s = 0;
+    for (let h = 1; h <= 6; h++) {
+      s += (syllableEnv / Math.pow(h, 0.7)) * Math.sin(2 * Math.PI * f0Hz * h * ts);
+    }
+    if (hasConsonantBurst) {
+      s += 0.12 * Math.sin(2 * Math.PI * 4800 * ts);
+    }
+    left[i] += s * 0.36;
+    right[i] += s * 0.36;
+  }
+}
+
+test('Unaccompanied male baritone (112 Hz) and female speech (205 Hz) track prosody, syllables, breath pauses, and scale across 5 dynamic tiers', () => {
+  const dt = 1 / 60;
+
+  for (const speaker of [
+    { label: 'male baritone speech (112 Hz)', baseF0: 112 },
+    { label: 'female conversational speech (205 Hz)', baseF0: 205 },
+  ]) {
+    const tracker = new RhythmInstrumentTracker(FFT_SIZE);
+    const director = new AdaptiveAudioDirector();
+    let rs: RhythmSyncState = tracker.readStandby(0);
+    let dir = director.step(rs, dt, true, 1.15, `speech-${speaker.baseF0}`);
+
+    // Sentence 1: 1.6s of 4.2 Hz syllabic modulation with prosodic F0 inflection
+    for (let step = 0; step < 96; step++) {
+      const t = step * dt;
+      const { freq, left, right } = makeSilentBuffers();
+      const sylPhase = (t * 4.2) % 1;
+      const sylEnv = sylPhase < 0.68 ? Math.sin((sylPhase / 0.68) * Math.PI) * 0.88 : 0.03;
+      const f0 = speaker.baseF0 * (1 + 0.14 * Math.sin(t * 2.3));
+      const hasConsonant = sylPhase < 0.09;
+      const isOpen = sylPhase >= 0.18 && sylPhase <= 0.55;
+      if (sylEnv > 0.05 || hasConsonant) {
+        addSpokenSyllableFrame(freq, left, right, f0, sylEnv, isOpen, hasConsonant, t);
+      }
+      rs = tracker.analyzeLive(freq, left, right, SR, t);
+      dir = director.step(rs, dt, true, 1.15, `speech-${speaker.baseF0}`);
+    }
+
+    assert.ok(
+      (rs.speechPresence ?? 0) > 0.45,
+      `${speaker.label}: expected speechPresence > 0.45, got ${rs.speechPresence}`
+    );
+    assert.equal(rs.dominantRole, 'voice_lead', `${speaker.label}: expected dominantRole === 'voice_lead'`);
+    assert.ok(
+      (rs.syllableCount ?? 0) >= 3,
+      `${speaker.label}: expected >= 3 detected syllables, got ${rs.syllableCount}`
+    );
+    assert.equal(
+      dir.scaleTier,
+      'spoken_word',
+      `${speaker.label}: expected scaleTier === 'spoken_word', got ${dir.scaleTier}`
+    );
+    const speechDensity = dir.acousticDensity ?? 1;
+    assert.ok(
+      speechDensity < 0.34,
+      `${speaker.label}: unaccompanied speech must stay intimate (<0.34 density), got ${speechDensity}`
+    );
+    const walkBeforePause = dir.syllableWalk ?? 0;
+
+    // Breath pause: 0.45s of silence between sentences -> syllableWalk freezes & phraseGapSec accumulates
+    for (let step = 96; step < 123; step++) {
+      const t = step * dt;
+      const { freq, left, right } = makeSilentBuffers();
+      rs = tracker.analyzeLive(freq, left, right, SR, t);
+      dir = director.step(rs, dt, true, 1.15, `speech-${speaker.baseF0}`);
+    }
+    assert.equal(dir.syllableWalk, walkBeforePause, 'syllableWalk must hold completely still during breath pause');
+    assert.ok((rs.phraseGapSec ?? 0) >= 0.28, `expected breath pause >= 0.28s, got ${rs.phraseGapSec}`);
+
+    // Sentence 2 resumes -> utteranceIndex increments cleanly
+    for (let step = 123; step < 165; step++) {
+      const t = step * dt;
+      const { freq, left, right } = makeSilentBuffers();
+      const sylPhase = ((t - 2.05) * 4.0) % 1;
+      const sylEnv = sylPhase < 0.68 ? Math.sin((sylPhase / 0.68) * Math.PI) * 0.9 : 0.03;
+      addSpokenSyllableFrame(freq, left, right, speaker.baseF0 * 1.08, sylEnv, true, sylPhase < 0.08, t);
+      rs = tracker.analyzeLive(freq, left, right, SR, t);
+      dir = director.step(rs, dt, true, 1.15, `speech-${speaker.baseF0}`);
+    }
+    assert.ok(
+      (dir.utteranceIndex ?? 0) >= 1,
+      `${speaker.label}: expected utteranceIndex >= 1 after resuming from breath pause, got ${dir.utteranceIndex}`
+    );
+
+    // Transition to full multi-stem ensemble climax -> scaleTier & acousticDensity expand dramatically
+    for (let step = 165; step < 260; step++) {
+      const t = step * dt;
+      const { freq, left, right } = makeSilentBuffers();
+      addSubKick(freq, left, right, step % 15 < 4 ? 0.95 : 0.35, t);
+      addHarmonicSignal(freq, left, right, 130.8, 0.72, t, 4);
+      addHarmonicSignal(freq, left, right, 196.0, 0.68, t, 4);
+      addHarmonicSignal(freq, left, right, 523.25, 0.85, t, 4);
+      if (step % 8 < 2) addBroadbandClap(freq, left, right, 0.82, step);
+      rs = tracker.analyzeLive(freq, left, right, SR, t);
+      dir = director.step(rs, dt, true, 1.15, `speech-${speaker.baseF0}`);
+    }
+    assert.equal(dir.scaleTier, 'full_ensemble', `expected full_ensemble on multi-stem drop, got ${dir.scaleTier}`);
+    assert.ok(
+      (dir.acousticDensity ?? 0) > speechDensity * 2.2 && (dir.acousticDensity ?? 0) > 0.62,
+      `expected full ensemble density (${dir.acousticDensity}) > 2.2x speech density (${speechDensity})`
+    );
+  }
+});
+
+test('AdaptiveAudioDirector automatically swaps scenes and advances chapters on steady audio while suppressing pitch micro-jitter', () => {
+  const tracker = new RhythmInstrumentTracker(FFT_SIZE);
+  const base = tracker.readStandby(0);
+  const director = new AdaptiveAudioDirector();
+  const dt = 1 / 60;
+
+  // 1. Sub-threshold pitch micro-tremor (+-0.008 around 0.48) must produce ZERO leadPitchNorm jitter
+  const first = director.step(
+    { ...base, audioActivity: 0.65, voiceLeadEnv: 0.6, leadPitchNorm: 0.48, dominantRole: 'voice_lead' },
+    dt,
+    true,
+    1.15,
+    'jitter-and-swap'
+  );
+  const heldPitch = first.leadPitchNorm;
+  for (let i = 0; i < 40; i++) {
+    const tremor = 0.48 + (i % 2 === 0 ? 0.008 : -0.008);
+    const next = director.step(
+      { ...base, audioActivity: 0.65, voiceLeadEnv: 0.6, leadPitchNorm: tremor, dominantRole: 'voice_lead' },
+      dt,
+      true,
+      1.15,
+      'jitter-and-swap'
+    );
+    assert.equal(next.leadPitchNorm, heldPitch, 'sub-threshold pitch tremor must not jitter leadPitchNorm');
+  }
+
+  // 2. Steady groove over 18 seconds (even with zero drops) automatically transitions across >= 3 distinct scenes & chapters
+  const seenScenes = new Set<PetroglyphSceneComposition>();
+  let endDir = first;
+  for (let step = 0; step < 18 * 60; step++) {
+    endDir = director.step(
+      {
+        ...base,
+        audioActivity: 0.75,
+        rhythmActivity: 0.68,
+        kickEnv: 0.55,
+        bassEnv: 0.5,
+        dominantRole: 'groove',
+        kickOnset: step % 30 === 0,
+        beatCount: Math.floor(step / 30),
+      },
+      dt,
+      true,
+      1.15,
+      'jitter-and-swap'
+    );
+    seenScenes.add(endDir.autoComposition);
+  }
+  assert.ok(
+    seenScenes.size >= 3,
+    `expected automatic programme to rotate through >= 3 scenes in 18s, got ${seenScenes.size}: [${[...seenScenes].join(', ')}]`
+  );
+  assert.ok((endDir.phraseChapter ?? 0) >= 2, `expected phraseChapter >= 2 for automatic effect cycling, got ${endDir.phraseChapter}`);
+});
+

@@ -38,6 +38,15 @@ export type AdaptiveDirectiveCompat = AdaptiveAudioDirective & {
   leftChoirWalk?: number;
   rightChoirWalk?: number;
   phraseChapter?: number;
+  scaleTier?: 'stillness' | 'spoken_word' | 'solo_intimate' | 'chamber_groove' | 'full_ensemble';
+  acousticDensity?: number;
+  speechConfidence?: number;
+  syllableWalk?: number;
+  syllablePulse?: number;
+  vowelOpenness?: number;
+  consonantCrispness?: number;
+  phrasePauseSec?: number;
+  utteranceIndex?: number;
 };
 
 export type EmitAdaptivePlacementFn = (
@@ -372,6 +381,127 @@ export function drawAdaptiveEnsembleScene(
     const wingY = h * 0.73;
     drawSolid(twinL, cx - wingX, wingY, wingSz, 0, 1.0, PURE_WHITE, 0.92, false, false);
     drawSolid(twinR, cx + wingX, wingY, wingSz, 0, 1.0, PURE_WHITE, 0.92, true, false);
+    return;
+  }
+
+  // -------------------------------------------------------------------------
+  // 0b. CONVERSATIONAL SPOKEN-WORD STORYTELLER & PROSODIC UTTERANCE STAGE
+  //     Activated on natural human speech (podcast, monologue, poetry, dialogue):
+  //     Poised human orator on western podium + 1-to-1 syllable-stepped carved
+  //     utterance script tracing prosodic pitch inflection + sentence memory witness.
+  //     Strictly upright (rot=0), fixed architectural sizes, zero overlap, pure #FFFFFF.
+  // -------------------------------------------------------------------------
+  const speechConf = directive.speechConfidence ?? 0;
+  if (
+    (speechConf >= 0.45 || directive.scaleTier === 'spoken_word') &&
+    stems.kick < 0.24 &&
+    regime !== 'percussion' &&
+    regime !== 'ensemble_climax'
+  ) {
+    const syllStep = Math.floor(directive.syllableWalk ?? directive.voiceWalk);
+    const vowelOpen = directive.vowelOpenness ?? brightness;
+    const consonantCrisp = directive.consonantCrispness ?? 0;
+    const utteranceIdx = Math.max(0, Math.floor(directive.utteranceIndex ?? 0));
+    const oratorPref: 'tall' | 'compact' | 'neutral' =
+      vowelOpen > 0.54 ? 'tall' : vowelOpen < 0.4 ? 'compact' : 'neutral';
+
+    // 9-step prosodic pitch inflection altitude for the human orator
+    const oratorPitchStep = Math.round((0.5 - clamp01(directive.leadPitchNorm)) * 8); // -4 (high) .. +4 (low)
+    const prosodyStepPx = h * (isPortrait ? 0.026 : 0.03);
+    const oratorX = isPortrait ? w * 0.23 : w * 0.21;
+    const oratorY = Math.max(
+      heroSz * 0.75,
+      Math.min(h - heroSz * 0.75, cy + oratorPitchStep * prosodyStepPx)
+    );
+
+    const oratorGlyph = pickMorphGlyph(
+      archive,
+      'humans',
+      syllStep + utteranceIdx * 3,
+      activeCollection,
+      oratorPref
+    );
+    drawSolid(oratorGlyph, oratorX, oratorY, heroSz, 0, 1.0, PURE_WHITE, 1.02, false, false);
+
+    // Horizontal Living Utterance Script: 4 (portrait) or 5 (desktop) carved word slots stepping 1-to-1 on syllables
+    const slotCount = isPortrait ? 4 : 5;
+    const scriptStartX = isPortrait ? w * 0.46 : w * 0.38;
+    const scriptEndX = isPortrait ? w * 0.88 : w * 0.85;
+    const scriptSpan = scriptEndX - scriptStartX;
+    const history = directive.pitchHistory;
+
+    for (let s = 0; s < slotCount; s++) {
+      const age = slotCount - 1 - s; // 0 = newest spoken syllable on right, oldest on left
+      const wordToken = Math.max(0, syllStep - age);
+      const u = slotCount > 1 ? s / (slotCount - 1) : 0.5;
+      const sx = scriptStartX + u * scriptSpan;
+      const histIdx = Math.max(0, history.length - 1 - age * 2);
+      const histPitch = history[histIdx] ?? directive.leadPitchNorm;
+      const wordPitchStep = quantizePitchStaff7(histPitch);
+      const sy = Math.max(
+        echoSz * 0.9,
+        Math.min(h - echoSz * 0.9, cy + wordPitchStep * prosodyStepPx * 1.15)
+      );
+
+      const isConsonantPunct =
+        (age === 0 && consonantCrisp > 0.44) || (wordToken + utteranceIdx) % 4 === 3;
+      const wordCol: V4CollectionId = isConsonantPunct
+        ? 'symbols'
+        : age % 2 === 0
+        ? 'humans'
+        : 'entire_corpus_highlight';
+      const wordPref: 'tall' | 'compact' | 'neutral' = isConsonantPunct
+        ? 'compact'
+        : histPitch > 0.54
+        ? 'tall'
+        : histPitch < 0.4
+        ? 'compact'
+        : 'neutral';
+      const wordGlyph = pickMorphGlyph(
+        archive,
+        wordCol,
+        wordToken * 3 + utteranceIdx * 5 + s,
+        activeCollection,
+        wordPref
+      );
+      drawSolid(
+        wordGlyph,
+        sx,
+        sy,
+        echoSz,
+        0,
+        1.0,
+        PURE_WHITE,
+        age === 0 ? 1.0 : 0.94,
+        wordToken % 2 === 1 && !isConsonantPunct,
+        false
+      );
+    }
+
+    // Upper Utterance Memory Witness: when speaker completes a sentence & breathes, preserve a calm 2-glyph witness above
+    if (utteranceIdx > 0) {
+      const memY = isPortrait ? h * 0.18 : h * 0.19;
+      const memXs = [scriptStartX + scriptSpan * 0.25, scriptStartX + scriptSpan * 0.75];
+      for (let m = 0; m < memXs.length; m++) {
+        const memG = pickMorphGlyph(
+          archive,
+          m === 0 ? 'cross_corpus_matches' : 'symbols',
+          utteranceIdx * 7 + m * 11,
+          activeCollection,
+          'compact'
+        );
+        drawSolid(memG, memXs[m], memY, crownSz, 0, 1.0, PURE_WHITE, 0.9, m === 1, false);
+      }
+    }
+
+    // Stereo Dialogue Respondent: if a second voice answers on the right channel, stand a respondent listener below-east
+    if (antiphonySide === 1) {
+      const respX = isPortrait ? w * 0.82 : w * 0.86;
+      const respY = isPortrait ? h * 0.79 : h * 0.78;
+      const respStep = Math.floor(directive.rightChoirWalk ?? syllStep);
+      const respG = pickMorphGlyph(archive, 'humans', respStep + 9, activeCollection, 'tall');
+      drawSolid(respG, respX, respY, vesselOuterSz, 0, 1.0, PURE_WHITE, 0.96, true, false);
+    }
     return;
   }
 

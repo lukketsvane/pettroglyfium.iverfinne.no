@@ -539,3 +539,111 @@ test('Full multi-stratum chorus maintains zero pairwise overlap between Stratum 
     }
   }
 });
+
+test('Spoken-word storyteller stage renders human-proportioned zero-overlap carvings, steps 1-to-1 on syllables, and expands >=2.5x on ensemble climax', () => {
+  const baseSpoken = makeDirective({
+    regime: 'voice_lead',
+    dominantStem: 'voice',
+    scaleTier: 'spoken_word',
+    speechConfidence: 0.84,
+    acousticDensity: 0.18,
+    syllableWalk: 6,
+    utteranceIndex: 0,
+    vowelOpenness: 0.65,
+    consonantCrispness: 0.2,
+    leadPitchNorm: 0.42,
+    pitchHistory: [0.32, 0.38, 0.45, 0.52, 0.48, 0.42],
+    stems: { kick: 0.02, bass: 0.08, perc: 0.08, harmony: 0.12, voice: 0.72, air: 0.14, ambient: 0.05 },
+    ranges: makeRanges({ soloVoice: 0.72 }),
+  });
+
+  for (const [w, h] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    const minDim = Math.min(w, h);
+    const pSyl6 = buildAdaptiveEnsemblePlacements(w, h, archive, baseSpoken, makeRhythm(), 1, true, 'all');
+    const pSyl7 = buildAdaptiveEnsemblePlacements(
+      w,
+      h,
+      archive,
+      { ...baseSpoken, syllableWalk: 7, leadPitchNorm: 0.68 },
+      makeRhythm(),
+      1,
+      true,
+      'all'
+    );
+    const pDialogue = buildAdaptiveEnsemblePlacements(
+      w,
+      h,
+      archive,
+      { ...baseSpoken, utteranceIndex: 2, antiphonySide: 1 },
+      makeRhythm(),
+      1,
+      true,
+      'all'
+    );
+
+    assert.ok(pSyl6.length >= 5 && pSyl6.length <= 10, `expected intimate 5..10 carvings on speech, got ${pSyl6.length}`);
+    assert.ok(pDialogue.length > pSyl6.length, 'utterance memory + dialogue respondent should add witness carvings');
+    assert.notEqual(pSyl6[0].y, pSyl7[0].y, 'orator altitude must inflect with prosodic pitch');
+    assert.notDeepEqual(
+      pSyl6.map((p) => p.glyph.archiveIndex),
+      pSyl7.map((p) => p.glyph.archiveIndex),
+      'utterance script must step cleanly on syllableWalk'
+    );
+
+    for (const p of pDialogue) {
+      assert.equal(p.rot, 0, 'spoken-word carvings must remain strictly upright');
+      assert.equal(p.shade, 255, 'spoken-word carvings must render in crisp 255 chalk');
+      assert.ok(
+        p.size <= minDim * 0.25,
+        `spoken-word carving must remain human-proportioned (<=25% minDim), got ${p.size} on ${w}x${h}`
+      );
+    }
+
+    for (let i = 0; i < pDialogue.length; i++) {
+      for (let j = i + 1; j < pDialogue.length; j++) {
+        const a = pDialogue[i];
+        const b = pDialogue[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const minClear = (a.size + b.size) * 0.44;
+        assert.ok(dist >= minClear, `spoken-word overlap on ${w}x${h} between [${i}] and [${j}]`);
+      }
+    }
+  }
+
+  const spokenDesktop = buildAdaptiveEnsemblePlacements(1440, 900, archive, baseSpoken, makeRhythm(), 1, true, 'all');
+  const climaxDesktop = buildAdaptiveEnsemblePlacements(
+    1440,
+    900,
+    archive,
+    makeDirective({
+      regime: 'ensemble_climax',
+      dominantStem: 'voice',
+      scaleTier: 'full_ensemble',
+      speechConfidence: 0.05,
+      acousticDensity: 0.9,
+      stems: { kick: 0.85, bass: 0.78, perc: 0.76, harmony: 0.82, voice: 0.88, air: 0.72, ambient: 0.3 },
+      ranges: makeRanges({
+        subBass: 0.8,
+        pitchedBass: 0.75,
+        lowHarmony: 0.78,
+        highHarmony: 0.74,
+        soloVoice: 0.88,
+        highMelodic: 0.7,
+        woodPerc: 0.65,
+        crackPerc: 0.7,
+        airShimmer: 0.68,
+      }),
+    }),
+    makeRhythm(),
+    1,
+    true,
+    'all'
+  );
+  assert.ok(
+    climaxDesktop.length >= spokenDesktop.length * 2.5,
+    `expected full ensemble (${climaxDesktop.length}) >= 2.5x spoken-word (${spokenDesktop.length})`
+  );
+});

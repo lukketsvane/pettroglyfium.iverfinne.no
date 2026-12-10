@@ -125,6 +125,28 @@ test('applyPolyphonicChalkResonance holds exact gallery stillness when paused or
     (articulatedHighEast[1].shade ?? 0) > (articulatedHighEast[2].shade ?? 0),
     `expected sky carving (${articulatedHighEast[1].shade}) brighter than deep-earth (${articulatedHighEast[2].shade}) on high vocal pitch`
   );
+
+  // 4. Radial tempo-locked beat wavefront shifts chalk illumination outward as beatPhase advances
+  const waveForms: ArchivePlacement[] = [
+    { key: 0, glyph, x: 720, y: 450, size: 70, rot: 0, flip: false, shade: 235 }, // nr = 0 (core)
+    { key: 1, glyph, x: 1120, y: 450, size: 70, rot: 0, flip: false, shade: 235 }, // nr ~ 0.56 (outer ring)
+  ];
+  const groovePhase0 = makeDirective({
+    stems: { kick: 0.72, bass: 0.35, perc: 0.65, harmony: 0.25, voice: 0.15, air: 0.1, ambient: 0.1 },
+    tempoConfidence: 0.96,
+    beatPhase: 0.0,
+    tempoBeatPulse: 0.55,
+  });
+  const groovePhaseMid = makeDirective({
+    ...groovePhase0,
+    beatPhase: 0.42,
+  });
+  const w0 = applyPolyphonicChalkResonance(waveForms, 1440, 900, groovePhase0, true);
+  const wMid = applyPolyphonicChalkResonance(waveForms, 1440, 900, groovePhaseMid, true);
+  assert.ok(
+    (wMid[1].shade ?? 0) > (w0[1].shade ?? 0),
+    `expected outer ring carving to brighten when radial beat wavefront reaches nr~0.56 (${w0[1].shade} -> ${wMid[1].shade})`
+  );
 });
 
 test('sculptPlacementsWithThreeFingerControls morphs 147-D archive relatives horizontally and scales carving calibre vertically', () => {

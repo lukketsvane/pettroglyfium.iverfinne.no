@@ -7,8 +7,14 @@ import type {
 import type { AdaptiveAudioDirective } from '../audio/adaptiveAudio';
 import { clamp } from '../audio/dspMath';
 import type { ArchivePlacement } from './archiveViewMorph';
+import {
+  buildGalleryIdeaSceneFrame,
+  GALLERY_IDEA_SCENES,
+  type GalleryIdeaPools,
+  type GalleryIdeaSceneId,
+} from './ideaGalleryScenes';
 
-export type IdeaSceneId =
+export type BaseIdeaSceneId =
   | 'idea_solar_wall'
   | 'idea_ship_medallion'
   | 'idea_fjord_armada'
@@ -23,8 +29,23 @@ export type IdeaSceneId =
   | 'idea_three_registers'
   | 'idea_heraldic_totem';
 
+export type IdeaSceneId = BaseIdeaSceneId | GalleryIdeaSceneId;
+
 export const IDEA_SCENES: ReadonlyArray<{ id: IdeaSceneId; label: string }> = [
   { id: 'idea_solar_wall', label: 'Solar Cosmogram Rock Wall' },
+  { id: 'idea_spoken_dialogue', label: 'Prosodic Storyteller & Utterance Tablet' },
+  { id: 'idea_chamber_solo', label: 'Intimate Soloist & Harmonic Reflection' },
+  { id: 'idea_twin_gyres', label: 'Twin Solar S-Curve Gyres' },
+  { id: 'idea_butterfly_portal', label: 'Butterfly Wing & Footprint Sanctuary' },
+  { id: 'idea_shadow_zig_zag', label: 'Shadow-Double Dancer Descent' },
+  { id: 'idea_oculus_ring_dance', label: 'Open Oculus Ring-Dance' },
+  { id: 'idea_chevron_pyramid', label: 'Cascading Chevron Pyramid' },
+  { id: 'idea_void_chasm', label: 'Diagonal Void Chasm & Mirrored Altar' },
+  { id: 'idea_hourglass_monolith', label: 'Hourglass Matrix & Solitary Giant' },
+  { id: 'idea_poetic_relics', label: 'Sparse Poetic Relics Void' },
+  { id: 'idea_quad_tree_tapestry', label: 'Four-Vortex Tree-of-Life Tapestry' },
+  { id: 'idea_brick_ship_frieze', label: 'Woven Longship & Warrior Brick Frieze' },
+  { id: 'idea_twin_migration', label: 'Twin Diagonal Migration Ribbons' },
   { id: 'idea_ship_medallion', label: 'Sun-Ship Calendar Medallion' },
   { id: 'idea_fjord_armada', label: 'Ceremonial Fjord Armada' },
   { id: 'idea_diagonal_wave', label: 'Diagonal Swell Matrix' },
@@ -39,42 +60,22 @@ export const IDEA_SCENES: ReadonlyArray<{ id: IdeaSceneId; label: string }> = [
   { id: 'idea_heraldic_totem', label: 'Heraldic Solar Tapestry' },
 ] as const;
 
-/** Idea scenes with intentionally dense or overlapping pinpoint star-clusters (skip spaceOut/inflate) */
-export const IDEA_DENSE_SCENES: ReadonlySet<string> = new Set<IdeaSceneId>([
-  'idea_solar_wall',
-  'idea_fjord_armada',
-  'idea_diagonal_wave',
-  'idea_hub_triskelion',
-  'idea_stag_constellation',
-  'idea_checker_quilt',
-  'idea_ship_medallion',
-  'idea_shaman_story',
-  'idea_labyrinth_sanctuary',
-  'idea_nebula_plume',
-  'idea_funnel_vortex',
-  'idea_three_registers',
-  'idea_heraldic_totem',
-]);
+const GALLERY_SCENE_ID_SET: ReadonlySet<string> = new Set<string>(
+  GALLERY_IDEA_SCENES.map((s) => s.id)
+);
+
+/** Idea scenes with intentionally structured spacing or pinpoint star-clusters (skip spaceOut/inflate) */
+export const IDEA_DENSE_SCENES: ReadonlySet<string> = new Set<string>(
+  IDEA_SCENES.map((s) => s.id)
+);
 
 /** Idea scenes natively engineered to fill the exact viewport frame (skip post-hoc bounding-box recentering) */
-export const IDEA_FULL_FRAME_SCENES: ReadonlySet<string> = new Set<IdeaSceneId>([
-  'idea_solar_wall',
-  'idea_fjord_armada',
-  'idea_diagonal_wave',
-  'idea_hub_triskelion',
-  'idea_stag_constellation',
-  'idea_checker_quilt',
-  'idea_ship_medallion',
-  'idea_shaman_story',
-  'idea_labyrinth_sanctuary',
-  'idea_nebula_plume',
-  'idea_funnel_vortex',
-  'idea_three_registers',
-  'idea_heraldic_totem',
-]);
+export const IDEA_FULL_FRAME_SCENES: ReadonlySet<string> = new Set<string>(
+  IDEA_SCENES.map((s) => s.id)
+);
 
 export function isIdeaScene(id: string): id is IdeaSceneId {
-  return IDEA_SCENES.some((s) => s.id === id);
+  return IDEA_DENSE_SCENES.has(id);
 }
 
 // ============================================================================
@@ -89,17 +90,7 @@ function hash01(seed: number): number {
   return (x >>> 0) / 4294967296;
 }
 
-interface IdeaPools {
-  ships: number[];
-  wheels: number[];
-  dots: number[];
-  rays: number[];
-  stags: number[];
-  tallShamans: number[];
-  adorants: number[];
-  verticalSpokes: number[];
-  cleanAll: number[];
-}
+type IdeaPools = GalleryIdeaPools;
 
 const ideaPoolCache = new WeakMap<PetroglyphArchive, IdeaPools>();
 
@@ -268,6 +259,8 @@ function getIdeaPools(archive: PetroglyphArchive): IdeaPools {
   const tallShamans: number[] = [];
   const adorants: number[] = [];
   const verticalSpokes: number[] = [];
+  const footprints: number[] = [];
+  const trees: number[] = [];
   const cleanAll: number[] = [];
 
   const sliceOf = (id: V4CollectionId) =>
@@ -345,6 +338,28 @@ function getIdeaPools(archive: PetroglyphArchive): IdeaPools {
       if (b.aspect <= 0.62 && b.bh >= 38 && b.contours >= 2 && b.contours <= 10) {
         verticalSpokes.push(i);
       }
+      if (
+        b.aspect >= 0.36 &&
+        b.aspect <= 0.68 &&
+        b.bh >= 30 &&
+        b.contours >= 1 &&
+        b.contours <= 4 &&
+        b.pts >= 22 &&
+        b.pts <= 68 &&
+        b.roundness >= 0.38
+      ) {
+        footprints.push(i);
+      }
+      if (
+        b.aspect >= 0.34 &&
+        b.aspect <= 0.76 &&
+        b.bh >= 42 &&
+        b.contours >= 3 &&
+        b.contours <= 10 &&
+        b.pts >= 52
+      ) {
+        trees.push(i);
+      }
     }
     for (let i = animalsSlice.start; i < animalsSlice.start + animalsSlice.count; i++) {
       const b = measureQuickBox(archive, i);
@@ -387,6 +402,16 @@ function getIdeaPools(archive: PetroglyphArchive): IdeaPools {
           verticalSpokes.push(i);
         }
         if (
+          b.aspect >= 0.34 &&
+          b.aspect <= 0.76 &&
+          b.bh >= 42 &&
+          b.contours >= 3 &&
+          b.contours <= 10 &&
+          b.pts >= 54
+        ) {
+          trees.push(i);
+        }
+        if (
           b.aspect >= 0.84 &&
           b.aspect <= 1.18 &&
           b.roundness >= 0.72 &&
@@ -414,6 +439,8 @@ function getIdeaPools(archive: PetroglyphArchive): IdeaPools {
     tallShamans: safe(tallShamans, safe(adorants)),
     adorants: safe(adorants),
     verticalSpokes: safe(verticalSpokes, safe(tallShamans, safe(adorants))),
+    footprints: safe(footprints, safe(verticalSpokes, safe(adorants))),
+    trees: safe(trees, safe(verticalSpokes, safe(tallShamans))),
     cleanAll: safe(cleanAll, seqFallback),
   };
   ideaPoolCache.set(archive, pools);
@@ -2591,7 +2618,23 @@ export function buildIdeaSceneFrame(
   activeCollection: ArchiveCollectionId = 'all'
 ): ArchivePlacement[] {
   if (w <= 0 || h <= 0) return [];
-  switch (sceneId) {
+  if (GALLERY_SCENE_ID_SET.has(sceneId)) {
+    return buildGalleryIdeaSceneFrame(sceneId as GalleryIdeaSceneId, {
+      w,
+      h,
+      archive,
+      pools: getIdeaPools(archive),
+      directive,
+      playing,
+      activeCollection,
+      pickFromPool,
+      hash01,
+      stemShade,
+      stereoBoost,
+      circularSpotlight,
+    });
+  }
+  switch (sceneId as BaseIdeaSceneId) {
     case 'idea_solar_wall':
       return buildSolarWall(w, h, archive, directive, playing, activeCollection);
     case 'idea_fjord_armada':
