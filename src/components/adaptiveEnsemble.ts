@@ -1,8 +1,9 @@
-import type {
-  ArchiveCollectionId,
-  BuiltGlyph,
-  PetroglyphArchive,
-  V4CollectionId,
+import {
+  getCollectionSliceIndex,
+  type ArchiveCollectionId,
+  type BuiltGlyph,
+  type PetroglyphArchive,
+  type V4CollectionId,
 } from '../audio/petroglyphLib';
 import type { AdaptiveAudioDirective } from '../audio/adaptiveAudio';
 import type { RhythmSyncState } from '../types/mastering';
@@ -111,11 +112,14 @@ function getCollectionMorphPools(
   archive: PetroglyphArchive,
   collection: V4CollectionId
 ): CollectionMorphPools | null {
-  if (
-    typeof archive.getCollectionSlice !== 'function' ||
-    !archive.bytes ||
-    !archive.offsets
-  ) {
+  if (typeof archive.getCollectionSlice !== 'function') {
+    return null;
+  }
+  const hasPackMeta = typeof archive.getShapeMeta === 'function';
+  const hasRawBytes = Boolean(
+    archive.bytes && archive.bytes.length > 0 && archive.offsets && archive.offsets.length > 1
+  );
+  if (!hasPackMeta && !hasRawBytes) {
     return null;
   }
   let perArchive = archiveMorphPoolCache.get(archive);
@@ -129,6 +133,34 @@ function getCollectionMorphPools(
   const slice = archive.getCollectionSlice(collection);
   if (!slice || slice.count <= 0) {
     return null;
+  }
+
+  if (hasPackMeta) {
+    const substantial: number[] = [];
+    const compact: number[] = [];
+    const tall: number[] = [];
+    const complexity = archive.complexity;
+    for (let local = 0; local < slice.count; local++) {
+      const idx = getCollectionSliceIndex(slice, local);
+      const m = archive.getShapeMeta!(idx);
+      if (!m) continue;
+      substantial.push(idx);
+      const hOverW = 1 / Math.max(0.1, m.aspect);
+      const comp = complexity ? complexity[idx] ?? 0.5 : 0.5;
+      if (hOverW >= 1.04 || comp >= 0.54) {
+        tall.push(idx);
+      }
+      if (hOverW < 1.04 && comp < 0.62) {
+        compact.push(idx);
+      }
+    }
+    const pools: CollectionMorphPools = {
+      substantial: substantial.length > 0 ? substantial : [getCollectionSliceIndex(slice, 0)],
+      compact: compact.length > 0 ? compact : substantial,
+      tall: tall.length > 0 ? tall : substantial,
+    };
+    perArchive.set(collection, pools);
+    return pools;
   }
 
   const substantial: number[] = [];

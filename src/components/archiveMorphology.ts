@@ -52,7 +52,7 @@ function descriptor(archive:PetroglyphArchive,index:number):Float32Array {
   const previous=map.get(index);
   if(previous)return previous;
   const contours:number[][]=[];
-  if(archive.bytes&&archive.offsets){
+  if(archive.bytes&&archive.bytes.length>0&&archive.offsets&&archive.offsets.length>index+1){
     let p:number[]=[];
     for(let i=archive.offsets[index];i<archive.offsets[index+1];i+=2){
       const x=archive.bytes[i],y=archive.bytes[i+1];
@@ -70,9 +70,22 @@ export function relatedArchiveGlyph(archive:PetroglyphArchive,parent:number,ordi
   const count=archive.count;
   if(count<2)return 0;
   const wrap=(i:number)=>((i%count)+count)%count;
-  const from=descriptor(archive,parent);
+  const safeParent=wrap(parent);
+
+  // Use exact precomputed cosine-similarity neighbors from pack.json when available
+  if(typeof archive.getNeighbors==='function'){
+    const neighbors=archive.getNeighbors(safeParent);
+    if(neighbors.length>0){
+      const topScore=neighbors[0].score;
+      const shortlist=neighbors.filter((n,idx)=>idx<6&&n.score>=topScore-0.08);
+      const pool=shortlist.length>0?shortlist:neighbors;
+      return pool[Math.abs(Math.floor(ordinal))%pool.length].index;
+    }
+  }
+
+  const from=descriptor(archive,safeParent);
   const options:{index:number;distance:number}[]=[];
-  const used=new Set<number>([parent]);
+  const used=new Set<number>([safeParent]);
   const consider=(index:number)=>{
     index=wrap(index);
     if(used.has(index))return;
@@ -82,10 +95,10 @@ export function relatedArchiveGlyph(archive:PetroglyphArchive,parent:number,ordi
     if(occupied<.4)return;
     options.push({index,distance:silhouetteDistance(from,d)});
   };
-  for(let j=1;j<=24;j++){consider(parent+j);consider(parent-j);}
-  for(let j=1;j<=8;j++){consider(parent+j*13);consider(parent-j*13);}
+  for(let j=1;j<=24;j++){consider(safeParent+j);consider(safeParent-j);}
+  for(let j=1;j<=8;j++){consider(safeParent+j*13);consider(safeParent-j*13);}
   options.sort((a,b)=>a.distance-b.distance||a.index-b.index);
-  if(!options.length)return parent;
+  if(!options.length)return safeParent;
   const shortlist=options.slice(0,Math.min(4,options.length)).filter(x=>x.distance<=options[0].distance+.12);
   return shortlist[Math.abs(ordinal)%shortlist.length].index;
 }
@@ -95,6 +108,33 @@ export function soundMorphologyRoot(archive:PetroglyphArchive,band:number):numbe
   let roots=soundRoots.get(archive);
   if(!roots){roots=[];soundRoots.set(archive,roots);}
   for(let voice=roots.length;voice<=band;voice++){
+    // Fast metadata-guided voice-band root selection when pack.json metadata is present
+    if(typeof archive.getShapeMeta==='function'&&typeof archive.getCollectionSlice==='function'){
+      const colByBand=['symbols','ships','animals','humans','hands_feet'] as const;
+      const slice=archive.getCollectionSlice(colByBand[voice%colByBand.length]);
+      if(slice&&slice.count>0){
+        const preferredMotifs=[
+          ['sun_wheel','geometric_spiral','circle'],
+          ['bronze_age_ship','stone_age_boat'],
+          ['elk_moose','deer','caprid','reindeer'],
+          ['anthropomorph','hunter_warrior','acrobat_dancer'],
+          ['footprint','handprint','geometric_spiral'],
+        ][voice%5];
+        let picked=slice.indices?slice.indices[0]:slice.start;
+        for(let step=0;step<Math.min(slice.count,160);step++){
+          const idx=slice.indices?slice.indices[step]:slice.start+step;
+          const m=archive.getShapeMeta(idx);
+          const c=archive.complexity?.[idx]??0.5;
+          if(m&&preferredMotifs.includes(m.motifClass)&&c>=0.42&&c<=0.88&&!roots.includes(idx)){
+            picked=idx;
+            break;
+          }
+        }
+        roots.push(picked);
+        continue;
+      }
+    }
+
     const target=[
       [.02,.48,1.62],
       [.70,.34,1.85],

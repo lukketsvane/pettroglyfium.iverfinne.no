@@ -1,3 +1,42 @@
+export type PackCategoryId = 'ships' | 'figures' | 'animals' | 'signs' | 'hands-feet';
+
+export interface RawPackShape {
+  id: string;
+  viewBox: string;
+  d: string;
+  category: PackCategoryId;
+  motif_class: string;
+  country: string;
+  label: string;
+}
+
+export interface RawPackPayload {
+  format: string;
+  description?: string;
+  categories?: Record<PackCategoryId, string>;
+  fillRule?: string;
+  shapes: RawPackShape[];
+  walks: Record<PackCategoryId, string[]>;
+  neighbors?: Record<string, string[]>;
+  neighbor_scores?: Record<string, number[]>;
+}
+
+export interface PackShapeMeta {
+  id: string;
+  category: PackCategoryId;
+  motifClass: string;
+  country: string;
+  label: string;
+  aspect: number;
+  subpaths: number;
+  vertexCount: number;
+}
+
+export interface SimilarityNeighbor {
+  index: number;
+  score: number;
+}
+
 export interface RawPetroglyphPayload {
   n: number;
   off: number[];
@@ -11,6 +50,7 @@ export type V4CollectionId =
   | 'ships'
   | 'humans'
   | 'symbols'
+  | 'hands_feet'
   | 'cross_corpus_matches'
   | 'world';
 
@@ -24,7 +64,7 @@ export interface RawV4CollectionSlice {
 
 export interface RawV4CollectionsPayload extends RawPetroglyphPayload {
   version: string;
-  collections: Record<V4CollectionId, RawV4CollectionSlice>;
+  collections: Partial<Record<V4CollectionId, RawV4CollectionSlice>>;
 }
 
 export interface CollectionSlice {
@@ -33,6 +73,13 @@ export interface CollectionSlice {
   start: number;
   count: number;
   pairs?: number;
+  /** Optional explicit ordered index table for curated cross-cutting collections */
+  indices?: Uint32Array;
+}
+
+export function getCollectionSliceIndex(slice: CollectionSlice, local: number): number {
+  const safeLocal = ((Math.floor(local) % slice.count) + slice.count) % slice.count;
+  return slice.indices ? slice.indices[safeLocal] : slice.start + safeLocal;
 }
 
 export const V4_COLLECTION_IDS: readonly V4CollectionId[] = [
@@ -42,31 +89,34 @@ export const V4_COLLECTION_IDS: readonly V4CollectionId[] = [
   'ships',
   'humans',
   'symbols',
+  'hands_feet',
   'cross_corpus_matches',
   'world',
 ];
 
 export const V4_COLLECTION_LABELS: Record<V4CollectionId, string> = {
-  new_global: 'New Global (v4)',
-  entire_corpus_highlight: 'Corpus Highlight (v4)',
-  animals: 'Animals (v4)',
-  ships: 'Ships (v4)',
-  humans: 'Humans (v4)',
-  symbols: 'Symbols (v4)',
-  cross_corpus_matches: 'Cross-Corpus Matches (v4)',
-  world: 'World (v4)',
+  new_global: 'Global Non-Nordic',
+  entire_corpus_highlight: 'Corpus Highlights',
+  animals: 'Four-Legged Animals',
+  ships: 'Ships & Boats',
+  humans: 'Human Figures',
+  symbols: 'Wheels, Spirals & Signs',
+  hands_feet: 'Hands & Feet',
+  cross_corpus_matches: 'Cross-Country Twins',
+  world: 'World Atlas',
 };
 
 export const ARCHIVE_COLLECTIONS: readonly { id: ArchiveCollectionId; label: string }[] = [
   { id: 'all', label: 'All Collections' },
-  { id: 'new_global', label: 'New Global (v4)' },
-  { id: 'entire_corpus_highlight', label: 'Corpus Highlight (v4)' },
-  { id: 'animals', label: 'Animals (v4)' },
-  { id: 'ships', label: 'Ships (v4)' },
-  { id: 'humans', label: 'Humans (v4)' },
-  { id: 'symbols', label: 'Symbols (v4)' },
-  { id: 'cross_corpus_matches', label: 'Cross-Corpus Matches (v4)' },
-  { id: 'world', label: 'World (v4)' },
+  { id: 'new_global', label: 'Global Non-Nordic' },
+  { id: 'entire_corpus_highlight', label: 'Corpus Highlights' },
+  { id: 'animals', label: 'Four-Legged Animals' },
+  { id: 'ships', label: 'Ships & Boats' },
+  { id: 'humans', label: 'Human Figures' },
+  { id: 'symbols', label: 'Wheels, Spirals & Signs' },
+  { id: 'hands_feet', label: 'Hands & Feet' },
+  { id: 'cross_corpus_matches', label: 'Cross-Country Twins' },
+  { id: 'world', label: 'World Atlas' },
 ];
 
 export interface DecodedContours {
@@ -79,6 +129,7 @@ export interface BuiltGlyph {
   path: Path2D;
   contours: number[][];
   segments: number[][];
+  meta?: PackShapeMeta;
 }
 
 export type NnWalkFamily =
@@ -86,6 +137,7 @@ export type NnWalkFamily =
   | 'animals'
   | 'boats'
   | 'symbols'
+  | 'hands_feet'
   | 'hybrids'
   | 'new_global'
   | 'highlight';
@@ -95,6 +147,7 @@ export const NN_WALK_FAMILIES: readonly NnWalkFamily[] = [
   'animals',
   'boats',
   'symbols',
+  'hands_feet',
   'new_global',
   'highlight',
   'hybrids',
@@ -106,6 +159,7 @@ export const NN_WALK_FAMILY_FRACS: Record<NnWalkFamily, number> = {
   animals: 0.312,
   boats: 0.105,
   symbols: 0.462,
+  hands_feet: 0.94,
   hybrids: 0.662,
   new_global: 0.54,
   highlight: 0.22,
@@ -116,6 +170,7 @@ const FAMILY_TO_V4_COLLECTION: Record<NnWalkFamily, V4CollectionId> = {
   animals: 'animals',
   boats: 'ships',
   symbols: 'symbols',
+  hands_feet: 'hands_feet',
   new_global: 'new_global',
   highlight: 'entire_corpus_highlight',
   hybrids: 'cross_corpus_matches',
@@ -128,11 +183,13 @@ const V4_COLLECTION_TO_FALLBACK_FAMILY: Record<V4CollectionId, NnWalkFamily> = {
   ships: 'boats',
   humans: 'humans',
   symbols: 'symbols',
+  hands_feet: 'hands_feet',
   cross_corpus_matches: 'hybrids',
   world: 'new_global',
 };
 
 export interface PetroglyphArchive {
+  format?: string;
   count: number;
   baseCount: number;
   v4Count: number;
@@ -153,18 +210,22 @@ export interface PetroglyphArchive {
   getGlyph: (index: number) => BuiltGlyph;
   /** Strictly sequential nearest-neighbor walk lookup (wraps cleanly with zero skipping) */
   getWalkGlyph: (walkPos: number) => BuiltGlyph;
-  /** Returns the starting index for a morphological family neighborhood (uses v4 slice when available) */
+  /** Returns the starting index for a morphological family neighborhood (uses pack/v4 slice when available) */
   getFamilyStart: (family: NnWalkFamily) => number;
-  /** Strictly sequential walk inside a family's verified v4 NN-Walk sequence */
+  /** Strictly sequential walk inside a family's verified NN-Walk sequence */
   getFamilyWalkGlyph: (family: NnWalkFamily, walkPos: number) => BuiltGlyph;
-  /** Returns metadata slice for a specific v4 collection */
+  /** Returns metadata slice for a specific collection */
   getCollectionSlice: (id: V4CollectionId) => CollectionSlice | null;
-  /** Strictly sequential walk inside a specific v4 collection (or full archive for 'all') */
+  /** Strictly sequential walk inside a specific collection (or full archive for 'all') */
   getCollectionGlyph: (id: ArchiveCollectionId, step: number) => BuiltGlyph;
   /** Maps any integer index into the active collection's index range */
   resolveInCollection: (index: number, collection: ArchiveCollectionId) => number;
-  /** Returns the matched [left, right] twin carvings for a v4 Cross-Corpus Match pair */
+  /** Returns the matched [left, right] twin carvings for a Cross-Corpus Match pair */
   getCrossCorpusPair: (pairIndex: number) => [BuiltGlyph, BuiltGlyph];
+  /** Precomputed cosine-similarity top-10 neighbors from pack.json when available */
+  getNeighbors?: (index: number) => readonly SimilarityNeighbor[];
+  /** Curated archaeological metadata (motif_class, country, category, label) when available */
+  getShapeMeta?: (index: number) => PackShapeMeta | null;
   stepIndex: (current: number, delta: number, targetComplexity?: number) => number;
 }
 
@@ -574,12 +635,26 @@ export const EMPTY_BASE_ARCHIVE: RawPetroglyphPayload = { n: 0, off: [0], b64: '
 
 export function loadPetroglyphArchive(): Promise<PetroglyphArchive> {
   if (!archivePromise) {
-    archivePromise = fetch('/v4-collections.json?v=5', { cache: 'no-cache' })
-      .then((res) => {
-        if (!res.ok) throw new Error(`Failed to load /v4-collections.json (${res.status})`);
-        return res.json() as Promise<RawV4CollectionsPayload>;
+    archivePromise = fetch('/pack.json?v=1', { cache: 'default' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`pack.json unavailable (${res.status})`);
+        const pack = (await res.json()) as RawPackPayload;
+        if (!pack || !Array.isArray(pack.shapes) || pack.shapes.length === 0) {
+          throw new Error('pack.json payload is empty');
+        }
+        const { createPackArchive } = await import('./packArchive');
+        return createPackArchive(pack);
       })
-      .then((v4Payload) => createPetroglyphArchive(EMPTY_BASE_ARCHIVE, v4Payload));
+      .catch(() =>
+        fetch('/v4-collections.json?v=5', { cache: 'no-cache' })
+          .then((res) => {
+            if (!res.ok) throw new Error(`Failed to load /v4-collections.json (${res.status})`);
+            return res.json() as Promise<RawV4CollectionsPayload>;
+          })
+          .then((v4Payload) => createPetroglyphArchive(EMPTY_BASE_ARCHIVE, v4Payload))
+      );
   }
   return archivePromise;
 }
+
+export { createPackArchive, parsePackSvgPath } from './packArchive';

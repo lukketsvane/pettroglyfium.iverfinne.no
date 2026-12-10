@@ -89,11 +89,15 @@ test('WAV encoder writes valid RIFF/WAVE header and exact byte size', () => {
   assert.equal(view.getUint32(24, true), 44100);
 });
 
-test('preloaded 8-track looping playlist starts with Confluence', () => {
-  assert.equal(PRELOADED_TRACKS.length, 8);
+test('preloaded 9-track looping playlist starts with MASKINA Byen svarar followed by Confluence', async () => {
+  const { existsSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+
+  assert.equal(PRELOADED_TRACKS.length, 9);
   assert.deepEqual(
     PRELOADED_TRACKS.map((t) => t.audioUrl),
     [
+      '/assets/aistudio/MASKINA_Byen_svarar_20min_128k_caee7253.mp3',
       '/assets/aistudio/Confluence_v6_506fba8c.mp3',
       '/assets/aistudio/Mosseveien_Counterweight_5edfa584.mp3',
       '/assets/aistudio/Sprakmaskina_05_Kammerkonsert.mp3',
@@ -106,13 +110,22 @@ test('preloaded 8-track looping playlist starts with Confluence', () => {
   );
 
   const first = PRELOADED_TRACKS[0];
-  assert.equal(first.id, 'confluence');
-  assert.equal(PRELOADED_TRACKS[1].id, 'mosseveien-counterweight');
-  assert.equal(PRELOADED_TRACKS[2].id, 'sprakmaskina-kammerkonsert');
-  assert.equal(PRELOADED_TRACKS[3].id, 'sprakmaskina-fraktal');
+  const second = PRELOADED_TRACKS[1];
+  assert.equal(first.id, 'maskina-byen-svarar');
+  assert.equal(second.id, 'confluence');
+  assert.equal(PRELOADED_TRACKS[2].id, 'mosseveien-counterweight');
+  assert.equal(PRELOADED_TRACKS[3].id, 'sprakmaskina-kammerkonsert');
+  assert.equal(PRELOADED_TRACKS[4].id, 'sprakmaskina-fraktal');
   assert.equal(first.defaultLook, 'void');
   assert.equal(first.defaultComposition, 'nn_monolith');
-  for (const track of PRELOADED_TRACKS) {
+  assert.equal(second.defaultLook, 'void');
+
+  // Verify the featured opening MP3 exists on disk under public/
+  assert.ok(existsSync(resolve(process.cwd(), 'public', first.audioUrl.slice(1))), 'Track 1 MP3 exists');
+
+  for (let i = 0; i < PRELOADED_TRACKS.length; i++) {
+    const track = PRELOADED_TRACKS[i];
+    assert.equal(track.indexLabel, String(i + 1).padStart(2, '0'));
     assert.ok(track.durationSec > 250, `Expected duration > 250s for ${track.id}`);
     assert.equal(track.signatureParams.stereoWidth, 100);
     assert.equal(track.signatureParams.tapeDrive, 0);

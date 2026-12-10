@@ -97,15 +97,18 @@ function addSubKick(
   }
 }
 
-test('Confluence is the default on-load track with its scored music video', () => {
-  assert.equal(PRELOADED_TRACKS[0].id, 'confluence');
-  assert.equal(SUITE_TRACK.id, 'confluence');
-  assert.equal(SUITE_TRACK.audioUrl, '/assets/aistudio/Confluence_v6_506fba8c.mp3');
-  assert.equal(SUITE_TRACK.fallbackAudioUrl, '/assets/aistudio/Confluence_v6.mp3');
+test('MASKINA Byen svarar is the first track, followed by Confluence and Counterweight', () => {
+  assert.equal(PRELOADED_TRACKS[0].id, 'maskina-byen-svarar');
+  assert.equal(SUITE_TRACK.id, 'maskina-byen-svarar');
+  assert.equal(SUITE_TRACK.audioUrl, '/assets/aistudio/MASKINA_Byen_svarar_20min_128k_caee7253.mp3');
   assert.equal(SUITE_TRACK.defaultComposition, 'nn_monolith');
   assert.equal(SUITE_TRACK.defaultLook, 'void');
-  assert.ok(SUITE_TRACK.durationSec > 545 && SUITE_TRACK.durationSec < 555);
-  assert.equal(PRELOADED_TRACKS[1].id, 'mosseveien-counterweight');
+  assert.ok(SUITE_TRACK.durationSec > 1195 && SUITE_TRACK.durationSec < 1205);
+
+  assert.equal(PRELOADED_TRACKS[1].id, 'confluence');
+  assert.equal(PRELOADED_TRACKS[1].audioUrl, '/assets/aistudio/Confluence_v6_506fba8c.mp3');
+  assert.equal(PRELOADED_TRACKS[1].fallbackAudioUrl, '/assets/aistudio/Confluence_v6.mp3');
+  assert.equal(PRELOADED_TRACKS[2].id, 'mosseveien-counterweight');
 });
 
 test('RhythmInstrumentTracker locks tempo across 80 BPM kick, 100 BPM pure handclaps, 128 BPM kick, and 156 BPM percussion', () => {

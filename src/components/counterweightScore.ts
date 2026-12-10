@@ -1,6 +1,11 @@
-import type { ArchiveCollectionId, PetroglyphArchive, V4CollectionId as LibCollectionId } from '../audio/petroglyphLib';
+import {
+  getCollectionSliceIndex,
+  type ArchiveCollectionId,
+  type PetroglyphArchive,
+  type V4CollectionId as LibCollectionId,
+} from '../audio/petroglyphLib';
 
-type V4CollectionId = Exclude<LibCollectionId, 'world'>;
+type V4CollectionId = Exclude<LibCollectionId, 'world' | 'hands_feet'>;
 import type {
   ArchiveEdgeOverlay,
   ArchivePlacement,
@@ -1407,7 +1412,7 @@ function resolveCurated(archive: PetroglyphArchive, collection: V4CollectionId, 
   const slice = archive.getCollectionSlice?.(collection);
   if (!slice || archive.baseCount === LEGACY_BASE) return idx;
   const local = idx - LEGACY_BASE - LEGACY_V4_START[collection];
-  return slice.start + (((local % slice.count) + slice.count) % slice.count);
+  return getCollectionSliceIndex(slice, local);
 }
 
 function getSmoothHollowPool(archive: PetroglyphArchive): number[] {

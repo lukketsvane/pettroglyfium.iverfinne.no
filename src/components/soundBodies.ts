@@ -1,4 +1,4 @@
-import type { ArchiveCollectionId, PetroglyphArchive, V4CollectionId } from '../audio/petroglyphLib';
+import { getCollectionSliceIndex, type ArchiveCollectionId, type PetroglyphArchive, type V4CollectionId } from '../audio/petroglyphLib';
 import { smooth, type SoundStructure } from '../audio/audioStructure';
 import { soundMorphologyRoot, relatedArchiveGlyph } from './archiveMorphology';
 import { soundLaneCenter, soundVoiceForKey, type SoundVoice } from './soundEmbodiment';
@@ -8,7 +8,7 @@ const VOICE_V4_COLLECTIONS: readonly V4CollectionId[] = [
   'humans',
   'animals',
   'ships',
-  'new_global',
+  'hands_feet',
   'symbols',
 ];
 
@@ -21,7 +21,7 @@ function ensembleIndex(archive:PetroglyphArchive,i:number):number {
     if(archive.hasV4Collections&&typeof archive.getCollectionSlice==='function'){
       const slice=archive.getCollectionSlice(VOICE_V4_COLLECTIONS[i%VOICE_V4_COLLECTIONS.length]);
       if(slice&&slice.count>0){
-        indices[i]=slice.start+((i*17)%slice.count);
+        indices[i]=getCollectionSliceIndex(slice,i*17);
         return indices[i];
       }
     }

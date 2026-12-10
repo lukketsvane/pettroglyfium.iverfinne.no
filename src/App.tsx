@@ -867,7 +867,7 @@ export default function App() {
       } else if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
         handleCycleCollection(e.shiftKey ? -1 : 1);
-      } else if (e.key >= '1' && e.key <= '8') {
+      } else if (e.key >= '1' && e.key <= '9') {
         e.preventDefault();
         const v4Keys: ArchiveCollectionId[] = [
           'new_global',
@@ -876,6 +876,7 @@ export default function App() {
           'ships',
           'humans',
           'symbols',
+          'hands_feet',
           'cross_corpus_matches',
           'world',
         ];

@@ -1,8 +1,9 @@
-import type {
-  ArchiveCollectionId,
-  BuiltGlyph,
-  PetroglyphArchive,
-  V4CollectionId,
+import {
+  getCollectionSliceIndex,
+  type ArchiveCollectionId,
+  type BuiltGlyph,
+  type PetroglyphArchive,
+  type V4CollectionId,
 } from '../audio/petroglyphLib';
 import { clamp } from '../audio/dspMath';
 import { silhouetteDescriptor, silhouetteDistance } from './archiveMorphology';
@@ -231,8 +232,8 @@ function getCollectionLandmarks(
     if (slice && slice.count > 0) {
       const targetSamples = Math.min(320, slice.count);
       for (let s = 0; s < targetSamples; s++) {
-        const idx = slice.start + Math.floor(((s + 0.5) * slice.count) / targetSamples);
-        addCandidate(idx);
+        const local = Math.floor(((s + 0.5) * slice.count) / targetSamples);
+        addCandidate(getCollectionSliceIndex(slice, local));
       }
     }
   }
@@ -243,6 +244,7 @@ function getCollectionLandmarks(
       'symbols',
       'humans',
       'animals',
+      'hands_feet',
       'entire_corpus_highlight',
       'new_global',
     ];
@@ -252,10 +254,10 @@ function getCollectionLandmarks(
         const slice = archive.getCollectionSlice(fam);
         if (!slice || slice.count <= 0) continue;
         usedSlices = true;
-        const perFam = Math.min(68, slice.count);
+        const perFam = Math.min(60, slice.count);
         for (let s = 0; s < perFam; s++) {
-          const idx = slice.start + Math.floor(((s + 0.5) * slice.count) / perFam);
-          addCandidate(idx);
+          const local = Math.floor(((s + 0.5) * slice.count) / perFam);
+          addCandidate(getCollectionSliceIndex(slice, local));
         }
       }
     }
@@ -300,7 +302,32 @@ export function morphologicalGeodesicChain(
   const descA = getGlyphDesc(store, glyphA);
   const descB = getGlyphDesc(store, glyphB);
   const abDist = Math.max(0.01, silhouetteDistance(descA, descB));
-  const landmarks = getCollectionLandmarks(archive, activeCollection);
+  const baseLandmarks = getCollectionLandmarks(archive, activeCollection);
+
+  // Augment landmarks with exact pack.json similarity neighbors of A and B (when browsing 'all')
+  // so initial departure from A and final arrival at B step through verified visual cousins
+  let landmarks = baseLandmarks;
+  if (activeCollection === 'all' && typeof archive.getNeighbors === 'function' && idxA >= 0 && idxB >= 0) {
+    const extras: LandmarkEntry[] = [];
+    const present = new Set<number>();
+    for (let i = 0; i < baseLandmarks.length; i++) present.add(baseLandmarks[i].index);
+    const tryAddNbr = (idx: number) => {
+      if (idx === idxA || idx === idxB || present.has(idx)) return;
+      present.add(idx);
+      const g = archive.getGlyph(idx);
+      if (!g || g.contours.length === 0) return;
+      const d = getGlyphDesc(store, g);
+      if (!isWellFormedDescriptor(d)) return;
+      extras.push({ index: idx, glyph: g, desc: d });
+    };
+    const nbrA = archive.getNeighbors(idxA);
+    for (let k = 0; k < Math.min(6, nbrA.length); k++) tryAddNbr(nbrA[k].index);
+    const nbrB = archive.getNeighbors(idxB);
+    for (let k = 0; k < Math.min(6, nbrB.length); k++) tryAddNbr(nbrB[k].index);
+    if (extras.length > 0) {
+      landmarks = [...baseLandmarks, ...extras];
+    }
+  }
 
   const chain: BuiltGlyph[] = new Array(steps + 1);
   chain[0] = glyphA;
@@ -577,15 +604,15 @@ function relaxIntermediateCarvings(
   const weight = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const p = placements[i];
-    // Approximate inscribed visual hull (~0.40 * size + 2px granite margin)
-    const baseR = p.size * 0.4 + 2.2;
+    // Full visual hull radius (~0.49 * size + 6px obsidian margin) prevents limb/foot overlap
+    const baseR = p.size * 0.49 + 6;
     rx[i] = baseR;
     ry[i] = baseR;
-    // Hero anchors stay planted; smaller satellite motifs yield around them
-    weight[i] = 1 / Math.max(8, p.size);
+    // Hero anchors stay planted; smaller satellite motifs yield smoothly around them
+    weight[i] = 1 / Math.max(8, p.size * p.size);
   }
 
-  const iterations = n <= 90 ? 6 : n <= 200 ? 4 : 2;
+  const iterations = n <= 90 ? 10 : n <= 200 ? 5 : 2;
   const dxBuf = new Float32Array(n);
   const dyBuf = new Float32Array(n);
 
@@ -617,7 +644,7 @@ function relaxIntermediateCarvings(
         const ux = dist > 0.05 ? dx / dist : Math.cos(fallbackAng);
         const uy = dist > 0.05 ? dy / dist : Math.sin(fallbackAng);
 
-        const push = (minDist - dist) * 0.54 * arch;
+        const push = (minDist - dist) * 0.78 * arch;
         const wi = weight[i];
         const wj = weight[j];
         const wSum = wi + wj;
@@ -760,7 +787,29 @@ export function synthesizeMorphologicalView(
     const rot = angA + shortestAngleDelta(angA, angB) * t;
     const freeRot = Boolean(a.freeRot || b.freeRot || Math.abs(rot) > 0.22);
 
-    const glyph = morphologicalBridgeGlyph(archive, a.glyph, b.glyph, t, activeCollection);
+    let glyph = a.glyph;
+    let morphFromGlyph: BuiltGlyph | undefined;
+    let morphProgress: number | undefined;
+    if (a.glyph === b.glyph || t <= 0.02) {
+      glyph = a.glyph;
+    } else if (t >= 0.98) {
+      glyph = b.glyph;
+    } else {
+      const chain = morphologicalGeodesicChain(archive, a.glyph, b.glyph, activeCollection);
+      const fStep = clamp(t * MORPH_STEPS_PER_VIEW, 0, MORPH_STEPS_PER_VIEW);
+      const lo = Math.min(MORPH_STEPS_PER_VIEW - 1, Math.floor(fStep));
+      const hi = Math.min(MORPH_STEPS_PER_VIEW, lo + 1);
+      const subT = clamp(fStep - lo, 0, 1);
+      const gLo = chain[lo] ?? a.glyph;
+      const gHi = chain[hi] ?? b.glyph;
+      if (gLo !== gHi && subT > 0.02 && subT < 0.98) {
+        glyph = gHi;
+        morphFromGlyph = gLo;
+        morphProgress = subT;
+      } else {
+        glyph = subT < 0.5 ? gLo : gHi;
+      }
+    }
     const shade = Math.round(clamp((a.shade ?? 255) * (1 - t) + (b.shade ?? 255) * t, 48, 255));
     const flip = t < 0.5 ? a.flip : b.flip;
     const hollow = t < 0.5 ? a.hollow : b.hollow;
@@ -779,6 +828,9 @@ export function synthesizeMorphologicalView(
       flip,
       shade,
       freeRot,
+      ...(morphFromGlyph !== undefined && morphProgress !== undefined
+        ? { morphFromGlyph, morphProgress }
+        : {}),
       ...(hollow ? { hollow: true, hollowWeight } : {}),
     };
   }

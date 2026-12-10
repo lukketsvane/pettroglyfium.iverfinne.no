@@ -111,7 +111,7 @@ interface QuickBox {
 }
 
 function measureQuickBox(archive: PetroglyphArchive, idx: number): QuickBox {
-  if (archive.bytes && archive.offsets) {
+  if (archive.bytes && archive.bytes.length > 0 && archive.offsets && archive.offsets.length > idx + 1) {
     const start = archive.offsets[idx];
     const end = archive.offsets[idx + 1];
     if (start !== undefined && end !== undefined && end > start) {
@@ -262,6 +262,105 @@ function getIdeaPools(archive: PetroglyphArchive): IdeaPools {
   const footprints: number[] = [];
   const trees: number[] = [];
   const cleanAll: number[] = [];
+
+  // Fast-path: use curated pack.json archaeological motif_class & category metadata directly (< 2ms)
+  if (typeof archive.getShapeMeta === 'function') {
+    for (let i = 0; i < total; i++) {
+      const m = archive.getShapeMeta(i);
+      if (!m) continue;
+      const c = archive.complexity?.[i] ?? 0.5;
+      cleanAll.push(i);
+
+      if (
+        m.category === 'ships' ||
+        m.motifClass === 'bronze_age_ship' ||
+        m.motifClass === 'stone_age_boat'
+      ) {
+        if (m.aspect >= 1.55) ships.push(i);
+      }
+
+      if (m.category === 'signs') {
+        if (
+          m.motifClass === 'sun_wheel' ||
+          m.motifClass === 'geometric_spiral' ||
+          (m.motifClass === 'circle' && m.subpaths >= 2) ||
+          m.motifClass === 'ring'
+        ) {
+          wheels.push(i);
+        }
+        if (
+          (m.motifClass === 'circle' || m.motifClass === 'ring' || m.motifClass === 'sun_wheel') &&
+          m.aspect >= 0.78 &&
+          m.aspect <= 1.28 &&
+          m.subpaths <= 4
+        ) {
+          dots.push(i);
+        }
+        if (m.aspect <= 0.72) {
+          verticalSpokes.push(i);
+          if (m.subpaths >= 2) trees.push(i);
+        }
+      }
+
+      if (
+        m.category === 'hands-feet' ||
+        m.motifClass === 'footprint' ||
+        m.motifClass === 'handprint' ||
+        m.motifClass === 'animal_track'
+      ) {
+        footprints.push(i);
+      }
+
+      if (m.category === 'animals') {
+        if (
+          m.motifClass === 'elk_moose' ||
+          m.motifClass === 'deer' ||
+          m.motifClass === 'reindeer' ||
+          m.motifClass === 'caprid' ||
+          m.motifClass === 'horse' ||
+          (m.aspect >= 1.12 && m.aspect <= 2.45)
+        ) {
+          stags.push(i);
+        }
+      }
+
+      if (m.category === 'figures') {
+        if (m.aspect <= 0.78 && c >= 0.32) {
+          tallShamans.push(i);
+        }
+        if (m.aspect >= 0.4 && m.aspect <= 0.95) {
+          adorants.push(i);
+        }
+        if (m.aspect <= 0.42 && m.subpaths <= 2) {
+          rays.push(i);
+        }
+        if (m.aspect <= 0.62) {
+          verticalSpokes.push(i);
+          if (m.subpaths >= 2) trees.push(i);
+        }
+      }
+    }
+
+    const seqFallback = Array.from({ length: Math.min(64, total) }, (_, i) => i % total);
+    const safe = (arr: number[], fb = cleanAll.length > 0 ? cleanAll : seqFallback) =>
+      arr.length > 0 ? arr : fb;
+
+    const pools: IdeaPools = {
+      ships: safe(ships),
+      wheels: safe(wheels),
+      dots: safe(dots, safe(wheels)),
+      rays: safe(rays, safe(verticalSpokes, safe(adorants))),
+      stags: safe(stags),
+      tallShamans: safe(tallShamans, safe(adorants)),
+      adorants: safe(adorants),
+      verticalSpokes: safe(verticalSpokes, safe(tallShamans, safe(adorants))),
+      footprints: safe(footprints, safe(verticalSpokes, safe(adorants))),
+      trees: safe(trees, safe(verticalSpokes, safe(tallShamans))),
+      cleanAll: safe(cleanAll, seqFallback),
+    };
+    ideaPoolCache.set(archive, pools);
+    return pools;
+  }
 
   const sliceOf = (id: V4CollectionId) =>
     typeof archive.getCollectionSlice === 'function' ? archive.getCollectionSlice(id) : null;

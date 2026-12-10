@@ -13,6 +13,8 @@ export type ArchivePlacement = {
   hollow?: boolean;
   hollowWeight?: number;
   freeRot?: boolean;
+  morphFromGlyph?: BuiltGlyph;
+  morphProgress?: number;
 };
 
 export type ArchiveEdgeOverlay = {

@@ -72,7 +72,7 @@ test('archive holds only the curated collections and keeps lookups inside each s
   assert.equal(archive.baseCount, 0);
   assert.equal(archive.count, v4Payload.n);
   assert.equal(archive.hasV4Collections, true);
-  assert.equal(ARCHIVE_COLLECTIONS.length, 9);
+  assert.equal(ARCHIVE_COLLECTIONS.length, 10);
 
   for (const id of Object.keys(v4Payload.collections) as V4CollectionId[]) {
     const slice = archive.getCollectionSlice(id);

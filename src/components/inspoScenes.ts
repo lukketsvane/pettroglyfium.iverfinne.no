@@ -1,8 +1,9 @@
-import type {
-  ArchiveCollectionId,
-  BuiltGlyph,
-  PetroglyphArchive,
-  V4CollectionId,
+import {
+  getCollectionSliceIndex,
+  type ArchiveCollectionId,
+  type BuiltGlyph,
+  type PetroglyphArchive,
+  type V4CollectionId,
 } from '../audio/petroglyphLib';
 import type { AdaptiveAudioDirective } from '../audio/adaptiveAudio';
 import { clamp } from '../audio/dspMath';
@@ -217,7 +218,7 @@ function finalizeGlyphMetrics(contourList: number[][]): GlyphMetrics {
 }
 
 function measureGlyphIndex(archive: PetroglyphArchive, index: number): GlyphMetrics {
-  if (archive.bytes && archive.offsets) {
+  if (archive.bytes && archive.bytes.length > 0 && archive.offsets && archive.offsets.length > index + 1) {
     const start = archive.offsets[index];
     const end = archive.offsets[index + 1];
     if (start !== undefined && end !== undefined && end > start) {
@@ -373,6 +374,71 @@ function scanRangeForPools(
 function buildGlobalPools(archive: PetroglyphArchive): SubPools {
   const sliceOf = (id: V4CollectionId) =>
     typeof archive.getCollectionSlice === 'function' ? archive.getCollectionSlice(id) : null;
+
+  // Fast-path: build curated pools directly from pack.json archaeological metadata (< 2ms)
+  if (typeof archive.getShapeMeta === 'function') {
+    const cleanLongships: number[] = [];
+    const trueSolarWheels: number[] = [];
+    const nestedHollowMotifs: number[] = [];
+    const iconicHeroes: number[] = [];
+    const cleanWallFigures: number[] = [];
+    const cleanStags: number[] = [];
+    const cleanSymbols: number[] = [];
+    const cleanNewGlobal: number[] = [];
+    const cleanHybrids: number[] = [];
+    const cleanAll: number[] = [];
+
+    for (let i = 0; i < archive.count; i++) {
+      const m = archive.getShapeMeta(i);
+      if (!m) continue;
+      const c = archive.complexity?.[i] ?? 0.5;
+      cleanAll.push(i);
+      if (m.country !== 'SE' && m.country !== 'NO') cleanNewGlobal.push(i);
+
+      if (m.category === 'ships') {
+        if (m.aspect >= 1.45) cleanLongships.push(i);
+        if (c >= 0.45) iconicHeroes.push(i);
+      } else if (m.category === 'signs') {
+        cleanSymbols.push(i);
+        if (
+          m.motifClass === 'sun_wheel' ||
+          m.motifClass === 'geometric_spiral' ||
+          m.motifClass === 'ring' ||
+          m.motifClass === 'circle'
+        ) {
+          trueSolarWheels.push(i);
+        }
+        if (m.subpaths >= 2 && m.subpaths <= 16) nestedHollowMotifs.push(i);
+      } else if (m.category === 'figures') {
+        cleanWallFigures.push(i);
+        if (c >= 0.42) iconicHeroes.push(i);
+        if (m.subpaths >= 2 && m.subpaths <= 14) nestedHollowMotifs.push(i);
+      } else if (m.category === 'animals') {
+        cleanStags.push(i);
+      }
+    }
+
+    const ccSlice = sliceOf('cross_corpus_matches');
+    if (ccSlice && ccSlice.count > 0) {
+      for (let k = 0; k < ccSlice.count; k++) {
+        cleanHybrids.push(getCollectionSliceIndex(ccSlice, k));
+      }
+    }
+
+    const safeFallback = cleanAll.length > 0 ? cleanAll : [0];
+    return {
+      cleanLongships: cleanLongships.length > 0 ? cleanLongships : safeFallback,
+      trueSolarWheels: trueSolarWheels.length > 0 ? trueSolarWheels : cleanSymbols.length > 0 ? cleanSymbols : safeFallback,
+      nestedHollowMotifs: nestedHollowMotifs.length > 0 ? nestedHollowMotifs : trueSolarWheels.length > 0 ? trueSolarWheels : safeFallback,
+      iconicHeroes: iconicHeroes.length > 0 ? iconicHeroes : safeFallback,
+      cleanWallFigures: cleanWallFigures.length > 0 ? cleanWallFigures : safeFallback,
+      cleanStags: cleanStags.length > 0 ? cleanStags : safeFallback,
+      cleanSymbols: cleanSymbols.length > 0 ? cleanSymbols : safeFallback,
+      cleanNewGlobal: cleanNewGlobal.length > 0 ? cleanNewGlobal : safeFallback,
+      cleanHybrids: cleanHybrids.length > 0 ? cleanHybrids : safeFallback,
+      cleanAll: safeFallback,
+    };
+  }
 
   const shipsSlice = sliceOf('ships');
   const symbolsSlice = sliceOf('symbols');
@@ -582,6 +648,40 @@ function getPools(
 
   if (!slice || slice.count <= 0) {
     return cache.global;
+  }
+
+  if (typeof archive.getShapeMeta === 'function') {
+    const all: number[] = [];
+    const longships: number[] = [];
+    const wheels: number[] = [];
+    const nested: number[] = [];
+    const heroes: number[] = [];
+    for (let k = 0; k < slice.count; k++) {
+      const idx = getCollectionSliceIndex(slice, k);
+      const m = archive.getShapeMeta(idx);
+      all.push(idx);
+      if (!m) continue;
+      const c = archive.complexity?.[idx] ?? 0.5;
+      if (m.aspect >= 1.45) longships.push(idx);
+      if (m.aspect >= 0.75 && m.aspect <= 1.35 && m.subpaths >= 2) wheels.push(idx);
+      if (m.subpaths >= 2 && m.subpaths <= 16) nested.push(idx);
+      if (c >= 0.42) heroes.push(idx);
+    }
+    const fallback = all.length > 0 ? all : [0];
+    const sub: SubPools = {
+      cleanLongships: longships.length >= 3 ? longships : fallback,
+      trueSolarWheels: wheels.length >= 3 ? wheels : nested.length >= 3 ? nested : fallback,
+      nestedHollowMotifs: nested.length >= 2 ? nested : wheels.length >= 2 ? wheels : fallback,
+      iconicHeroes: heroes.length >= 3 ? heroes : fallback,
+      cleanWallFigures: fallback,
+      cleanStags: fallback,
+      cleanSymbols: wheels.length >= 3 ? wheels : fallback,
+      cleanNewGlobal: fallback,
+      cleanHybrids: heroes.length >= 3 ? heroes : fallback,
+      cleanAll: fallback,
+    };
+    cache.byCollection.set(activeCollection, sub);
+    return sub;
   }
 
   const scan = scanRangeForPools(archive, slice.start, slice.count);

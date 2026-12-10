@@ -55,12 +55,26 @@ export default defineConfig(() => {
           // Precache app shell, icons, and 2.9 MB petroglyph archive for instant offline launch;
           // intentionally exclude large MP3 streams so iOS Safari 206 Partial Content Range streaming stays rock-solid.
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
-          globIgnores: ['**/assets/aistudio/**'],
+          globIgnores: ['**/assets/aistudio/**', '**/pack.json'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
+            {
+              urlPattern: /\/pack\.json(\?.*)?$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'petroglyph-pack-cache',
+                expiration: {
+                  maxEntries: 2,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

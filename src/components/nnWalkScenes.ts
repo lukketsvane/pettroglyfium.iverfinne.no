@@ -119,6 +119,8 @@ function pickCollectionGlyph(
       ? 'hybrids'
       : collection === 'world'
       ? 'new_global'
+      : collection === 'hands_feet'
+      ? 'hands_feet'
       : collection;
   return archive.getWalkGlyph(archive.getFamilyStart(fallbackFamily) + walkPos);
 }
@@ -217,30 +219,66 @@ export function drawNnMonolithScene(
   } = walk;
 
   const activeFamily = pickActiveFamily(familyIndex);
-  // Calm phrase-paced morphological walk so every intricate Bronze Age carving holds cleanly on screen
-  const headPos = Math.floor((kickWalk * 0.45 + melodyWalk * 0.35));
+  // Calm phrase-paced morphological walk so every intricate carving holds cleanly on screen
+  const headPos = Math.floor(kickWalk * 0.45 + melodyWalk * 0.35);
+  const heroGlyph = pickFamilyGlyph(archive, activeFamily, headPos, activeCollection);
+
+  // Subtle poised breath strictly driven by live energy (0% jitter when silent)
+  const calmBreath = clamp(
+    (walk.adaptive?.stems.voice ?? 0) * 0.025 + (walk.rhythm.audioActivity ?? 0) * 0.018,
+    0,
+    0.04
+  );
 
   const cx = w * 0.5;
   const cy = h * 0.5;
   const isWide = w > h * 1.15;
-  const heroSize = minDim * (isWide ? 0.64 : 0.66) * userScale;
+  const heroSize = minDim * (isWide ? 0.65 : 0.67) * (1 + calmBreath) * userScale;
 
-  // Poised bilateral companions anchored cleanly in generous obsidian negative space (zero 60Hz FFT vibration)
+  // Curated bilateral companions: prefer authentic pack.json nearest-neighbor cousins of the hero carving
   const flankOffset = isWide
-    ? Math.min(w * 0.35, minDim * 0.54)
-    : minDim * 0.33;
-  const flankSize = minDim * (isWide ? 0.18 : 0.165) * userScale;
-  const flankGlyph = pickFamilyGlyph(
+    ? Math.min(w * 0.34, minDim * 0.53)
+    : minDim * 0.32;
+  const flankSize = minDim * (isWide ? 0.235 : 0.205) * (1 + calmBreath * 0.5) * userScale;
+
+  let leftFlankGlyph: BuiltGlyph | null = null;
+  let rightFlankGlyph: BuiltGlyph | null = null;
+  if (
+    activeCollection === 'all' &&
+    typeof archive.getNeighbors === 'function' &&
+    heroGlyph.archiveIndex !== undefined
+  ) {
+    const nbrs = archive.getNeighbors(heroGlyph.archiveIndex);
+    const cleanNeighbors: BuiltGlyph[] = [];
+    for (let i = 0; i < nbrs.length; i++) {
+      const cand = archive.getGlyph(nbrs[i].index);
+      const subpaths = cand.meta?.subpaths ?? cand.contours.length;
+      if (subpaths <= 8 && isSubstantialGlyph(cand)) {
+        cleanNeighbors.push(cand);
+      }
+    }
+    const companionShift = Math.abs(Math.floor(melodyWalk * 0.25 + snareWalk * 0.2));
+    if (cleanNeighbors.length >= 2) {
+      leftFlankGlyph = cleanNeighbors[companionShift % cleanNeighbors.length];
+      rightFlankGlyph = cleanNeighbors[(companionShift + 1) % cleanNeighbors.length];
+    } else if (cleanNeighbors.length === 1) {
+      leftFlankGlyph = cleanNeighbors[0];
+      rightFlankGlyph = cleanNeighbors[0];
+    }
+  }
+  const fallbackFlank = pickFamilyGlyph(
     archive,
     activeFamily === 'animals' ? 'humans' : 'animals',
     Math.floor(melodyWalk * 0.35 + snareWalk * 0.25),
     activeCollection
   );
+  const flankLeft = leftFlankGlyph ?? fallbackFlank;
+  const flankRight = rightFlankGlyph ?? leftFlankGlyph ?? fallbackFlank;
 
   drawSolid(
-    flankGlyph,
+    flankLeft,
     cx - flankOffset,
-    isWide ? cy : h * 0.15,
+    isWide ? cy : h * 0.155,
     flankSize,
     0,
     1.0,
@@ -250,9 +288,9 @@ export function drawNnMonolithScene(
     false
   );
   drawSolid(
-    flankGlyph,
+    flankRight,
     cx + flankOffset,
-    isWide ? cy : h * 0.15,
+    isWide ? cy : h * 0.155,
     flankSize,
     0,
     1.0,
@@ -263,13 +301,17 @@ export function drawNnMonolithScene(
   );
 
   if (!isWide) {
-    const lowerGlyph = pickFamilyGlyph(archive, 'symbols', Math.floor(hatWalk * 0.3 + snareWalk * 0.2), activeCollection);
-    drawSolid(lowerGlyph, cx - flankOffset, h * 0.85, flankSize * 0.9, 0, 1.0, PURE_WHITE, 1.0, false, false);
-    drawSolid(lowerGlyph, cx + flankOffset, h * 0.85, flankSize * 0.9, 0, 1.0, PURE_WHITE, 1.0, true, false);
+    const lowerGlyph = pickFamilyGlyph(
+      archive,
+      'symbols',
+      Math.floor(hatWalk * 0.3 + snareWalk * 0.2),
+      activeCollection
+    );
+    drawSolid(lowerGlyph, cx - flankOffset, h * 0.845, flankSize * 0.9, 0, 1.0, PURE_WHITE, 1.0, false, false);
+    drawSolid(lowerGlyph, cx + flankOffset, h * 0.845, flankSize * 0.9, 0, 1.0, PURE_WHITE, 1.0, true, false);
   }
 
-  // Monumental pure solid #FFFFFF foreground carving — zero tilt jitter, zero snare-flip twitch, zero wireframe flicker
-  const heroGlyph = pickFamilyGlyph(archive, activeFamily, headPos, activeCollection);
+  // Monumental pure solid #FFFFFF foreground carving — zero tilt jitter, zero wireframe flicker
   void drawHollow;
   void snareFlip;
   drawSolid(heroGlyph, cx, cy, heroSize, 0, 1.0, PURE_WHITE, 1.08, false, false);
@@ -1379,12 +1421,13 @@ export function drawNnGlobalAtlasScene(
     drawSolid(centerGlyph, cx, cy, centerSize, 0, 1.0, PURE_WHITE, 1.08, snareFlip, false);
   }
 
-  // 6 orbiting collection sectors around new_global representing all other v4 collections
+  // 7 orbiting collection sectors around new_global representing all corpus collections
   const sectors: Array<{ col: V4CollectionId; walkPos: number }> = [
     { col: 'humans', walkPos: kickWalk },
     { col: 'animals', walkPos: melodyWalk },
     { col: 'ships', walkPos: snareWalk },
     { col: 'symbols', walkPos: hatWalk },
+    { col: 'hands_feet', walkPos: hatWalk + kickWalk * 0.5 },
     { col: 'entire_corpus_highlight', walkPos: bassWalk },
     { col: 'cross_corpus_matches', walkPos: kickWalk + snareWalk },
   ];
