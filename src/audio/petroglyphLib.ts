@@ -574,7 +574,7 @@ export const EMPTY_BASE_ARCHIVE: RawPetroglyphPayload = { n: 0, off: [0], b64: '
 
 export function loadPetroglyphArchive(): Promise<PetroglyphArchive> {
   if (!archivePromise) {
-    archivePromise = fetch('/v4-collections.json')
+    archivePromise = fetch('/v4-collections.json?v=5', { cache: 'no-cache' })
       .then((res) => {
         if (!res.ok) throw new Error(`Failed to load /v4-collections.json (${res.status})`);
         return res.json() as Promise<RawV4CollectionsPayload>;

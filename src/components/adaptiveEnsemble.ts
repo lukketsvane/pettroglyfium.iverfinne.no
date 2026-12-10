@@ -178,6 +178,37 @@ function getCollectionMorphPools(
     }
   }
 
+  if (compact.length < 8 || tall.length < 8) {
+    const scored = substantial.map((idx) => {
+      const start = offsets[idx];
+      const end = offsets[idx + 1];
+      let minX = 255, maxX = 0, minY = 255, maxY = 0;
+      for (let k = start; k < end; k += 2) {
+        const x = bytes[k], y = bytes[k + 1];
+        if (x === 255 && y === 255) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+      const aspect = (maxY - minY) / Math.max(1, maxX - minX);
+      const comp = complexity ? complexity[idx] ?? 0.5 : 0.5;
+      return { idx, score: aspect * 0.55 + comp * 0.9 };
+    });
+    const sorted = [...scored].sort((a, b) => a.score - b.score);
+    const mid = Math.max(1, Math.floor(sorted.length * 0.5));
+    const compactSet = new Set(sorted.slice(0, mid).map((s) => s.idx));
+    const tallSet = new Set(sorted.slice(mid).map((s) => s.idx));
+    if (compact.length < 8) {
+      compact.length = 0;
+      for (const idx of substantial) if (compactSet.has(idx)) compact.push(idx);
+    }
+    if (tall.length < 8) {
+      tall.length = 0;
+      for (const idx of substantial) if (tallSet.has(idx)) tall.push(idx);
+    }
+  }
+
   const pools: CollectionMorphPools = {
     substantial,
     compact: compact.length > 0 ? compact : substantial,

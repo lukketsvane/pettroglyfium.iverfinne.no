@@ -43,6 +43,7 @@ import {
 import {
   sculptPlacementsWithThreeFingerControls,
 } from './acousticResonance';
+import { polishStagePlacements } from './stageLayoutPolish';
 import { ArchiveSequence, cameraPlacement, separationFrame, separateArchivePlacement } from './archiveSequence';
 import { drawFraktalScore, getFraktalCue } from './fraktalScore';
 import { getKammerCue, kammerPlacements } from './kammerkonsertScore';
@@ -1482,7 +1483,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           st.kickWalkF += kickStride * clamp(cutDensityRef.current, 0.5, 2.0) * (confluenceShot?.energy ?? 1);
           if (confluenceCue) {
             st.confluenceKicks += 1;
-            if (confluenceCue.strobe) st.confluenceBlinkUntil = timeSec + 0.07;
           }
           if (archive) {
             st.glyphIndex = archive.stepIndex(st.glyphIndex, kickStride, activeTrack.complexityTarget);
@@ -3587,7 +3587,8 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       const layout=separationFrame(separationProp??DEFAULT_SOUND_SEPARATION);
       const jumpSteps=confluenceShot?confluenceCue?.jump:undefined;
       const jumpZoom=jumpSteps?jumpSteps[Math.floor(effectiveConfluenceKicks/(confluenceCue?.jumpEvery??2))%jumpSteps.length]:1;
-      const zoom=(confluenceShot?.zoom??1)*jumpZoom;
+      const rawZoom = (confluenceShot?.zoom ?? 1) * jumpZoom;
+      const zoom = clamp(1 + (rawZoom - 1) * 0.22, 0.96, 1.12);
       liveVoices.read(r,dt,playing,effectiveTrackKey);
       const cursors=fraktalAuto?measuredSoundFrames(trackTime):liveVoices.frames;
       const silence=(fraktalAuto&&getFraktalCue(trackTime).shape==='void')||confluenceBlackout;
@@ -3631,8 +3632,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         const y1 = q(bots, 1 - trim);
         const spanX = Math.max(1, x1 - x0);
         const spanY = Math.max(1, y1 - y0);
-        const fillScale = Math.min((fw * 0.95) / spanX, (fh * 0.95) / spanY);
-        const s = clamp(Math.max(base.s, Math.min(2.25, fillScale)), 0.88, Math.max(1.0, fillScale * 1.05));
+        const fillScale = Math.min((fw * 0.91) / spanX, (fh * 0.91) / spanY);
+        const maxSafe = Math.min(1.85, fillScale);
+        const s = clamp(Math.min(maxSafe, Math.max(base.s, fillScale)), 0.72, Math.max(0.72, maxSafe));
         const cx = (x0 + x1) * 0.5;
         const cy = (y0 + y1) * 0.5;
         const recenter = clamp(Math.abs(s - 1) * 3.2 + 0.65, 0, 1);
@@ -3751,6 +3753,9 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
           h,
           currentCollection
         );
+        if (!confluenceSplit) {
+          forms = polishStagePlacements(forms, w, h, displayPrimaryComp);
+        }
       }
 
       // Per-placement temporal stabilizer: eliminates sub-pixel & threshold micro-jitter while preserving crisp swaps
@@ -3790,23 +3795,18 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
       }
 
       const onScreen = (n: ArchivePlacement) =>
-        n.size >= 0.35 &&
+        n.size >= 4 &&
         n.x + n.size >= 0 &&
         n.x - n.size <= w &&
         n.y + n.size >= 0 &&
         n.y - n.size <= h;
 
-      // Auto-programme hollow/solid contour effect accent on X-ray transient hits or phrase chapters
-      const autoHollowEffect =
-        compMode === 'auto' &&
-        playing &&
-        (st.xrayReveal > 0.65 || ((adaptiveDirective.phraseChapter ?? 0) % 5 === 3 && !isIdeaScene(displayPrimaryComp)));
-
-      // Render pure #FFFFFF archive carvings on pure #000000 ONLY — ZERO drop shadows, ZERO grey shades, ZERO halos
+      // Render pure solid #FFFFFF authentic carvings on pure #000000 ONLY — ZERO drop shadows, ZERO grey shades, ZERO wireframe flicker
       const drawForm = (n: ArchivePlacement) => {
         if ((n.shade ?? 255) <= 0) return;
         const freeRot = Boolean(n.freeRot);
-        const renderHollow = Boolean(n.hollow) || (autoHollowEffect && n.key % 3 === 1);
+        const renderHollow =
+          Boolean(n.hollow) && displayPrimaryComp === 'inspo_hollow_rosette';
         if (renderHollow) {
           drawHollowPureWhiteGlyph(
             n.glyph,
@@ -3815,7 +3815,7 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
             n.size,
             n.rot,
             n.flip,
-            n.hollowWeight ?? 1.2,
+            Math.max(1.35, n.hollowWeight ?? 1.35),
             freeRot
           );
         } else {
@@ -3845,11 +3845,6 @@ export const PetroglyphCanvas: React.FC<PetroglyphCanvasProps> = ({
         });
       } else {
         for (const n of forms) if (onScreen(n)) drawForm(n);
-      }
-
-      if (confluenceShot && timeSec < st.confluenceBlinkUntil) {
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, w, h);
       }
 
       // Solid #FFFFFF recording indicator ONLY while actively recording video
